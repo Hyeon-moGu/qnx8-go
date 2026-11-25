@@ -1,0 +1,4 @@
+repo=https://go.googlesource.com/go
+tag=go1.27.4
+commit=7b2881024c95a11ddb86663a616340aa3a88b67f
+bootstrap=go1.26.11

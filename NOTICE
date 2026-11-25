@@ -1,0 +1,20 @@
+qnx8-go: a patch series that ports the Go toolchain to QNX OS 8.0.
+
+This repository is licensed under the BSD 3-Clause license (see LICENSE).
+
+The patches in patches/ modify The Go Programming Language source code,
+https://go.googlesource.com/go (mirror: https://github.com/golang/go),
+Copyright 2009 The Go Authors, BSD 3-Clause license
+(https://go.dev/LICENSE). The upstream tree is not included here; it is
+fetched at the version recorded in UPSTREAM.
+
+Prior art consulted (no code imported so far; any imported code will be
+listed here and kept in separate, marked patches):
+
+  - go-qnx, a Go port for QNX Neutrino 6.5 / BlackBerry 10 (32-bit),
+    https://github.com/XIAZY/go-qnx
+  - qnx65-armv7-toolchain, https://github.com/luka-dev/qnx65-armv7-toolchain
+
+QNX is a trademark of BlackBerry Limited. This project is not affiliated
+with or endorsed by BlackBerry or QNX. No QNX SDP files are distributed in
+this repository; building requires your own QNX SDP 8.0 installation.

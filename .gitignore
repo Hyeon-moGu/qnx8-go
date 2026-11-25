@@ -1,0 +1,8 @@
+# Upstream checkouts and build output
+/work/
+
+# QNX SDP material is proprietary and is never committed
+*.run
+qnx800/
+.qnx/
+*.lic
