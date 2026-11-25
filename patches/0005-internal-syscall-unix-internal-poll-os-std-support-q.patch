@@ -1,0 +1,612 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Thu, 26 Nov 2026 08:22:56 +0900
+Subject: [PATCH 5/5] internal/syscall/unix, internal/poll, os, std: support
+ qnx
+
+  - internal/syscall/unix: *at functions through libc (at_qnx.go);
+    AT_* and UTIME_OMIT values from the QNX SDP 8.0 headers.
+  - internal/poll: writev via libc, accept4/SOCK_CLOEXEC, fsync.
+  - os: stat (with S_IFNAM as ModeIrregular), directory entries without
+    d_type, hostname via gethostname, Executable via
+    /proc/self/exefile (verified on a QNX 8.0 target), pipe2, fstatat.
+  - archive/tar, crypto/x509, net: add qnx to build constraints whose
+    code applies unchanged (atime fields, root CA locations,
+    SOCK_CLOEXEC).
+
+diff --git a/src/archive/tar/stat_actime1.go b/src/archive/tar/stat_actime1.go
+index c4c2480f..3a16d2af 100644
+--- a/src/archive/tar/stat_actime1.go
++++ b/src/archive/tar/stat_actime1.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || linux || dragonfly || openbsd || solaris
++//go:build aix || linux || dragonfly || openbsd || qnx || solaris
+ 
+ package tar
+ 
+diff --git a/src/crypto/x509/root_unix.go b/src/crypto/x509/root_unix.go
+index 3f84b55f..e875781c 100644
+--- a/src/crypto/x509/root_unix.go
++++ b/src/crypto/x509/root_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || dragonfly || freebsd || (js && wasm) || linux || netbsd || openbsd || solaris || wasip1
++//go:build aix || dragonfly || freebsd || (js && wasm) || linux || netbsd || openbsd || qnx || solaris || wasip1
+ 
+ package x509
+ 
+diff --git a/src/internal/poll/fd_fsync_posix.go b/src/internal/poll/fd_fsync_posix.go
+index 469ca75b..faf21bf8 100644
+--- a/src/internal/poll/fd_fsync_posix.go
++++ b/src/internal/poll/fd_fsync_posix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || dragonfly || freebsd || (js && wasm) || linux || netbsd || openbsd || solaris || wasip1
++//go:build aix || dragonfly || freebsd || (js && wasm) || linux || netbsd || openbsd || qnx || solaris || wasip1
+ 
+ package poll
+ 
+diff --git a/src/internal/poll/fd_writev_libc.go b/src/internal/poll/fd_writev_libc.go
+index a9531f6e..ee486273 100644
+--- a/src/internal/poll/fd_writev_libc.go
++++ b/src/internal/poll/fd_writev_libc.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || openbsd || solaris
++//go:build aix || darwin || openbsd || qnx || solaris
+ 
+ package poll
+ 
+diff --git a/src/internal/poll/hook_cloexec.go b/src/internal/poll/hook_cloexec.go
+index 5b3cdcec..7cb83de8 100644
+--- a/src/internal/poll/hook_cloexec.go
++++ b/src/internal/poll/hook_cloexec.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build dragonfly || freebsd || linux || netbsd || openbsd || solaris
++//go:build dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris
+ 
+ package poll
+ 
+diff --git a/src/internal/poll/iovec_unix.go b/src/internal/poll/iovec_unix.go
+index 3f2833e7..33237193 100644
+--- a/src/internal/poll/iovec_unix.go
++++ b/src/internal/poll/iovec_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd
++//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || qnx
+ 
+ package poll
+ 
+diff --git a/src/internal/poll/sock_cloexec.go b/src/internal/poll/sock_cloexec.go
+index 466ee313..90786bd9 100644
+--- a/src/internal/poll/sock_cloexec.go
++++ b/src/internal/poll/sock_cloexec.go
+@@ -5,7 +5,7 @@
+ // This file implements accept for platforms that provide a fast path for
+ // setting SetNonblock and CloseOnExec.
+ 
+-//go:build dragonfly || freebsd || linux || netbsd || openbsd
++//go:build dragonfly || freebsd || linux || netbsd || openbsd || qnx
+ 
+ package poll
+ 
+diff --git a/src/internal/syscall/unix/asm_qnx.s b/src/internal/syscall/unix/asm_qnx.s
+new file mode 100644
+index 00000000..54b896c8
+--- /dev/null
++++ b/src/internal/syscall/unix/asm_qnx.s
+@@ -0,0 +1,26 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++#include "textflag.h"
++
++// Trampolines to libc functions used by this package on QNX (at_qnx.go).
++// Called through syscall.syscall6, which passes the C arguments in
++// registers; each trampoline just jumps to the dynamically imported symbol.
++
++TEXT ·libc_faccessat_trampoline(SB),NOSPLIT,$0-0
++	JMP	libc_faccessat(SB)
++TEXT ·libc_readlinkat_trampoline(SB),NOSPLIT,$0-0
++	JMP	libc_readlinkat(SB)
++TEXT ·libc_mkdirat_trampoline(SB),NOSPLIT,$0-0
++	JMP	libc_mkdirat(SB)
++TEXT ·libc_fchmodat_trampoline(SB),NOSPLIT,$0-0
++	JMP	libc_fchmodat(SB)
++TEXT ·libc_fchownat_trampoline(SB),NOSPLIT,$0-0
++	JMP	libc_fchownat(SB)
++TEXT ·libc_renameat_trampoline(SB),NOSPLIT,$0-0
++	JMP	libc_renameat(SB)
++TEXT ·libc_linkat_trampoline(SB),NOSPLIT,$0-0
++	JMP	libc_linkat(SB)
++TEXT ·libc_symlinkat_trampoline(SB),NOSPLIT,$0-0
++	JMP	libc_symlinkat(SB)
+diff --git a/src/internal/syscall/unix/at_qnx.go b/src/internal/syscall/unix/at_qnx.go
+new file mode 100644
+index 00000000..04b92acc
+--- /dev/null
++++ b/src/internal/syscall/unix/at_qnx.go
+@@ -0,0 +1,195 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++// The *at family of file functions on QNX OS 8.0, called through libc
++// (trampolines in asm_qnx.s), following at_openbsd.go. All of them exist
++// in the SDP 8.0 libc.so.6 (nm -D).
++
++package unix
++
++import (
++	"internal/abi"
++	"syscall"
++	"unsafe"
++)
++
++// Values from <fcntl.h> and <sys/stat.h> (QNX SDP 8.0).
++const (
++	AT_EACCESS          = 0x1
++	AT_FDCWD            = -0x64
++	AT_REMOVEDIR        = 0x8
++	AT_SYMLINK_NOFOLLOW = 0x2
++
++	UTIME_OMIT = 0x40000002 // not -1 as on some other systems
++)
++
++//go:linkname syscall_syscall6 syscall.syscall6
++func syscall_syscall6(fn, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2 uintptr, err syscall.Errno)
++
++func Unlinkat(dirfd int, path string, flags int) error {
++	return unlinkat(dirfd, path, flags)
++}
++
++func Openat(dirfd int, path string, flags int, perm uint32) (int, error) {
++	return openat(dirfd, path, flags, perm)
++}
++
++func Fstatat(dirfd int, path string, stat *syscall.Stat_t, flags int) error {
++	return fstatat(dirfd, path, stat, flags)
++}
++
++//go:linkname unlinkat syscall.unlinkat
++func unlinkat(dirfd int, path string, flags int) error
++
++//go:linkname openat syscall.openat
++func openat(dirfd int, path string, flags int, perm uint32) (int, error)
++
++//go:linkname fstatat syscall.fstatat
++func fstatat(dirfd int, path string, stat *syscall.Stat_t, flags int) error
++
++func libc_faccessat_trampoline()
++
++//go:cgo_import_dynamic libc_faccessat faccessat "libc.so.6"
++
++func faccessat(dirfd int, path string, mode uint32, flags int) error {
++	p, err := syscall.BytePtrFromString(path)
++	if err != nil {
++		return err
++	}
++	_, _, errno := syscall_syscall6(abi.FuncPCABI0(libc_faccessat_trampoline), uintptr(dirfd), uintptr(unsafe.Pointer(p)), uintptr(mode), uintptr(flags), 0, 0)
++	if errno != 0 {
++		return errno
++	}
++	return nil
++}
++
++func libc_readlinkat_trampoline()
++
++//go:cgo_import_dynamic libc_readlinkat readlinkat "libc.so.6"
++
++func Readlinkat(dirfd int, path string, buf []byte) (int, error) {
++	p0, err := syscall.BytePtrFromString(path)
++	if err != nil {
++		return 0, err
++	}
++	var p1 unsafe.Pointer
++	if len(buf) > 0 {
++		p1 = unsafe.Pointer(&buf[0])
++	} else {
++		p1 = unsafe.Pointer(&_zero)
++	}
++	n, _, errno := syscall_syscall6(abi.FuncPCABI0(libc_readlinkat_trampoline), uintptr(dirfd), uintptr(unsafe.Pointer(p0)), uintptr(p1), uintptr(len(buf)), 0, 0)
++	if errno != 0 {
++		return 0, errno
++	}
++	return int(n), nil
++}
++
++func libc_mkdirat_trampoline()
++
++//go:cgo_import_dynamic libc_mkdirat mkdirat "libc.so.6"
++
++func Mkdirat(dirfd int, path string, mode uint32) error {
++	p, err := syscall.BytePtrFromString(path)
++	if err != nil {
++		return err
++	}
++	_, _, errno := syscall_syscall6(abi.FuncPCABI0(libc_mkdirat_trampoline), uintptr(dirfd), uintptr(unsafe.Pointer(p)), uintptr(mode), 0, 0, 0)
++	if errno != 0 {
++		return errno
++	}
++	return nil
++}
++
++func libc_fchmodat_trampoline()
++
++//go:cgo_import_dynamic libc_fchmodat fchmodat "libc.so.6"
++
++func Fchmodat(dirfd int, path string, mode uint32, flags int) error {
++	p, err := syscall.BytePtrFromString(path)
++	if err != nil {
++		return err
++	}
++	_, _, errno := syscall_syscall6(abi.FuncPCABI0(libc_fchmodat_trampoline), uintptr(dirfd), uintptr(unsafe.Pointer(p)), uintptr(mode), uintptr(flags), 0, 0)
++	if errno != 0 {
++		return errno
++	}
++	return nil
++}
++
++func libc_fchownat_trampoline()
++
++//go:cgo_import_dynamic libc_fchownat fchownat "libc.so.6"
++
++func Fchownat(dirfd int, path string, uid, gid int, flags int) error {
++	p, err := syscall.BytePtrFromString(path)
++	if err != nil {
++		return err
++	}
++	_, _, errno := syscall_syscall6(abi.FuncPCABI0(libc_fchownat_trampoline), uintptr(dirfd), uintptr(unsafe.Pointer(p)), uintptr(uid), uintptr(gid), uintptr(flags), 0)
++	if errno != 0 {
++		return errno
++	}
++	return nil
++}
++
++func libc_renameat_trampoline()
++
++//go:cgo_import_dynamic libc_renameat renameat "libc.so.6"
++
++func Renameat(olddirfd int, oldpath string, newdirfd int, newpath string) error {
++	oldp, err := syscall.BytePtrFromString(oldpath)
++	if err != nil {
++		return err
++	}
++	newp, err := syscall.BytePtrFromString(newpath)
++	if err != nil {
++		return err
++	}
++	_, _, errno := syscall_syscall6(abi.FuncPCABI0(libc_renameat_trampoline), uintptr(olddirfd), uintptr(unsafe.Pointer(oldp)), uintptr(newdirfd), uintptr(unsafe.Pointer(newp)), 0, 0)
++	if errno != 0 {
++		return errno
++	}
++	return nil
++}
++
++func libc_linkat_trampoline()
++
++//go:cgo_import_dynamic libc_linkat linkat "libc.so.6"
++
++func Linkat(olddirfd int, oldpath string, newdirfd int, newpath string, flag int) error {
++	oldp, err := syscall.BytePtrFromString(oldpath)
++	if err != nil {
++		return err
++	}
++	newp, err := syscall.BytePtrFromString(newpath)
++	if err != nil {
++		return err
++	}
++	_, _, errno := syscall_syscall6(abi.FuncPCABI0(libc_linkat_trampoline), uintptr(olddirfd), uintptr(unsafe.Pointer(oldp)), uintptr(newdirfd), uintptr(unsafe.Pointer(newp)), uintptr(flag), 0)
++	if errno != 0 {
++		return errno
++	}
++	return nil
++}
++
++func libc_symlinkat_trampoline()
++
++//go:cgo_import_dynamic libc_symlinkat symlinkat "libc.so.6"
++
++func Symlinkat(oldpath string, newdirfd int, newpath string) error {
++	oldp, err := syscall.BytePtrFromString(oldpath)
++	if err != nil {
++		return err
++	}
++	newp, err := syscall.BytePtrFromString(newpath)
++	if err != nil {
++		return err
++	}
++	_, _, errno := syscall_syscall6(abi.FuncPCABI0(libc_symlinkat_trampoline), uintptr(unsafe.Pointer(oldp)), uintptr(newdirfd), uintptr(unsafe.Pointer(newp)), 0, 0, 0)
++	if errno != 0 {
++		return errno
++	}
++	return nil
++}
+diff --git a/src/internal/syscall/unix/tcsetpgrp_bsd.go b/src/internal/syscall/unix/tcsetpgrp_bsd.go
+index bac614df..e9cf132d 100644
+--- a/src/internal/syscall/unix/tcsetpgrp_bsd.go
++++ b/src/internal/syscall/unix/tcsetpgrp_bsd.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || netbsd || openbsd
++//go:build darwin || dragonfly || freebsd || netbsd || openbsd || qnx
+ 
+ package unix
+ 
+diff --git a/src/net/internal/socktest/sys_cloexec.go b/src/net/internal/socktest/sys_cloexec.go
+index d57f44d9..31575131 100644
+--- a/src/net/internal/socktest/sys_cloexec.go
++++ b/src/net/internal/socktest/sys_cloexec.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build dragonfly || freebsd || linux || netbsd || openbsd || solaris
++//go:build dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris
+ 
+ package socktest
+ 
+diff --git a/src/net/sock_cloexec.go b/src/net/sock_cloexec.go
+index 043522f0..84285b66 100644
+--- a/src/net/sock_cloexec.go
++++ b/src/net/sock_cloexec.go
+@@ -5,7 +5,7 @@
+ // This file implements sysSocket for platforms that provide a fast path for
+ // setting SetNonblock and CloseOnExec.
+ 
+-//go:build dragonfly || freebsd || linux || netbsd || openbsd
++//go:build dragonfly || freebsd || linux || netbsd || openbsd || qnx
+ 
+ package net
+ 
+diff --git a/src/os/dir_unix.go b/src/os/dir_unix.go
+index 8f1aabec..2e6831ed 100644
+--- a/src/os/dir_unix.go
++++ b/src/os/dir_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || dragonfly || freebsd || (js && wasm) || wasip1 || linux || netbsd || openbsd || solaris
++//go:build aix || dragonfly || freebsd || (js && wasm) || qnx || wasip1 || linux || netbsd || openbsd || solaris
+ 
+ package os
+ 
+diff --git a/src/os/dirent_qnx.go b/src/os/dirent_qnx.go
+new file mode 100644
+index 00000000..d3869698
+--- /dev/null
++++ b/src/os/dirent_qnx.go
+@@ -0,0 +1,31 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package os
++
++import (
++	"syscall"
++	"unsafe"
++)
++
++// Directory entries as returned by read(2) on a QNX directory descriptor
++// (see syscall.ReadDirent).
++
++func direntIno(buf []byte) (uint64, bool) {
++	return readInt(buf, unsafe.Offsetof(syscall.Dirent{}.Ino), unsafe.Sizeof(syscall.Dirent{}.Ino))
++}
++
++func direntReclen(buf []byte) (uint64, bool) {
++	return readInt(buf, unsafe.Offsetof(syscall.Dirent{}.Reclen), unsafe.Sizeof(syscall.Dirent{}.Reclen))
++}
++
++func direntNamlen(buf []byte) (uint64, bool) {
++	return readInt(buf, unsafe.Offsetof(syscall.Dirent{}.Namelen), unsafe.Sizeof(syscall.Dirent{}.Namelen))
++}
++
++// QNX's struct dirent has no d_type field. Report the type as unknown so
++// that readdir falls back to lstat.
++func direntType(buf []byte) FileMode {
++	return ^FileMode(0) // unknown
++}
+diff --git a/src/os/eloop_other.go b/src/os/eloop_other.go
+index aace57bd..f86a027b 100644
+--- a/src/os/eloop_other.go
++++ b/src/os/eloop_other.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || linux || openbsd || solaris || wasip1
++//go:build aix || darwin || dragonfly || freebsd || linux || openbsd || qnx || solaris || wasip1
+ 
+ package os
+ 
+diff --git a/src/os/executable_qnx.go b/src/os/executable_qnx.go
+new file mode 100644
+index 00000000..fa4aa95f
+--- /dev/null
++++ b/src/os/executable_qnx.go
+@@ -0,0 +1,24 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package os
++
++// On QNX, /proc/<pid>/exefile holds the path the process was started from
++// (verified on a QNX 8.0 target: "cat /proc/self/exefile" prints
++// /proc/boot/cat). It is a regular file, not a symbolic link as
++// /proc/self/exe is on Linux.
++func executable() (string, error) {
++	b, err := ReadFile("/proc/self/exefile")
++	if err != nil {
++		return "", err
++	}
++	// Be tolerant of a trailing NUL or newline.
++	for len(b) > 0 && (b[len(b)-1] == 0 || b[len(b)-1] == '\n') {
++		b = b[:len(b)-1]
++	}
++	if len(b) == 0 {
++		return "", ErrNotExist
++	}
++	return string(b), nil
++}
+diff --git a/src/os/pipe2_unix.go b/src/os/pipe2_unix.go
+index dca83a52..16b16f95 100644
+--- a/src/os/pipe2_unix.go
++++ b/src/os/pipe2_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build dragonfly || freebsd || linux || netbsd || openbsd || solaris
++//go:build dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris
+ 
+ package os
+ 
+diff --git a/src/os/stat_qnx.go b/src/os/stat_qnx.go
+new file mode 100644
+index 00000000..d61f6d54
+--- /dev/null
++++ b/src/os/stat_qnx.go
+@@ -0,0 +1,52 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package os
++
++import (
++	"internal/filepathlite"
++	"syscall"
++	"time"
++)
++
++func fillFileStatFromSys(fs *fileStat, name string) {
++	fs.name = filepathlite.Base(name)
++	fs.size = fs.sys.Size
++	fs.modTime = time.Unix(fs.sys.Mtim.Unix())
++	fs.mode = FileMode(fs.sys.Mode & 0777)
++	switch fs.sys.Mode & syscall.S_IFMT {
++	case syscall.S_IFBLK:
++		fs.mode |= ModeDevice
++	case syscall.S_IFCHR:
++		fs.mode |= ModeDevice | ModeCharDevice
++	case syscall.S_IFDIR:
++		fs.mode |= ModeDir
++	case syscall.S_IFIFO:
++		fs.mode |= ModeNamedPipe
++	case syscall.S_IFLNK:
++		fs.mode |= ModeSymlink
++	case syscall.S_IFREG:
++		// nothing to do
++	case syscall.S_IFSOCK:
++		fs.mode |= ModeSocket
++	case syscall.S_IFNAM:
++		// QNX "special named file" (for example a message queue or a
++		// shared memory object served by a resource manager).
++		fs.mode |= ModeIrregular
++	}
++	if fs.sys.Mode&syscall.S_ISGID != 0 {
++		fs.mode |= ModeSetgid
++	}
++	if fs.sys.Mode&syscall.S_ISUID != 0 {
++		fs.mode |= ModeSetuid
++	}
++	if fs.sys.Mode&syscall.S_ISVTX != 0 {
++		fs.mode |= ModeSticky
++	}
++}
++
++// For testing.
++func atime(fi FileInfo) time.Time {
++	return time.Unix(fi.Sys().(*syscall.Stat_t).Atim.Unix())
++}
+diff --git a/src/os/statat_unix.go b/src/os/statat_unix.go
+index 8552e490..392a764c 100644
+--- a/src/os/statat_unix.go
++++ b/src/os/statat_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || wasip1 || linux || netbsd || openbsd || solaris
++//go:build aix || darwin || dragonfly || freebsd || qnx || wasip1 || linux || netbsd || openbsd || solaris
+ 
+ package os
+ 
+diff --git a/src/os/sticky_bsd.go b/src/os/sticky_bsd.go
+index a6d93395..0f75c523 100644
+--- a/src/os/sticky_bsd.go
++++ b/src/os/sticky_bsd.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || (js && wasm) || netbsd || openbsd || solaris || wasip1
++//go:build aix || darwin || dragonfly || freebsd || (js && wasm) || netbsd || openbsd || qnx || solaris || wasip1
+ 
+ package os
+ 
+diff --git a/src/os/sticky_notbsd.go b/src/os/sticky_notbsd.go
+index 1d289b0f..2346938a 100644
+--- a/src/os/sticky_notbsd.go
++++ b/src/os/sticky_notbsd.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !aix && !darwin && !dragonfly && !freebsd && !js && !netbsd && !openbsd && !solaris && !wasip1
++//go:build !aix && !darwin && !dragonfly && !freebsd && !js && !netbsd && !openbsd && !qnx && !solaris && !wasip1
+ 
+ package os
+ 
+diff --git a/src/os/sys_qnx.go b/src/os/sys_qnx.go
+new file mode 100644
+index 00000000..7ed34f9a
+--- /dev/null
++++ b/src/os/sys_qnx.go
+@@ -0,0 +1,11 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package os
++
++import "syscall"
++
++func hostname() (name string, err error) {
++	return syscall.Gethostname()
++}
+diff --git a/src/os/wait_unimp.go b/src/os/wait_unimp.go
+index 810e35da..86934045 100644
+--- a/src/os/wait_unimp.go
++++ b/src/os/wait_unimp.go
+@@ -5,7 +5,7 @@
+ // aix, darwin, js/wasm, openbsd, solaris and wasip1/wasm don't implement
+ // waitid/wait6.
+ 
+-//go:build aix || darwin || (js && wasm) || openbsd || solaris || wasip1
++//go:build aix || darwin || (js && wasm) || openbsd || qnx || solaris || wasip1
+ 
+ package os
+ 
