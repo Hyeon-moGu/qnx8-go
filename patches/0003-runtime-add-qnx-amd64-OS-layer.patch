@@ -1,0 +1,2797 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Thu, 26 Nov 2026 08:09:12 +0900
+Subject: [PATCH 3/3] runtime: add qnx/amd64 OS layer
+
+Port the runtime to QNX OS 8.0 on x86_64. Like the openbsd, darwin,
+solaris and aix ports, every OS service is reached through the C library
+(libc.so.6) using assembly trampolines and libcCall; there are no raw
+kernel calls.
+
+QNX-specific points, each verified against the SDP 8.0 headers or on a
+QNX 8.0 target:
+
+  - Entry: the dynamic loader does not initialize libc; crt1.o's _start
+    calls _init_libc(argc, argv, envp, auxv, exit_func) first. The
+    _rt0_amd64_qnx entry point does the same before the generic start-up.
+  - TLS: libc sets up %fs; g lives at -8(FS) (x86-64 variant II), so
+    rt0_go skips its own TLS setup as on OpenBSD.
+  - Locks: no futex-like call in libc; each M owns a POSIX semaphore
+    (sem_post is async-signal-safe; sem_clockwait on CLOCK_MONOTONIC for
+    timed waits).
+  - Signals: QNX numbering (57 signals, 33-40 undefined, 57-64 reserved),
+    struct sigaction order {handler, flags, mask}, 64-bit sigset_t,
+    X86_64_CPU_REGISTERS context layout. There is no SA_RESTART, so
+    interrupted waits are retried on EINTR.
+  - Memory: mmap flags differ (MAP_ANON 0x80000); no madvise(), so
+    posix_madvise(POSIX_MADV_DISCARD_NP) releases unused pages.
+  - Network poller: no epoll/kqueue; poll()-based, after netpoll_aix.go.
+  - No issetugid(): secure mode compares real and effective IDs.
+
+defs_qnx.go is the cgo -godefs input; defs_qnx_amd64.go holds its output
+converted to runtime naming, with compile-time size checks.
+
+diff --git a/src/runtime/asm_amd64.s b/src/runtime/asm_amd64.s
+index 559fe25a..1cecfc5e 100644
+--- a/src/runtime/asm_amd64.s
++++ b/src/runtime/asm_amd64.s
+@@ -241,6 +241,12 @@ needtls:
+ 	// skip TLS setup on OpenBSD
+ 	JMP ok
+ #endif
++#ifdef GOOS_qnx
++	// skip TLS setup on QNX: _init_libc (called from _rt0_amd64_qnx) has
++	// already set up %fs and the executable's static TLS block, which
++	// holds g at -8(FS).
++	JMP ok
++#endif
+ 
+ #ifdef GOOS_windows
+ 	CALL	runtime·wintls(SB)
+diff --git a/src/runtime/defs_qnx.go b/src/runtime/defs_qnx.go
+new file mode 100644
+index 00000000..27cb539f
+--- /dev/null
++++ b/src/runtime/defs_qnx.go
+@@ -0,0 +1,195 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++//go:build ignore
++
++/*
++Input to cgo -godefs for QNX OS 8.0. The C headers come from the QNX
++Software Development Platform (SDP) 8.0; they are not part of the Go tree.
++
++To regenerate defs_qnx_amd64.go, with the SDP environment sourced
++(qnxsdp-env.sh):
++
++	GOARCH=amd64 CC=ntox86_64-gcc go tool cgo -godefs defs_qnx.go >defs_qnx_amd64.go
++
++then gofmt the result. Every constant and layout used by the qnx runtime
++must come from here, never from memory of other systems: QNX signal
++numbers, sigaction/sigset/ucontext layouts and mmap flags all differ from
++the BSDs and from Linux.
++*/
++
++package runtime
++
++/*
++#include <sys/types.h>
++#include <sys/mman.h>
++#include <sys/time.h>
++#include <sys/neutrino.h>
++#include <errno.h>
++#include <fcntl.h>
++#include <poll.h>
++#include <pthread.h>
++#include <semaphore.h>
++#include <signal.h>
++#include <time.h>
++#include <ucontext.h>
++#include <unistd.h>
++#include <stddef.h>
++
++// siginfo_t members are reached through nested unions; export their
++// offsets so the Go side can read them without mirroring the unions.
++enum {
++	siginfo_addr_off = offsetof(siginfo_t, si_addr),
++	siginfo_pid_off  = offsetof(siginfo_t, si_pid),
++	sizeof_pthread_attr = sizeof(pthread_attr_t),
++};
++
++// The runtime never looks inside a pthread_attr_t; it only needs storage
++// of the right size and alignment to pass to libc. Words, not bytes, so
++// that a Go variable of this type is 8-byte aligned like the C type.
++_Static_assert(sizeof(pthread_attr_t) % 8 == 0, "pthread_attr_t size");
++_Static_assert(_Alignof(pthread_attr_t) <= 8, "pthread_attr_t alignment");
++typedef struct { unsigned long long opaque[sizeof(pthread_attr_t) / 8]; } go_pthread_attr;
++*/
++import "C"
++
++const (
++	EINTR     = C.EINTR
++	EFAULT    = C.EFAULT
++	EAGAIN    = C.EAGAIN
++	ETIMEDOUT = C.ETIMEDOUT
++	ESRCH     = C.ESRCH
++	ENOTSUP   = C.ENOTSUP
++
++	O_WRONLY   = C.O_WRONLY
++	O_NONBLOCK = C.O_NONBLOCK
++	O_CREAT    = C.O_CREAT
++	O_TRUNC    = C.O_TRUNC
++	O_CLOEXEC  = C.O_CLOEXEC
++
++	F_GETFL = C.F_GETFL
++	F_SETFL = C.F_SETFL
++	F_GETFD = C.F_GETFD
++	F_SETFD = C.F_SETFD
++
++	FD_CLOEXEC = C.FD_CLOEXEC
++
++	PROT_NONE  = C.PROT_NONE
++	PROT_READ  = C.PROT_READ
++	PROT_WRITE = C.PROT_WRITE
++	PROT_EXEC  = C.PROT_EXEC
++
++	MAP_ANON    = C.MAP_ANON
++	MAP_PRIVATE = C.MAP_PRIVATE
++	MAP_FIXED   = C.MAP_FIXED
++	MAP_STACK   = C.MAP_STACK
++
++	POSIX_MADV_DONTNEED   = C.POSIX_MADV_DONTNEED
++	POSIX_MADV_DISCARD_NP = C.POSIX_MADV_DISCARD_NP
++
++	// QNX 8.0 has no SA_RESTART (<signal.h>: "not supported yet"):
++	// a signal always interrupts a blocking call with EINTR.
++	SA_SIGINFO = C.SA_SIGINFO
++	SA_ONSTACK = C.SA_ONSTACK
++
++	SIG_BLOCK   = C.SIG_BLOCK
++	SIG_UNBLOCK = C.SIG_UNBLOCK
++	SIG_SETMASK = C.SIG_SETMASK
++
++	SS_DISABLE = C.SS_DISABLE
++
++	PTHREAD_CREATE_DETACHED = C.PTHREAD_CREATE_DETACHED
++
++	CLOCK_REALTIME  = C.CLOCK_REALTIME
++	CLOCK_MONOTONIC = C.CLOCK_MONOTONIC
++
++	SC_NPROCESSORS_ONLN = C._SC_NPROCESSORS_ONLN
++	SC_PAGESIZE         = C._SC_PAGESIZE
++
++	NSIG = C.NSIG
++
++	SIGHUP    = C.SIGHUP
++	SIGINT    = C.SIGINT
++	SIGQUIT   = C.SIGQUIT
++	SIGILL    = C.SIGILL
++	SIGTRAP   = C.SIGTRAP
++	SIGABRT   = C.SIGABRT
++	SIGEMT    = C.SIGEMT
++	SIGFPE    = C.SIGFPE
++	SIGKILL   = C.SIGKILL
++	SIGBUS    = C.SIGBUS
++	SIGSEGV   = C.SIGSEGV
++	SIGSYS    = C.SIGSYS
++	SIGPIPE   = C.SIGPIPE
++	SIGALRM   = C.SIGALRM
++	SIGTERM   = C.SIGTERM
++	SIGUSR1   = C.SIGUSR1
++	SIGUSR2   = C.SIGUSR2
++	SIGCHLD   = C.SIGCHLD
++	SIGPWR    = C.SIGPWR
++	SIGWINCH  = C.SIGWINCH
++	SIGURG    = C.SIGURG
++	SIGPOLL   = C.SIGPOLL
++	SIGSTOP   = C.SIGSTOP
++	SIGTSTP   = C.SIGTSTP
++	SIGCONT   = C.SIGCONT
++	SIGTTIN   = C.SIGTTIN
++	SIGTTOU   = C.SIGTTOU
++	SIGVTALRM = C.SIGVTALRM
++	SIGPROF   = C.SIGPROF
++	SIGXCPU   = C.SIGXCPU
++	SIGXFSZ   = C.SIGXFSZ
++	SIGRTMIN  = C.SIGRTMIN
++	SIGRTMAX  = C.SIGRTMAX
++
++	FPE_INTDIV = C.FPE_INTDIV
++	FPE_INTOVF = C.FPE_INTOVF
++	FPE_FLTDIV = C.FPE_FLTDIV
++	FPE_FLTOVF = C.FPE_FLTOVF
++	FPE_FLTUND = C.FPE_FLTUND
++	FPE_FLTRES = C.FPE_FLTRES
++	FPE_FLTINV = C.FPE_FLTINV
++	FPE_FLTSUB = C.FPE_FLTSUB
++
++	BUS_ADRALN = C.BUS_ADRALN
++	BUS_ADRERR = C.BUS_ADRERR
++	BUS_OBJERR = C.BUS_OBJERR
++
++	SEGV_MAPERR = C.SEGV_MAPERR
++	SEGV_ACCERR = C.SEGV_ACCERR
++
++	SI_USER = C.SI_USER
++
++	ITIMER_REAL    = C.ITIMER_REAL
++	ITIMER_VIRTUAL = C.ITIMER_VIRTUAL
++	ITIMER_PROF    = C.ITIMER_PROF
++
++	POLLIN   = C.POLLIN
++	POLLOUT  = C.POLLOUT
++	POLLHUP  = C.POLLHUP
++	POLLERR  = C.POLLERR
++	POLLNVAL = C.POLLNVAL
++
++	SiginfoAddrOff = C.siginfo_addr_off
++	SiginfoPidOff  = C.siginfo_pid_off
++)
++
++type Sigset C.sigset_t
++type Siginfo C.siginfo_t
++type Sigaction C.struct_sigaction
++type StackT C.stack_t
++
++type Timespec C.struct_timespec
++type Timeval C.struct_timeval
++type Itimerval C.struct_itimerval
++
++type Ucontext C.ucontext_t
++type Mcontext C.mcontext_t
++type CpuRegisters C.X86_64_CPU_REGISTERS
++
++type PollFd C.struct_pollfd
++
++type Pthread C.pthread_t
++type PthreadAttr C.go_pthread_attr
++type Sem C.sem_t
+diff --git a/src/runtime/defs_qnx_amd64.go b/src/runtime/defs_qnx_amd64.go
+new file mode 100644
+index 00000000..8b550832
+--- /dev/null
++++ b/src/runtime/defs_qnx_amd64.go
+@@ -0,0 +1,258 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++// Generated from defs_qnx.go with cgo -godefs against the QNX SDP 8.0
++// headers (GOARCH=amd64 CC=ntox86_64-gcc), then converted to runtime naming
++// conventions by hand, as for the other ports' defs files. Do not change a
++// value or layout here without regenerating and comparing.
++
++package runtime
++
++import "unsafe"
++
++const (
++	_EINTR     = 0x4
++	_EFAULT    = 0xe
++	_EAGAIN    = 0xb
++	_ETIMEDOUT = 0x104 // QNX-specific value (260)
++	_ESRCH     = 0x3
++	_ENOTSUP   = 0x30
++
++	_O_WRONLY   = 0x1
++	_O_NONBLOCK = 0x80
++	_O_CREAT    = 0x100
++	_O_TRUNC    = 0x200
++	_O_CLOEXEC  = 0x2000
++
++	_F_GETFL = 0x3
++	_F_SETFL = 0x4
++	_F_GETFD = 0x1
++	// _F_SETFD (0x2) and _FD_CLOEXEC (0x1) match the common values in os_unix.go.
++
++	_PROT_NONE  = 0x0
++	_PROT_READ  = 0x100
++	_PROT_WRITE = 0x200
++	_PROT_EXEC  = 0x400
++
++	_MAP_ANON    = 0x80000
++	_MAP_PRIVATE = 0x2
++	_MAP_FIXED   = 0x10
++	_MAP_STACK   = 0x1000
++
++	_POSIX_MADV_DONTNEED   = 0x4
++	_POSIX_MADV_DISCARD_NP = 0x5
++
++	// QNX 8.0 has no SA_RESTART: signals interrupt blocking calls (EINTR).
++	_SA_SIGINFO = 0x2
++	_SA_ONSTACK = 0x8
++
++	_SIG_BLOCK   = 0x0
++	_SIG_UNBLOCK = 0x1
++	_SIG_SETMASK = 0x2
++
++	_SS_DISABLE = 0x2
++
++	_PTHREAD_CREATE_DETACHED = 0x1
++
++	_CLOCK_REALTIME  = 0x0
++	_CLOCK_MONOTONIC = 0x2
++
++	_SC_NPROCESSORS_ONLN = 0x5b
++	_SC_PAGESIZE         = 0xb
++
++	_NSIG = 0x39 // valid signals are 1 .. _NSIG-1
++
++	_SIGHUP    = 0x1
++	_SIGINT    = 0x2
++	_SIGQUIT   = 0x3
++	_SIGILL    = 0x4
++	_SIGTRAP   = 0x5
++	_SIGABRT   = 0x6
++	_SIGEMT    = 0x7
++	_SIGFPE    = 0x8
++	_SIGKILL   = 0x9
++	_SIGBUS    = 0xa
++	_SIGSEGV   = 0xb
++	_SIGSYS    = 0xc
++	_SIGPIPE   = 0xd
++	_SIGALRM   = 0xe
++	_SIGTERM   = 0xf
++	_SIGUSR1   = 0x10
++	_SIGUSR2   = 0x11
++	_SIGCHLD   = 0x12
++	_SIGPWR    = 0x13
++	_SIGWINCH  = 0x14
++	_SIGURG    = 0x15
++	_SIGPOLL   = 0x16
++	_SIGSTOP   = 0x17
++	_SIGTSTP   = 0x18
++	_SIGCONT   = 0x19
++	_SIGTTIN   = 0x1a
++	_SIGTTOU   = 0x1b
++	_SIGVTALRM = 0x1c
++	_SIGPROF   = 0x1d
++	_SIGXCPU   = 0x1e
++	_SIGXFSZ   = 0x1f
++	_SIGRTMIN  = 0x29
++	_SIGRTMAX  = 0x38
++
++	_FPE_INTDIV = 0x1
++	_FPE_INTOVF = 0x2
++	_FPE_FLTDIV = 0x3
++	_FPE_FLTOVF = 0x4
++	_FPE_FLTUND = 0x5
++	_FPE_FLTRES = 0x6
++	_FPE_FLTINV = 0x7
++	_FPE_FLTSUB = 0x8
++
++	_BUS_ADRALN = 0x1
++	_BUS_ADRERR = 0x2
++	_BUS_OBJERR = 0x3
++
++	_SEGV_MAPERR = 0x1
++	_SEGV_ACCERR = 0x2
++
++	_SI_USER = 0x0
++
++	_ITIMER_REAL    = 0x0
++	_ITIMER_VIRTUAL = 0x1
++	_ITIMER_PROF    = 0x2
++
++	_POLLIN   = 0x5
++	_POLLOUT  = 0x2
++	_POLLHUP  = 0x40
++	_POLLERR  = 0x20
++	_POLLNVAL = 0x1000
++)
++
++// sigset is QNX's sigset_t: 64 bits, bit (sig-1) for signal sig.
++type sigset uint64
++
++// siginfo mirrors siginfo_t. The members behind the nested unions are read
++// at fixed offsets (offsetof in defs_qnx.go): si_pid at 16, si_addr at 32.
++type siginfo struct {
++	si_signo int32
++	si_code  int32
++	si_errno int32
++	_        [4]byte
++	_data    [32]byte
++}
++
++const (
++	_siginfo_pid_off  = 0x10
++	_siginfo_addr_off = 0x20
++)
++
++// sigactiont mirrors struct sigaction. Note the QNX field order: the
++// handler union, then sa_flags, then sa_mask (at offset 16).
++type sigactiont struct {
++	sa_sigaction uintptr
++	sa_flags     int32
++	sa_mask      sigset
++}
++
++type stackt struct {
++	ss_sp    uintptr
++	ss_size  uintptr
++	ss_flags int32
++	_        [4]byte
++}
++
++type timespec struct {
++	tv_sec  int64
++	tv_nsec int64
++}
++
++//go:nosplit
++func (ts *timespec) setNsec(ns int64) {
++	ts.tv_sec = ns / 1e9
++	ts.tv_nsec = ns % 1e9
++}
++
++// timeval: suseconds_t is 32 bits on QNX 8.0 x86_64.
++type timeval struct {
++	tv_sec  int64
++	tv_usec int32
++	_       [4]byte
++}
++
++func (tv *timeval) set_usec(x int32) {
++	tv.tv_usec = x
++}
++
++type itimerval struct {
++	it_interval timeval
++	it_value    timeval
++}
++
++// cpuregs mirrors X86_64_CPU_REGISTERS from <x86_64/context.h>. The order
++// follows the QNX kernel call convention, not the Linux ucontext order.
++type cpuregs struct {
++	rdi    uint64
++	rsi    uint64
++	rdx    uint64
++	r10    uint64
++	r8     uint64
++	r9     uint64
++	rax    uint64
++	rbx    uint64
++	rbp    uint64
++	rcx    uint64
++	r11    uint64
++	r12    uint64
++	r13    uint64
++	r14    uint64
++	r15    uint64
++	rip    uint64
++	cs     uint32
++	_      uint32
++	rflags uint64
++	rsp    uint64
++	ss     uint32
++	_      uint32
++}
++
++type mcontext struct {
++	cpu cpuregs
++	fpu [1024]byte
++}
++
++type ucontext struct {
++	uc_link     *ucontext
++	uc_sigmask  sigset
++	uc_stack    stackt
++	uc_mcontext mcontext
++}
++
++type pollfd struct {
++	fd      int32
++	events  int16
++	revents int16
++}
++
++// pthread is pthread_t: on QNX the 32-bit thread ID within the process.
++type pthread int32
++
++// pthreadattr is opaque storage for pthread_attr_t (104 bytes, 8-aligned).
++type pthreadattr struct {
++	_ [13]uint64
++}
++
++// semt is opaque storage for sem_t (8 bytes).
++type semt struct {
++	_ [2]uint32
++}
++
++// Compile-time checks that the sizes match the cgo -godefs output: each
++// expression is a negative (invalid) uintptr constant if a size differs.
++const (
++	_ = -(unsafe.Sizeof(siginfo{}) - 48)
++	_ = -(unsafe.Sizeof(sigactiont{}) - 24)
++	_ = -(unsafe.Sizeof(stackt{}) - 24)
++	_ = -(unsafe.Sizeof(timeval{}) - 16)
++	_ = -(unsafe.Sizeof(cpuregs{}) - 160)
++	_ = -(unsafe.Sizeof(ucontext{}) - 1224)
++	_ = -(unsafe.Sizeof(pthreadattr{}) - 104)
++	_ = -(unsafe.Sizeof(semt{}) - 8)
++)
+diff --git a/src/runtime/lock_sema.go b/src/runtime/lock_sema.go
+index 3e1b07b9..1d3cc06a 100644
+--- a/src/runtime/lock_sema.go
++++ b/src/runtime/lock_sema.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || netbsd || openbsd || plan9 || solaris || windows
++//go:build aix || darwin || netbsd || openbsd || plan9 || qnx || solaris || windows
+ 
+ package runtime
+ 
+diff --git a/src/runtime/mem_qnx.go b/src/runtime/mem_qnx.go
+new file mode 100644
+index 00000000..ce0a82fe
+--- /dev/null
++++ b/src/runtime/mem_qnx.go
+@@ -0,0 +1,82 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package runtime
++
++import (
++	"unsafe"
++)
++
++// Memory management for QNX OS 8.0, following mem_bsd.go.
++// mmap flag values come from <sys/mman.h> (defs_qnx_amd64.go); they differ
++// from other systems (for example MAP_ANON is 0x80000).
++
++// Don't split the stack as this function may be invoked without a valid G,
++// which prevents us from allocating more stack.
++//
++//go:nosplit
++func sysAllocOS(n uintptr, _ string) unsafe.Pointer {
++	v, err := mmap(nil, n, _PROT_READ|_PROT_WRITE, _MAP_ANON|_MAP_PRIVATE, -1, 0)
++	if err != 0 {
++		return nil
++	}
++	return v
++}
++
++// sysUnusedOS tells the OS that the contents of [v, v+n) are no longer
++// needed. QNX 8.0 libc has no madvise(); posix_madvise with the QNX
++// extension POSIX_MADV_DISCARD_NP releases the pages. The runtime zeroes
++// such memory before reuse (needZeroAfterSysUnusedOS).
++func sysUnusedOS(v unsafe.Pointer, n uintptr) {
++	posix_madvise(v, n, _POSIX_MADV_DISCARD_NP)
++}
++
++func sysUsedOS(v unsafe.Pointer, n uintptr) {
++}
++
++func sysHugePageOS(v unsafe.Pointer, n uintptr) {
++}
++
++func sysNoHugePageOS(v unsafe.Pointer, n uintptr) {
++}
++
++func sysHugePageCollapseOS(v unsafe.Pointer, n uintptr) {
++}
++
++// Don't split the stack as this function may be invoked without a valid G,
++// which prevents us from allocating more stack.
++//
++//go:nosplit
++func sysFreeOS(v unsafe.Pointer, n uintptr) {
++	munmap(v, n)
++}
++
++func sysFaultOS(v unsafe.Pointer, n uintptr) {
++	mmap(v, n, _PROT_NONE, _MAP_ANON|_MAP_PRIVATE|_MAP_FIXED, -1, 0)
++}
++
++func sysReserveOS(v unsafe.Pointer, n uintptr, _ string) unsafe.Pointer {
++	p, err := mmap(v, n, _PROT_NONE, _MAP_ANON|_MAP_PRIVATE, -1, 0)
++	if err != 0 {
++		return nil
++	}
++	return p
++}
++
++const _ENOMEM = 12
++
++func sysMapOS(v unsafe.Pointer, n uintptr, _ string) {
++	p, err := mmap(v, n, _PROT_READ|_PROT_WRITE, _MAP_ANON|_MAP_FIXED|_MAP_PRIVATE, -1, 0)
++	if err == _ENOMEM {
++		throw("runtime: out of memory")
++	}
++	if p != v || err != 0 {
++		print("runtime: mmap(", v, ", ", n, ") returned ", p, ", ", err, "\n")
++		throw("runtime: cannot map pages in arena address space")
++	}
++}
++
++func needZeroAfterSysUnusedOS() bool {
++	return true
++}
+diff --git a/src/runtime/mmap.go b/src/runtime/mmap.go
+index 9a7b2985..5621e215 100644
+--- a/src/runtime/mmap.go
++++ b/src/runtime/mmap.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !aix && !darwin && !js && !((linux && (amd64 || arm64 || loong64)) || (freebsd && amd64)) && !openbsd && !plan9 && !solaris && !windows
++//go:build !aix && !darwin && !js && !((linux && (amd64 || arm64 || loong64)) || (freebsd && amd64)) && !openbsd && !plan9 && !qnx && !solaris && !windows
+ 
+ package runtime
+ 
+diff --git a/src/runtime/nbpipe_pipe2.go b/src/runtime/nbpipe_pipe2.go
+index 22d60b4a..d49bdfc1 100644
+--- a/src/runtime/nbpipe_pipe2.go
++++ b/src/runtime/nbpipe_pipe2.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build dragonfly || freebsd || linux || netbsd || openbsd || solaris
++//go:build dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris
+ 
+ package runtime
+ 
+diff --git a/src/runtime/netpoll_qnx.go b/src/runtime/netpoll_qnx.go
+new file mode 100644
+index 00000000..75d23511
+--- /dev/null
++++ b/src/runtime/netpoll_qnx.go
+@@ -0,0 +1,221 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package runtime
++
++import (
++	"internal/runtime/atomic"
++	"unsafe"
++)
++
++// Network poller for QNX OS 8.0.
++//
++// QNX 8.0 offers neither epoll nor kqueue (no <sys/epoll.h> or
++// <sys/event.h> in the SDP), but it has POSIX poll(). This poller is
++// therefore the poll()-based design of netpoll_aix.go: one array of
++// pollfd entries, slot 0 holding the read end of a wakeup pipe, and
++// pollDesc.user holding each descriptor's slot index.
++//
++// Locking (as on AIX): mtxset protects pfds/pds and is held for the
++// duration of poll(); a thread that wants to change the set first takes
++// mtxpoll and writes to the wakeup pipe (netpollwakeup), which makes a
++// blocked poll() return and release mtxset.
++//
++// A descriptor is armed one-shot: netpollarm sets POLLIN/POLLOUT and
++// netpoll clears the bit again when it reports the event.
++
++var (
++	pfds           []pollfd
++	pds            []*pollDesc
++	mtxpoll        mutex
++	mtxset         mutex
++	rdwake         int32
++	wrwake         int32
++	pendingUpdates int32
++
++	netpollWakeSig atomic.Uint32 // used to avoid duplicate calls of netpollBreak
++)
++
++func netpollinit() {
++	// Create the pipe we use to wakeup poll.
++	r, w, errno := nonblockingPipe()
++	if errno != 0 {
++		throw("netpollinit: failed to create pipe")
++	}
++	rdwake = r
++	wrwake = w
++
++	// Pre-allocate array of pollfd structures for poll.
++	pfds = make([]pollfd, 1, 128)
++
++	// Poll the read side of the pipe.
++	pfds[0].fd = rdwake
++	pfds[0].events = _POLLIN
++
++	pds = make([]*pollDesc, 1, 128)
++	pds[0] = nil
++}
++
++func netpollIsPollDescriptor(fd uintptr) bool {
++	return fd == uintptr(rdwake) || fd == uintptr(wrwake)
++}
++
++// netpollwakeup writes on wrwake to wakeup poll before any changes.
++// Called with mtxpoll held.
++func netpollwakeup() {
++	if pendingUpdates == 0 {
++		pendingUpdates = 1
++		b := [1]byte{0}
++		write(uintptr(wrwake), unsafe.Pointer(&b[0]), 1)
++	}
++}
++
++func netpollopen(fd uintptr, pd *pollDesc) int32 {
++	lock(&mtxpoll)
++	netpollwakeup()
++
++	lock(&mtxset)
++	unlock(&mtxpoll)
++
++	// We don't worry about pd.fdseq here,
++	// as mtxset protects us from stale pollDescs.
++
++	pd.user = uint32(len(pfds))
++	pfds = append(pfds, pollfd{fd: int32(fd)})
++	pds = append(pds, pd)
++	unlock(&mtxset)
++	return 0
++}
++
++func netpollclose(fd uintptr) int32 {
++	lock(&mtxpoll)
++	netpollwakeup()
++
++	lock(&mtxset)
++	unlock(&mtxpoll)
++
++	for i := 1; i < len(pfds); i++ {
++		if pfds[i].fd == int32(fd) {
++			pfds[i] = pfds[len(pfds)-1]
++			pfds = pfds[:len(pfds)-1]
++
++			pds[i] = pds[len(pds)-1]
++			pds[i].user = uint32(i)
++			pds = pds[:len(pds)-1]
++			break
++		}
++	}
++	unlock(&mtxset)
++	return 0
++}
++
++func netpollarm(pd *pollDesc, mode int) {
++	lock(&mtxpoll)
++	netpollwakeup()
++
++	lock(&mtxset)
++	unlock(&mtxpoll)
++
++	switch mode {
++	case 'r':
++		pfds[pd.user].events |= _POLLIN
++	case 'w':
++		pfds[pd.user].events |= _POLLOUT
++	}
++	unlock(&mtxset)
++}
++
++// netpollBreak interrupts a poll.
++func netpollBreak() {
++	// Failing to cas indicates there is an in-flight wakeup, so we're done here.
++	if !netpollWakeSig.CompareAndSwap(0, 1) {
++		return
++	}
++
++	b := [1]byte{0}
++	write(uintptr(wrwake), unsafe.Pointer(&b[0]), 1)
++}
++
++// netpoll checks for ready network connections.
++// Returns a list of goroutines that become runnable,
++// and a delta to add to netpollWaiters.
++// This must never return an empty list with a non-zero delta.
++//
++// delay < 0: blocks indefinitely
++// delay == 0: does not block, just polls
++// delay > 0: block for up to that many nanoseconds
++//
++//go:nowritebarrierrec
++func netpoll(delay int64) (gList, int32) {
++	var timeout int32 // milliseconds, as poll() takes it
++	if delay < 0 {
++		timeout = -1
++	} else if delay == 0 {
++		// Like AIX, do not poll here: a non-blocking poll would have to
++		// take mtxset and could consume a pending netpollwakeup. Ready
++		// descriptors are picked up by the next blocking netpoll.
++		return gList{}, 0
++	} else if delay < 1e6 {
++		timeout = 1
++	} else if delay < 1e15 {
++		timeout = int32(delay / 1e6)
++	} else {
++		// An arbitrary cap on how long to wait for a timer.
++		// 1e9 ms == ~11.5 days.
++		timeout = 1e9
++	}
++retry:
++	lock(&mtxpoll)
++	lock(&mtxset)
++	pendingUpdates = 0
++	unlock(&mtxpoll)
++
++	n := poll(&pfds[0], uintptr(len(pfds)), timeout)
++	if n < 0 {
++		if n != -_EINTR {
++			println("errno=", -n, " len(pfds)=", len(pfds))
++			throw("poll failed")
++		}
++		unlock(&mtxset)
++		// If a timed sleep was interrupted, just return to
++		// recalculate how long we should sleep now.
++		if timeout > 0 {
++			return gList{}, 0
++		}
++		goto retry
++	}
++	// Check if some descriptors need to be changed
++	if n != 0 && pfds[0].revents&(_POLLIN|_POLLHUP|_POLLERR) != 0 {
++		// Drain the wakeup pipe. (delay != 0 here: see above.)
++		var b [1]byte
++		for read(rdwake, unsafe.Pointer(&b[0]), 1) == 1 {
++		}
++		netpollWakeSig.Store(0)
++		// Still look at the other fds even if the mode may have
++		// changed, as netpollBreak might have been called.
++		n--
++	}
++	var toRun gList
++	delta := int32(0)
++	for i := 1; i < len(pfds) && n > 0; i++ {
++		pfd := &pfds[i]
++
++		var mode int32
++		if pfd.revents&(_POLLIN|_POLLHUP|_POLLERR) != 0 {
++			mode += 'r'
++			pfd.events &= ^_POLLIN
++		}
++		if pfd.revents&(_POLLOUT|_POLLHUP|_POLLERR) != 0 {
++			mode += 'w'
++			pfd.events &= ^_POLLOUT
++		}
++		if mode != 0 {
++			pds[i].setEventErr(pfd.revents == _POLLERR, 0)
++			delta += netpollready(&toRun, pds[i], mode)
++			n--
++		}
++	}
++	unlock(&mtxset)
++	return toRun, delta
++}
+diff --git a/src/runtime/os_qnx.go b/src/runtime/os_qnx.go
+new file mode 100644
+index 00000000..e0c10f0a
+--- /dev/null
++++ b/src/runtime/os_qnx.go
+@@ -0,0 +1,331 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++// Operating system interface for QNX OS 8.0.
++//
++// The structure follows the other libc-based ports (os_openbsd.go,
++// os_darwin.go). QNX-specific choices are explained where they are made;
++// the facts they rely on are recorded, with how they were verified, in the
++// qnx8-go porting notes.
++
++package runtime
++
++import (
++	"internal/abi"
++	"unsafe"
++)
++
++type mOS struct {
++	// sem is the M's semaphore for lock_sema.go (semasleep/semawakeup).
++	// QNX has no futex-like "sleep on address" call in libc, so each M
++	// owns a POSIX unnamed semaphore, initialized lazily by semacreate.
++	sem     semt
++	seminit bool
++}
++
++var sigset_all = ^sigset(0)
++
++//go:nosplit
++func getCPUCount() int32 {
++	n := sysconf(_SC_NPROCESSORS_ONLN)
++	if n < 1 {
++		return 1
++	}
++	return int32(n)
++}
++
++func getPageSize() uintptr {
++	n := sysconf(_SC_PAGESIZE)
++	if n < 1 {
++		return 0
++	}
++	return uintptr(n)
++}
++
++func osinit() {
++	numCPUStartup = getCPUCount()
++	physPageSize = getPageSize()
++}
++
++// semacreate initializes mp's semaphore. lock_sema.go calls it before
++// every potential sleep, so it must be cheap and idempotent. It runs on
++// the M itself (or, for a new M, before the M can sleep), so seminit needs
++// no synchronization.
++//
++//go:nosplit
++func semacreate(mp *m) {
++	if mp.seminit {
++		return
++	}
++	if ret := sem_init(&mp.sem, 0 /* process-private */, 0); ret != 0 {
++		systemstack(func() {
++			print("runtime: sem_init failed with ", -ret, "\n")
++			throw("semacreate")
++		})
++	}
++	mp.seminit = true
++}
++
++// semasleep waits on the current M's semaphore for at most ns
++// nanoseconds (forever if ns < 0). It returns 0 if the semaphore was
++// acquired and -1 on timeout.
++//
++// QNX has no SA_RESTART, so every signal delivered to this thread (for
++// example the SIGURG used for goroutine preemption) interrupts the wait
++// with EINTR. The wait is simply resumed; the deadline is absolute
++// (CLOCK_MONOTONIC, the same clock as nanotime), so retries do not extend
++// it.
++//
++//go:nosplit
++func semasleep(ns int64) int32 {
++	mp := getg().m
++	if ns < 0 {
++		for {
++			ret := sem_wait(&mp.sem)
++			if ret == 0 {
++				return 0
++			}
++			if ret != -_EINTR {
++				semfail("sem_wait", ret)
++			}
++		}
++	}
++	var ts timespec
++	ts.setNsec(nanotime() + ns)
++	for {
++		ret := sem_clockwait(&mp.sem, _CLOCK_MONOTONIC, &ts)
++		switch ret {
++		case 0:
++			return 0
++		case -_ETIMEDOUT:
++			return -1
++		case -_EINTR:
++			continue
++		}
++		semfail("sem_clockwait", ret)
++	}
++}
++
++// semawakeup wakes mp if it is sleeping in semasleep, or makes its next
++// semasleep return immediately. It can be called on a signal stack;
++// sem_post is async-signal-safe.
++//
++//go:nosplit
++func semawakeup(mp *m) {
++	if ret := sem_post(&mp.sem); ret != 0 {
++		semfail("sem_post", ret)
++	}
++}
++
++//go:nosplit
++func semfail(op string, ret int32) {
++	systemstack(func() {
++		print("runtime: ", op, " failed with ", -ret, "\n")
++		throw("semaphore failure")
++	})
++}
++
++// mstart_stub provides glue code to call mstart from pthread_create.
++func mstart_stub()
++
++// May run with m.p==nil, so write barriers are not allowed.
++//
++//go:nowritebarrierrec
++func newosproc(mp *m) {
++	if false {
++		print("newosproc m=", mp, " g=", mp.g0, " id=", mp.id, " ostk=", &mp, "\n")
++	}
++
++	// Initialize an attribute object.
++	var attr pthreadattr
++	if err := pthread_attr_init(&attr); err != 0 {
++		writeErrStr(failthreadcreate)
++		exit(1)
++	}
++
++	// Find out OS stack size for our own stack guard.
++	var stacksize uintptr
++	if pthread_attr_getstacksize(&attr, &stacksize) != 0 {
++		writeErrStr(failthreadcreate)
++		exit(1)
++	}
++	mp.g0.stack.hi = stacksize // for mstart
++
++	// Tell the pthread library we won't join with this thread.
++	if pthread_attr_setdetachstate(&attr, _PTHREAD_CREATE_DETACHED) != 0 {
++		writeErrStr(failthreadcreate)
++		exit(1)
++	}
++
++	// Finally, create the thread. It starts at mstart_stub, which does some low-level
++	// setup and then calls mstart. All signals are blocked while the thread
++	// is created so that it starts with them blocked; minit unblocks them.
++	var oset sigset
++	sigprocmask(_SIG_SETMASK, &sigset_all, &oset)
++	err := retryOnEAGAIN(func() int32 {
++		return pthread_create(&attr, abi.FuncPCABI0(mstart_stub), unsafe.Pointer(mp))
++	})
++	sigprocmask(_SIG_SETMASK, &oset, nil)
++	if err != 0 {
++		writeErrStr(failthreadcreate)
++		exit(1)
++	}
++
++	pthread_attr_destroy(&attr)
++}
++
++//go:nowritebarrierrec
++//go:nosplit
++func newosproc0(stacksize uintptr, fn unsafe.Pointer) {
++	throw("bad newosproc0")
++}
++
++var urandom_dev = []byte("/dev/urandom\x00")
++
++//go:nosplit
++func readRandom(r []byte) int {
++	fd := open(&urandom_dev[0], 0 /* O_RDONLY */, 0)
++	if fd < 0 {
++		return -1
++	}
++	n := read(fd, unsafe.Pointer(&r[0]), int32(len(r)))
++	closefd(fd)
++	return int(n)
++}
++
++func goenvs() {
++	goenvs_unix()
++}
++
++// Called to initialize a new m (including the bootstrap m).
++// Called on the parent thread (main thread in case of bootstrap), can allocate memory.
++func mpreinit(mp *m) {
++	gsignalSize := int32(32 * 1024)
++	mp.gsignal = malg(gsignalSize)
++	mp.gsignal.m = mp
++}
++
++// Called to initialize a new m (including the bootstrap m).
++// Called on the new thread, can not allocate memory.
++func minit() {
++	getg().m.procid = uint64(pthread_self())
++	minitSignals()
++}
++
++// Called from dropm to undo the effect of an minit.
++//
++//go:nosplit
++func unminit() {
++	unminitSignals()
++	getg().m.procid = 0
++}
++
++// Called from mexit, but not from dropm, to undo the effect of thread-owned
++// resources in minit, semacreate, or elsewhere. Do not take locks after calling this.
++//
++// This always runs without a P, so //go:nowritebarrierrec is required.
++//
++//go:nowritebarrierrec
++func mdestroy(mp *m) {
++	if mp.seminit {
++		sem_destroy(&mp.sem)
++		mp.seminit = false
++	}
++}
++
++//go:nowritebarrierrec
++//go:nosplit
++func libpreinit() {}
++
++// ---- Signals ---------------------------------------------------------------
++
++func sigtramp()
++
++// setsig installs fn as the handler for signal i. Go's handler runs on the
++// alternate signal stack with all signals blocked. SA_RESTART is not
++// requested because QNX 8.0 does not support it; the runtime and the os
++// and syscall packages retry calls that fail with EINTR.
++//
++//go:nosplit
++//go:nowritebarrierrec
++func setsig(i uint32, fn uintptr) {
++	var sa sigactiont
++	sa.sa_flags = _SA_SIGINFO | _SA_ONSTACK
++	sa.sa_mask = sigset_all
++	if fn == abi.FuncPCABIInternal(sighandler) { // abi.FuncPCABIInternal(sighandler) matches the callers in signal_unix.go
++		fn = abi.FuncPCABI0(sigtramp)
++	}
++	sa.sa_sigaction = fn
++	sigaction(i, &sa, nil)
++}
++
++//go:nosplit
++//go:nowritebarrierrec
++func setsigstack(i uint32) {
++	throw("setsigstack")
++}
++
++//go:nosplit
++//go:nowritebarrierrec
++func getsig(i uint32) uintptr {
++	var sa sigactiont
++	sigaction(i, nil, &sa)
++	return sa.sa_sigaction
++}
++
++// setSignalstackSP sets the ss_sp field of a stackt.
++//
++//go:nosplit
++func setSignalstackSP(s *stackt, sp uintptr) {
++	s.ss_sp = sp
++}
++
++//go:nosplit
++//go:nowritebarrierrec
++func sigaddset(mask *sigset, i int) {
++	*mask |= 1 << (uint32(i) - 1)
++}
++
++func sigdelset(mask *sigset, i int) {
++	*mask &^= 1 << (uint32(i) - 1)
++}
++
++//go:nosplit
++func (c *sigctxt) fixsigcode(sig uint32) {
++}
++
++func setProcessCPUProfiler(hz int32) {
++	setProcessCPUProfilerTimer(hz)
++}
++
++func setThreadCPUProfiler(hz int32) {
++	setThreadCPUProfilerHz(hz)
++}
++
++//go:nosplit
++func validSIGPROF(mp *m, c *sigctxt) bool {
++	return true
++}
++
++// raise sends sig to the calling thread.
++//
++//go:nosplit
++func raise(sig uint32) {
++	pthread_kill(pthread_self(), sig)
++}
++
++// signalM sends sig to the thread running mp. m.procid holds the
++// thread's pthread_t (see minit).
++func signalM(mp *m, sig int) {
++	pthread_kill(pthread(mp.procid), uint32(sig))
++}
++
++// sigPerThreadSyscall is only used on linux, so we assign a bogus signal
++// number.
++const sigPerThreadSyscall = 1 << 31
++
++//go:nosplit
++func runPerThreadSyscall() {
++	throw("runPerThreadSyscall only valid on linux")
++}
+diff --git a/src/runtime/proc.go b/src/runtime/proc.go
+index b8d4d150..37e92ee8 100644
+--- a/src/runtime/proc.go
++++ b/src/runtime/proc.go
+@@ -807,7 +807,7 @@ func getGodebugEarly() (string, bool) {
+ 	const prefix = "GODEBUG="
+ 	var env string
+ 	switch GOOS {
+-	case "aix", "darwin", "ios", "dragonfly", "freebsd", "netbsd", "openbsd", "illumos", "solaris", "linux":
++	case "aix", "darwin", "ios", "dragonfly", "freebsd", "netbsd", "openbsd", "illumos", "qnx", "solaris", "linux":
+ 		// Similar to goenv_unix but extracts the environment value for
+ 		// GODEBUG directly.
+ 		// TODO(moehrmann): remove when general goenvs() can be called before cpuinit()
+@@ -1843,7 +1843,7 @@ func startTheWorldWithSema(now int64, w worldStop) int64 {
+ // via libcall.
+ func usesLibcall() bool {
+ 	switch GOOS {
+-	case "aix", "darwin", "illumos", "ios", "openbsd", "solaris", "windows":
++	case "aix", "darwin", "illumos", "ios", "openbsd", "qnx", "solaris", "windows":
+ 		return true
+ 	}
+ 	return false
+@@ -1853,7 +1853,7 @@ func usesLibcall() bool {
+ // system-allocated stack.
+ func mStackIsSystemAllocated() bool {
+ 	switch GOOS {
+-	case "aix", "darwin", "plan9", "illumos", "ios", "openbsd", "solaris", "windows":
++	case "aix", "darwin", "plan9", "illumos", "ios", "openbsd", "qnx", "solaris", "windows":
+ 		return true
+ 	}
+ 	return false
+diff --git a/src/runtime/rt0_qnx_amd64.s b/src/runtime/rt0_qnx_amd64.s
+new file mode 100644
+index 00000000..f8d2fff6
+--- /dev/null
++++ b/src/runtime/rt0_qnx_amd64.s
+@@ -0,0 +1,45 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++#include "textflag.h"
++
++// _rt0_amd64_qnx is the ELF entry point, entered from the QNX dynamic
++// loader (ldqnx-64.so.2) with the initial process stack:
++//
++//	0(SP)   argc
++//	8(SP)   argv[0] ... argv[argc-1], NULL
++//	        envp[0] ... NULL
++//	        auxv[0] ... AT_NULL
++//
++// and DX = a function the program should register with atexit.
++//
++// On QNX the C library is not initialized by the loader: the C start-up
++// code (crt1.o _start, SDP 8.0) calls
++//
++//	_init_libc(argc, argv, envp, auxv, exit_func)
++//
++// before anything else, and libc functions (errno, pthreads, malloc, ...)
++// depend on it. Go programs do not link crt1.o, so do the same here and
++// then continue with the generic amd64 start-up, which expects the
++// original argc/argv layout at 0(SP).
++TEXT _rt0_amd64_qnx(SB),NOSPLIT|NOFRAME,$0
++	MOVQ	DX, R8			// arg 5 - exit_func from the loader
++	MOVL	0(SP), DI		// arg 1 - argc (int; zero-extended, as crt1.o reads it)
++	LEAQ	8(SP), SI		// arg 2 - argv
++	LEAQ	8(SI)(DI*8), DX		// arg 3 - envp = &argv[argc+1]
++	MOVQ	DX, CX
++envloop:				// arg 4 - auxv follows envp's NULL
++	CMPQ	0(CX), $0
++	JEQ	envdone
++	ADDQ	$8, CX
++	JMP	envloop
++envdone:
++	ADDQ	$8, CX
++
++	MOVQ	SP, R12			// R12 is callee-saved in the C ABI
++	ANDQ	$~15, SP		// C ABI stack alignment
++	CALL	libc__init_libc(SB)
++	MOVQ	R12, SP
++
++	JMP	_rt0_amd64(SB)
+diff --git a/src/runtime/security_qnx.go b/src/runtime/security_qnx.go
+new file mode 100644
+index 00000000..c3df44ed
+--- /dev/null
++++ b/src/runtime/security_qnx.go
+@@ -0,0 +1,42 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package runtime
++
++import (
++	"internal/abi"
++	"unsafe"
++)
++
++// QNX 8.0 libc has no issetugid(3) (see security_issetugid.go for the
++// systems that do). A process is treated as running in secure mode when
++// its real and effective user or group IDs differ, i.e. it was started
++// from a set-user-ID or set-group-ID executable.
++
++// secureMode is only ever mutated in schedinit, so we don't need to worry about
++// synchronization primitives.
++var secureMode bool
++
++func initSecureMode() {
++	secureMode = issetid() != 0
++}
++
++func isSecureMode() bool {
++	return secureMode
++}
++
++// issetid returns 1 if getuid() != geteuid() or getgid() != getegid().
++//
++//go:nosplit
++//go:cgo_unsafe_args
++func issetid() (ret int32) {
++	libcCall(unsafe.Pointer(abi.FuncPCABI0(issetid_trampoline)), unsafe.Pointer(&ret))
++	return
++}
++func issetid_trampoline()
++
++//go:cgo_import_dynamic libc_getuid getuid "libc.so.6"
++//go:cgo_import_dynamic libc_geteuid geteuid "libc.so.6"
++//go:cgo_import_dynamic libc_getgid getgid "libc.so.6"
++//go:cgo_import_dynamic libc_getegid getegid "libc.so.6"
+diff --git a/src/runtime/signal_amd64.go b/src/runtime/signal_amd64.go
+index 8ade2088..161fd11c 100644
+--- a/src/runtime/signal_amd64.go
++++ b/src/runtime/signal_amd64.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build amd64 && (darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris)
++//go:build amd64 && (darwin || dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris)
+ 
+ package runtime
+ 
+diff --git a/src/runtime/signal_qnx.go b/src/runtime/signal_qnx.go
+new file mode 100644
+index 00000000..8ae607d9
+--- /dev/null
++++ b/src/runtime/signal_qnx.go
+@@ -0,0 +1,72 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package runtime
++
++// sigtable describes QNX OS 8.0 signals 0 .. _NSIG-1 (<signal.h>, SDP 8.0).
++//
++// QNX numbering differs from both Linux and the BSDs (for example SIGUSR1
++// is 16, SIGCHLD 18, SIGURG 21, SIGSTOP 23). Numbers 33-40 are not defined
++// by QNX and 57-64 are reserved and always masked by the kernel, so they
++// get flags 0: the runtime then never installs or queries a handler for
++// them (sigaction on an undefined signal fails).
++var sigtable = [...]sigTabT{
++	/*  0 */ {0, "SIGNONE: no trap"},
++	/*  1 */ {_SigNotify + _SigKill, "SIGHUP: terminal line hangup"},
++	/*  2 */ {_SigNotify + _SigKill, "SIGINT: interrupt"},
++	/*  3 */ {_SigNotify + _SigThrow, "SIGQUIT: quit"},
++	/*  4 */ {_SigThrow + _SigUnblock, "SIGILL: illegal instruction"},
++	/*  5 */ {_SigThrow + _SigUnblock, "SIGTRAP: trace trap"},
++	/*  6 */ {_SigNotify + _SigThrow, "SIGABRT: abort"},
++	/*  7 */ {_SigThrow, "SIGEMT: emulate instruction executed"},
++	/*  8 */ {_SigPanic + _SigUnblock, "SIGFPE: floating-point exception"},
++	/*  9 */ {0, "SIGKILL: kill"},
++	/* 10 */ {_SigPanic + _SigUnblock, "SIGBUS: bus error"},
++	/* 11 */ {_SigPanic + _SigUnblock, "SIGSEGV: segmentation violation"},
++	/* 12 */ {_SigThrow, "SIGSYS: bad system call"},
++	/* 13 */ {_SigNotify, "SIGPIPE: write to broken pipe"},
++	/* 14 */ {_SigNotify, "SIGALRM: alarm clock"},
++	/* 15 */ {_SigNotify + _SigKill, "SIGTERM: termination"},
++	/* 16 */ {_SigNotify, "SIGUSR1: user-defined signal 1"},
++	/* 17 */ {_SigNotify, "SIGUSR2: user-defined signal 2"},
++	/* 18 */ {_SigNotify + _SigUnblock + _SigIgn, "SIGCHLD: child status has changed"},
++	/* 19 */ {_SigNotify, "SIGPWR: power-fail restart"},
++	/* 20 */ {_SigNotify + _SigIgn, "SIGWINCH: window size change"},
++	/* 21 */ {_SigNotify + _SigIgn, "SIGURG: urgent condition on I/O channel"},
++	/* 22 */ {_SigNotify, "SIGPOLL: pollable event occurred"},
++	/* 23 */ {0, "SIGSTOP: stop"},
++	/* 24 */ {_SigNotify + _SigDefault + _SigIgn, "SIGTSTP: keyboard stop"},
++	/* 25 */ {_SigNotify + _SigDefault + _SigIgn, "SIGCONT: continue after stop"},
++	/* 26 */ {_SigNotify + _SigDefault + _SigIgn, "SIGTTIN: background read from tty"},
++	/* 27 */ {_SigNotify + _SigDefault + _SigIgn, "SIGTTOU: background write to tty"},
++	/* 28 */ {_SigNotify, "SIGVTALRM: virtual alarm clock"},
++	/* 29 */ {_SigNotify + _SigUnblock, "SIGPROF: profiling alarm clock"},
++	/* 30 */ {_SigNotify, "SIGXCPU: cpu limit exceeded"},
++	/* 31 */ {_SigNotify, "SIGXFSZ: file size limit exceeded"},
++	/* 32 */ {0, "SIGDOOM: target thread unable to process signal"},
++	/* 33 */ {0, "signal 33"}, // 33-40 are not defined by QNX
++	/* 34 */ {0, "signal 34"},
++	/* 35 */ {0, "signal 35"},
++	/* 36 */ {0, "signal 36"},
++	/* 37 */ {0, "signal 37"},
++	/* 38 */ {0, "signal 38"},
++	/* 39 */ {0, "signal 39"},
++	/* 40 */ {0, "signal 40"},
++	/* 41 */ {_SigNotify, "SIGRTMIN: real-time signal"},
++	/* 42 */ {_SigNotify, "signal 42"},
++	/* 43 */ {_SigNotify, "signal 43"},
++	/* 44 */ {_SigNotify, "signal 44"},
++	/* 45 */ {_SigNotify, "signal 45"},
++	/* 46 */ {_SigNotify, "signal 46"},
++	/* 47 */ {_SigNotify, "signal 47"},
++	/* 48 */ {_SigNotify, "signal 48"},
++	/* 49 */ {_SigNotify, "signal 49"},
++	/* 50 */ {_SigNotify, "signal 50"},
++	/* 51 */ {_SigNotify, "signal 51"},
++	/* 52 */ {_SigNotify, "signal 52"},
++	/* 53 */ {_SigNotify, "signal 53"},
++	/* 54 */ {_SigNotify, "signal 54"},
++	/* 55 */ {_SigNotify, "signal 55"},
++	/* 56 */ {_SigNotify, "SIGRTMAX: real-time signal"},
++}
+diff --git a/src/runtime/signal_qnx_amd64.go b/src/runtime/signal_qnx_amd64.go
+new file mode 100644
+index 00000000..22e7ef30
+--- /dev/null
++++ b/src/runtime/signal_qnx_amd64.go
+@@ -0,0 +1,65 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package runtime
++
++import "unsafe"
++
++// sigctxt gives the generic amd64 signal code (signal_amd64.go) access to
++// the interrupted register state. On QNX the third argument of an
++// SA_SIGINFO handler is a ucontext_t whose uc_mcontext.cpu holds the
++// general registers in X86_64_CPU_REGISTERS order (defs_qnx_amd64.go).
++type sigctxt struct {
++	info *siginfo
++	ctxt unsafe.Pointer
++}
++
++//go:nosplit
++//go:nowritebarrierrec
++func (c *sigctxt) regs() *cpuregs {
++	return &(*ucontext)(c.ctxt).uc_mcontext.cpu
++}
++
++func (c *sigctxt) rax() uint64 { return c.regs().rax }
++func (c *sigctxt) rbx() uint64 { return c.regs().rbx }
++func (c *sigctxt) rcx() uint64 { return c.regs().rcx }
++func (c *sigctxt) rdx() uint64 { return c.regs().rdx }
++func (c *sigctxt) rdi() uint64 { return c.regs().rdi }
++func (c *sigctxt) rsi() uint64 { return c.regs().rsi }
++func (c *sigctxt) rbp() uint64 { return c.regs().rbp }
++func (c *sigctxt) rsp() uint64 { return c.regs().rsp }
++func (c *sigctxt) r8() uint64  { return c.regs().r8 }
++func (c *sigctxt) r9() uint64  { return c.regs().r9 }
++func (c *sigctxt) r10() uint64 { return c.regs().r10 }
++func (c *sigctxt) r11() uint64 { return c.regs().r11 }
++func (c *sigctxt) r12() uint64 { return c.regs().r12 }
++func (c *sigctxt) r13() uint64 { return c.regs().r13 }
++func (c *sigctxt) r14() uint64 { return c.regs().r14 }
++func (c *sigctxt) r15() uint64 { return c.regs().r15 }
++
++//go:nosplit
++//go:nowritebarrierrec
++func (c *sigctxt) rip() uint64 { return c.regs().rip }
++
++func (c *sigctxt) rflags() uint64 { return c.regs().rflags }
++func (c *sigctxt) cs() uint64     { return uint64(c.regs().cs) }
++
++// QNX's x86_64 register context does not include the fs and gs segment
++// registers; they are only printed in crash dumps.
++func (c *sigctxt) fs() uint64 { return 0 }
++func (c *sigctxt) gs() uint64 { return 0 }
++
++func (c *sigctxt) sigcode() uint64 { return uint64(c.info.si_code) }
++
++// si_addr lives in the __fault member of siginfo_t's union.
++func (c *sigctxt) sigaddr() uint64 {
++	return *(*uint64)(add(unsafe.Pointer(c.info), _siginfo_addr_off))
++}
++
++func (c *sigctxt) set_rip(x uint64)     { c.regs().rip = x }
++func (c *sigctxt) set_rsp(x uint64)     { c.regs().rsp = x }
++func (c *sigctxt) set_sigcode(x uint64) { c.info.si_code = int32(x) }
++func (c *sigctxt) set_sigaddr(x uint64) {
++	*(*uint64)(add(unsafe.Pointer(c.info), _siginfo_addr_off)) = x
++}
+diff --git a/src/runtime/stubs2.go b/src/runtime/stubs2.go
+index 39bde15b..1702fcfb 100644
+--- a/src/runtime/stubs2.go
++++ b/src/runtime/stubs2.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !aix && !darwin && !js && !openbsd && !plan9 && !solaris && !wasip1 && !windows
++//go:build !aix && !darwin && !js && !openbsd && !plan9 && !qnx && !solaris && !wasip1 && !windows
+ 
+ package runtime
+ 
+diff --git a/src/runtime/stubs3.go b/src/runtime/stubs3.go
+index c3749f34..81f51247 100644
+--- a/src/runtime/stubs3.go
++++ b/src/runtime/stubs3.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !aix && !darwin && !freebsd && !openbsd && !plan9 && !solaris && !wasip1
++//go:build !aix && !darwin && !freebsd && !openbsd && !plan9 && !qnx && !solaris && !wasip1
+ 
+ package runtime
+ 
+diff --git a/src/runtime/sys_libc.go b/src/runtime/sys_libc.go
+index 214e8793..8410e549 100644
+--- a/src/runtime/sys_libc.go
++++ b/src/runtime/sys_libc.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || openbsd
++//go:build darwin || openbsd || qnx
+ 
+ package runtime
+ 
+diff --git a/src/runtime/sys_qnx.go b/src/runtime/sys_qnx.go
+new file mode 100644
+index 00000000..2b8e4dae
+--- /dev/null
++++ b/src/runtime/sys_qnx.go
+@@ -0,0 +1,567 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++// System calls on QNX OS 8.0.
++//
++// QNX is a microkernel: most "system calls" of other Unix systems are
++// messages to resource managers, and the stable interface is the C library
++// (libc.so.6), not kernel call numbers. Like the openbsd, darwin, solaris
++// and aix ports, the runtime therefore calls libc functions. Each wrapper
++// below passes a pointer to its arguments to an assembly trampoline
++// (sys_qnx_$GOARCH.s), which loads them into C argument registers and calls
++// the libc function on the system stack via libcCall/asmcgocall.
++//
++// Conventions shared with the trampolines:
++//   - "//go:cgo_unsafe_args" lets a wrapper pass &firstArg as a pointer to
++//     all of its arguments laid out in memory.
++//   - Functions that report errors return a negative errno (computed by the
++//     trampoline from __get_errno_ptr()), unless noted otherwise.
++
++package runtime
++
++import (
++	"internal/abi"
++	"internal/runtime/atomic"
++	"unsafe"
++)
++
++// ---- Threads ---------------------------------------------------------------
++
++//go:nosplit
++//go:cgo_unsafe_args
++func pthread_attr_init(attr *pthreadattr) int32 {
++	ret := libcCall(unsafe.Pointer(abi.FuncPCABI0(pthread_attr_init_trampoline)), unsafe.Pointer(&attr))
++	KeepAlive(attr)
++	return ret
++}
++func pthread_attr_init_trampoline()
++
++//go:nosplit
++//go:cgo_unsafe_args
++func pthread_attr_destroy(attr *pthreadattr) int32 {
++	ret := libcCall(unsafe.Pointer(abi.FuncPCABI0(pthread_attr_destroy_trampoline)), unsafe.Pointer(&attr))
++	KeepAlive(attr)
++	return ret
++}
++func pthread_attr_destroy_trampoline()
++
++//go:nosplit
++//go:cgo_unsafe_args
++func pthread_attr_getstacksize(attr *pthreadattr, size *uintptr) int32 {
++	ret := libcCall(unsafe.Pointer(abi.FuncPCABI0(pthread_attr_getstacksize_trampoline)), unsafe.Pointer(&attr))
++	KeepAlive(attr)
++	KeepAlive(size)
++	return ret
++}
++func pthread_attr_getstacksize_trampoline()
++
++//go:nosplit
++//go:cgo_unsafe_args
++func pthread_attr_setstacksize(attr *pthreadattr, size uintptr) int32 {
++	ret := libcCall(unsafe.Pointer(abi.FuncPCABI0(pthread_attr_setstacksize_trampoline)), unsafe.Pointer(&attr))
++	KeepAlive(attr)
++	return ret
++}
++func pthread_attr_setstacksize_trampoline()
++
++//go:nosplit
++//go:cgo_unsafe_args
++func pthread_attr_setdetachstate(attr *pthreadattr, state int) int32 {
++	ret := libcCall(unsafe.Pointer(abi.FuncPCABI0(pthread_attr_setdetachstate_trampoline)), unsafe.Pointer(&attr))
++	KeepAlive(attr)
++	return ret
++}
++func pthread_attr_setdetachstate_trampoline()
++
++// pthread_create starts a detached thread at start(arg). It returns 0 or
++// a positive error number (pthread functions do not use errno).
++//
++//go:nosplit
++//go:cgo_unsafe_args
++func pthread_create(attr *pthreadattr, start uintptr, arg unsafe.Pointer) int32 {
++	ret := libcCall(unsafe.Pointer(abi.FuncPCABI0(pthread_create_trampoline)), unsafe.Pointer(&attr))
++	KeepAlive(attr)
++	KeepAlive(arg) // Just for consistency. Arg of course needs to be kept alive for the start function.
++	return ret
++}
++func pthread_create_trampoline()
++
++// pthread_self returns the calling thread's ID. On QNX a pthread_t is the
++// kernel thread ID within the process (the same value as gettid()), so it
++// can be used both as m.procid and as the pthread_kill target.
++//
++//go:nosplit
++//go:cgo_unsafe_args
++func pthread_self() (t pthread) {
++	libcCall(unsafe.Pointer(abi.FuncPCABI0(pthread_self_trampoline)), unsafe.Pointer(&t))
++	return
++}
++func pthread_self_trampoline()
++
++//go:nosplit
++//go:cgo_unsafe_args
++func pthread_kill(t pthread, sig uint32) int32 {
++	return libcCall(unsafe.Pointer(abi.FuncPCABI0(pthread_kill_trampoline)), unsafe.Pointer(&t))
++}
++func pthread_kill_trampoline()
++
++// ---- Semaphores (one per M; see semacreate in os_qnx.go) -------------------
++
++//go:nosplit
++//go:cgo_unsafe_args
++func sem_init(sem *semt, pshared int32, value uint32) int32 {
++	ret := libcCall(unsafe.Pointer(abi.FuncPCABI0(sem_init_trampoline)), unsafe.Pointer(&sem))
++	KeepAlive(sem)
++	return ret
++}
++func sem_init_trampoline()
++
++//go:nosplit
++//go:cgo_unsafe_args
++func sem_destroy(sem *semt) int32 {
++	ret := libcCall(unsafe.Pointer(abi.FuncPCABI0(sem_destroy_trampoline)), unsafe.Pointer(&sem))
++	KeepAlive(sem)
++	return ret
++}
++func sem_destroy_trampoline()
++
++// sem_post is async-signal-safe (POSIX), which matters because
++// semawakeup can run on a signal stack.
++//
++//go:nosplit
++//go:cgo_unsafe_args
++func sem_post(sem *semt) int32 {
++	ret := libcCall(unsafe.Pointer(abi.FuncPCABI0(sem_post_trampoline)), unsafe.Pointer(&sem))
++	KeepAlive(sem)
++	return ret
++}
++func sem_post_trampoline()
++
++//go:nosplit
++//go:cgo_unsafe_args
++func sem_wait(sem *semt) int32 {
++	ret := libcCall(unsafe.Pointer(abi.FuncPCABI0(sem_wait_trampoline)), unsafe.Pointer(&sem))
++	KeepAlive(sem)
++	return ret
++}
++func sem_wait_trampoline()
++
++// sem_clockwait waits until the semaphore can be decremented or the
++// absolute time abstime on clock clk has passed.
++//
++//go:nosplit
++//go:cgo_unsafe_args
++func sem_clockwait(sem *semt, clk int32, abstime *timespec) int32 {
++	ret := libcCall(unsafe.Pointer(abi.FuncPCABI0(sem_clockwait_trampoline)), unsafe.Pointer(&sem))
++	KeepAlive(sem)
++	KeepAlive(abstime)
++	return ret
++}
++func sem_clockwait_trampoline()
++
++// ---- Process ---------------------------------------------------------------
++
++//go:nosplit
++func osyield() {
++	libcCall(unsafe.Pointer(abi.FuncPCABI0(sched_yield_trampoline)), unsafe.Pointer(nil))
++}
++func sched_yield_trampoline()
++
++//go:nosplit
++func osyield_no_g() {
++	asmcgocall_no_g(unsafe.Pointer(abi.FuncPCABI0(sched_yield_trampoline)), unsafe.Pointer(nil))
++}
++
++// exit terminates the process. It calls _exit, not exit: the runtime has
++// already flushed what it needs, and running libc atexit handlers from an
++// arbitrary Go thread is not safe.
++//
++// This is exported via linkname to assembly in runtime/cgo.
++//
++//go:linkname exit
++//go:nosplit
++//go:cgo_unsafe_args
++func exit(code int32) {
++	libcCall(unsafe.Pointer(abi.FuncPCABI0(exit_trampoline)), unsafe.Pointer(&code))
++}
++func exit_trampoline()
++
++//go:nosplit
++//go:cgo_unsafe_args
++func raiseproc(sig uint32) {
++	libcCall(unsafe.Pointer(abi.FuncPCABI0(raiseproc_trampoline)), unsafe.Pointer(&sig))
++}
++func raiseproc_trampoline()
++
++//go:nosplit
++//go:cgo_unsafe_args
++func sysconf(name int32) (ret int64) {
++	libcCall(unsafe.Pointer(abi.FuncPCABI0(sysconf_trampoline)), unsafe.Pointer(&name))
++	return
++}
++func sysconf_trampoline()
++
++// ---- Memory ----------------------------------------------------------------
++
++// mmap is used to do low-level memory allocation via mmap. Don't allow stack
++// splits, since this function (used by sysAlloc) is called in a lot of low-level
++// parts of the runtime and callers often assume it won't acquire any locks.
++//
++//go:nosplit
++func mmap(addr unsafe.Pointer, n uintptr, prot, flags, fd int32, off uint32) (unsafe.Pointer, int) {
++	args := struct {
++		addr            unsafe.Pointer
++		n               uintptr
++		prot, flags, fd int32
++		off             uint32
++		ret1            unsafe.Pointer
++		ret2            int
++	}{addr, n, prot, flags, fd, off, nil, 0}
++	libcCall(unsafe.Pointer(abi.FuncPCABI0(mmap_trampoline)), unsafe.Pointer(&args))
++	KeepAlive(addr) // Just for consistency. Hopefully addr is not a Go address.
++	return args.ret1, args.ret2
++}
++func mmap_trampoline()
++
++//go:nosplit
++//go:cgo_unsafe_args
++func munmap(addr unsafe.Pointer, n uintptr) {
++	libcCall(unsafe.Pointer(abi.FuncPCABI0(munmap_trampoline)), unsafe.Pointer(&addr))
++	KeepAlive(addr) // Just for consistency. Hopefully addr is not a Go address.
++}
++func munmap_trampoline()
++
++// posix_madvise is the only madvise interface QNX 8.0 libc exports.
++//
++//go:nosplit
++//go:cgo_unsafe_args
++func posix_madvise(addr unsafe.Pointer, n uintptr, advice int32) {
++	libcCall(unsafe.Pointer(abi.FuncPCABI0(posix_madvise_trampoline)), unsafe.Pointer(&addr))
++	KeepAlive(addr) // Just for consistency. Hopefully addr is not a Go address.
++}
++func posix_madvise_trampoline()
++
++// ---- Files -----------------------------------------------------------------
++
++//go:nosplit
++//go:cgo_unsafe_args
++func open(name *byte, mode, perm int32) (ret int32) {
++	ret = libcCall(unsafe.Pointer(abi.FuncPCABI0(open_trampoline)), unsafe.Pointer(&name))
++	KeepAlive(name)
++	return
++}
++func open_trampoline()
++
++//go:nosplit
++//go:cgo_unsafe_args
++func closefd(fd int32) int32 {
++	return libcCall(unsafe.Pointer(abi.FuncPCABI0(close_trampoline)), unsafe.Pointer(&fd))
++}
++func close_trampoline()
++
++//go:nosplit
++//go:cgo_unsafe_args
++func read(fd int32, p unsafe.Pointer, n int32) int32 {
++	ret := libcCall(unsafe.Pointer(abi.FuncPCABI0(read_trampoline)), unsafe.Pointer(&fd))
++	KeepAlive(p)
++	return ret
++}
++func read_trampoline()
++
++//go:nosplit
++//go:cgo_unsafe_args
++func write1(fd uintptr, p unsafe.Pointer, n int32) int32 {
++	ret := libcCall(unsafe.Pointer(abi.FuncPCABI0(write_trampoline)), unsafe.Pointer(&fd))
++	KeepAlive(p)
++	return ret
++}
++func write_trampoline()
++
++func pipe2(flags int32) (r, w int32, errno int32) {
++	var p [2]int32
++	args := struct {
++		p     unsafe.Pointer
++		flags int32
++	}{noescape(unsafe.Pointer(&p)), flags}
++	errno = libcCall(unsafe.Pointer(abi.FuncPCABI0(pipe2_trampoline)), unsafe.Pointer(&args))
++	return p[0], p[1], errno
++}
++func pipe2_trampoline()
++
++//go:nosplit
++//go:cgo_unsafe_args
++func fcntl(fd, cmd, arg int32) (ret int32, errno int32) {
++	args := struct {
++		fd, cmd, arg int32
++		ret, errno   int32
++	}{fd, cmd, arg, 0, 0}
++	libcCall(unsafe.Pointer(abi.FuncPCABI0(fcntl_trampoline)), unsafe.Pointer(&args))
++	return args.ret, args.errno
++}
++func fcntl_trampoline()
++
++// poll returns the number of ready descriptors, or a negative errno.
++//
++//go:nosplit
++//go:cgo_unsafe_args
++func poll(pfds *pollfd, npfds uintptr, timeout int32) int32 {
++	ret := libcCall(unsafe.Pointer(abi.FuncPCABI0(poll_trampoline)), unsafe.Pointer(&pfds))
++	KeepAlive(pfds)
++	return ret
++}
++func poll_trampoline()
++
++// ---- Time ------------------------------------------------------------------
++
++//go:nosplit
++//go:cgo_unsafe_args
++func setitimer(mode int32, new, old *itimerval) {
++	libcCall(unsafe.Pointer(abi.FuncPCABI0(setitimer_trampoline)), unsafe.Pointer(&mode))
++	KeepAlive(new)
++	KeepAlive(old)
++}
++func setitimer_trampoline()
++
++//go:nosplit
++//go:cgo_unsafe_args
++func usleep(usec uint32) {
++	libcCall(unsafe.Pointer(abi.FuncPCABI0(usleep_trampoline)), unsafe.Pointer(&usec))
++}
++func usleep_trampoline()
++
++//go:nosplit
++//go:cgo_unsafe_args
++func usleep_no_g(usec uint32) {
++	asmcgocall_no_g(unsafe.Pointer(abi.FuncPCABI0(usleep_trampoline)), unsafe.Pointer(&usec))
++}
++
++//go:nosplit
++func nanotime1() int64 {
++	var ts timespec
++	args := struct {
++		clock_id int32
++		tp       unsafe.Pointer
++	}{_CLOCK_MONOTONIC, unsafe.Pointer(&ts)}
++	if errno := libcCall(unsafe.Pointer(abi.FuncPCABI0(clock_gettime_trampoline)), unsafe.Pointer(&args)); errno < 0 {
++		// Avoid growing the nosplit stack.
++		systemstack(func() {
++			println("runtime: errno", -errno)
++			throw("clock_gettime failed")
++		})
++	}
++	return ts.tv_sec*1e9 + int64(ts.tv_nsec)
++}
++func clock_gettime_trampoline()
++
++//go:nosplit
++func walltime() (int64, int32) {
++	var ts timespec
++	args := struct {
++		clock_id int32
++		tp       unsafe.Pointer
++	}{_CLOCK_REALTIME, unsafe.Pointer(&ts)}
++	if errno := libcCall(unsafe.Pointer(abi.FuncPCABI0(clock_gettime_trampoline)), unsafe.Pointer(&args)); errno < 0 {
++		// Avoid growing the nosplit stack.
++		systemstack(func() {
++			println("runtime: errno", -errno)
++			throw("clock_gettime failed")
++		})
++	}
++	return ts.tv_sec, int32(ts.tv_nsec)
++}
++
++// ---- Signals ---------------------------------------------------------------
++
++//go:nosplit
++//go:cgo_unsafe_args
++func sigaction(sig uint32, new *sigactiont, old *sigactiont) {
++	libcCall(unsafe.Pointer(abi.FuncPCABI0(sigaction_trampoline)), unsafe.Pointer(&sig))
++	KeepAlive(new)
++	KeepAlive(old)
++}
++func sigaction_trampoline()
++
++//go:nosplit
++//go:cgo_unsafe_args
++func sigprocmask(how uint32, new *sigset, old *sigset) {
++	// sigprocmask is called from sigsave, which is called from needm.
++	// As such, we have to be able to run with no g here.
++	asmcgocall_no_g(unsafe.Pointer(abi.FuncPCABI0(sigprocmask_trampoline)), unsafe.Pointer(&how))
++	KeepAlive(new)
++	KeepAlive(old)
++}
++func sigprocmask_trampoline()
++
++//go:nosplit
++//go:cgo_unsafe_args
++func sigaltstack(new *stackt, old *stackt) {
++	libcCall(unsafe.Pointer(abi.FuncPCABI0(sigaltstack_trampoline)), unsafe.Pointer(&new))
++	KeepAlive(new)
++	KeepAlive(old)
++}
++func sigaltstack_trampoline()
++
++// Not used on QNX: threads created with pthread_create exit by returning
++// from mstart_stub (see mStackIsSystemAllocated), but must be defined.
++func exitThread(wait *atomic.Uint32) {
++	throw("exitThread")
++}
++
++// ---- Entry points for package syscall --------------------------------------
++//
++// The X versions of syscall expect the libc call to return a 64-bit result.
++// Otherwise (the non-X version) expects a 32-bit result.
++// This distinction is required because an error is indicated by returning -1,
++// and we need to know whether to check 32 or 64 bits of the result.
++// (Some libc functions that return 32 bits put junk in the upper 32 bits of AX.)
++
++//go:linkname syscall_syscall syscall.syscall
++//go:nosplit
++//go:cgo_unsafe_args
++func syscall_syscall(fn, a1, a2, a3 uintptr) (r1, r2, err uintptr) {
++	entersyscall()
++	libcCall(unsafe.Pointer(abi.FuncPCABI0(syscall)), unsafe.Pointer(&fn))
++	exitsyscall()
++	return
++}
++func syscall()
++
++//go:linkname syscall_syscallX syscall.syscallX
++//go:nosplit
++//go:cgo_unsafe_args
++func syscall_syscallX(fn, a1, a2, a3 uintptr) (r1, r2, err uintptr) {
++	entersyscall()
++	libcCall(unsafe.Pointer(abi.FuncPCABI0(syscallX)), unsafe.Pointer(&fn))
++	exitsyscall()
++	return
++}
++func syscallX()
++
++//go:linkname syscall_syscall6 syscall.syscall6
++//go:nosplit
++//go:cgo_unsafe_args
++func syscall_syscall6(fn, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2, err uintptr) {
++	entersyscall()
++	libcCall(unsafe.Pointer(abi.FuncPCABI0(syscall6)), unsafe.Pointer(&fn))
++	exitsyscall()
++	return
++}
++func syscall6()
++
++//go:linkname syscall_syscall6X syscall.syscall6X
++//go:nosplit
++//go:cgo_unsafe_args
++func syscall_syscall6X(fn, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2, err uintptr) {
++	entersyscall()
++	libcCall(unsafe.Pointer(abi.FuncPCABI0(syscall6X)), unsafe.Pointer(&fn))
++	exitsyscall()
++	return
++}
++func syscall6X()
++
++//go:linkname syscall_syscall10 syscall.syscall10
++//go:nosplit
++//go:cgo_unsafe_args
++func syscall_syscall10(fn, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10 uintptr) (r1, r2, err uintptr) {
++	entersyscall()
++	libcCall(unsafe.Pointer(abi.FuncPCABI0(syscall10)), unsafe.Pointer(&fn))
++	exitsyscall()
++	return
++}
++func syscall10()
++
++//go:linkname syscall_syscall10X syscall.syscall10X
++//go:nosplit
++//go:cgo_unsafe_args
++func syscall_syscall10X(fn, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10 uintptr) (r1, r2, err uintptr) {
++	entersyscall()
++	libcCall(unsafe.Pointer(abi.FuncPCABI0(syscall10X)), unsafe.Pointer(&fn))
++	exitsyscall()
++	return
++}
++func syscall10X()
++
++//go:linkname syscall_rawSyscall syscall.rawSyscall
++//go:nosplit
++//go:cgo_unsafe_args
++func syscall_rawSyscall(fn, a1, a2, a3 uintptr) (r1, r2, err uintptr) {
++	libcCall(unsafe.Pointer(abi.FuncPCABI0(syscall)), unsafe.Pointer(&fn))
++	return
++}
++
++//go:linkname syscall_rawSyscall6 syscall.rawSyscall6
++//go:nosplit
++//go:cgo_unsafe_args
++func syscall_rawSyscall6(fn, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2, err uintptr) {
++	libcCall(unsafe.Pointer(abi.FuncPCABI0(syscall6)), unsafe.Pointer(&fn))
++	return
++}
++
++//go:linkname syscall_rawSyscall6X syscall.rawSyscall6X
++//go:nosplit
++//go:cgo_unsafe_args
++func syscall_rawSyscall6X(fn, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2, err uintptr) {
++	libcCall(unsafe.Pointer(abi.FuncPCABI0(syscall6X)), unsafe.Pointer(&fn))
++	return
++}
++
++//go:linkname syscall_rawSyscall10X syscall.rawSyscall10X
++//go:nosplit
++//go:cgo_unsafe_args
++func syscall_rawSyscall10X(fn, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10 uintptr) (r1, r2, err uintptr) {
++	libcCall(unsafe.Pointer(abi.FuncPCABI0(syscall10X)), unsafe.Pointer(&fn))
++	return
++}
++
++// Tell the linker that the libc_* functions are to be found
++// in a system library, with the libc_ prefix missing.
++//
++// On QNX 8.0 all of them, including the pthread and semaphore functions,
++// live in libc.so.6 (checked with nm -D on the SDP's x86_64 libc.so.6).
++
++//go:cgo_import_dynamic libc__init_libc _init_libc "libc.so.6"
++
++//go:cgo_import_dynamic libc_pthread_attr_init pthread_attr_init "libc.so.6"
++//go:cgo_import_dynamic libc_pthread_attr_destroy pthread_attr_destroy "libc.so.6"
++//go:cgo_import_dynamic libc_pthread_attr_getstacksize pthread_attr_getstacksize "libc.so.6"
++//go:cgo_import_dynamic libc_pthread_attr_setstacksize pthread_attr_setstacksize "libc.so.6"
++//go:cgo_import_dynamic libc_pthread_attr_setdetachstate pthread_attr_setdetachstate "libc.so.6"
++//go:cgo_import_dynamic libc_pthread_create pthread_create "libc.so.6"
++//go:cgo_import_dynamic libc_pthread_self pthread_self "libc.so.6"
++//go:cgo_import_dynamic libc_pthread_kill pthread_kill "libc.so.6"
++//go:cgo_import_dynamic libc_pthread_sigmask pthread_sigmask "libc.so.6"
++
++//go:cgo_import_dynamic libc_sem_init sem_init "libc.so.6"
++//go:cgo_import_dynamic libc_sem_destroy sem_destroy "libc.so.6"
++//go:cgo_import_dynamic libc_sem_post sem_post "libc.so.6"
++//go:cgo_import_dynamic libc_sem_wait sem_wait "libc.so.6"
++//go:cgo_import_dynamic libc_sem_clockwait sem_clockwait "libc.so.6"
++
++//go:cgo_import_dynamic libc_errno __get_errno_ptr "libc.so.6"
++//go:cgo_import_dynamic libc_exit _exit "libc.so.6"
++//go:cgo_import_dynamic libc_getpid getpid "libc.so.6"
++//go:cgo_import_dynamic libc_kill kill "libc.so.6"
++//go:cgo_import_dynamic libc_sched_yield sched_yield "libc.so.6"
++//go:cgo_import_dynamic libc_sysconf sysconf "libc.so.6"
++
++//go:cgo_import_dynamic libc_mmap mmap "libc.so.6"
++//go:cgo_import_dynamic libc_munmap munmap "libc.so.6"
++//go:cgo_import_dynamic libc_posix_madvise posix_madvise "libc.so.6"
++
++//go:cgo_import_dynamic libc_open open "libc.so.6"
++//go:cgo_import_dynamic libc_close close "libc.so.6"
++//go:cgo_import_dynamic libc_read read "libc.so.6"
++//go:cgo_import_dynamic libc_write write "libc.so.6"
++//go:cgo_import_dynamic libc_pipe2 pipe2 "libc.so.6"
++//go:cgo_import_dynamic libc_fcntl fcntl "libc.so.6"
++//go:cgo_import_dynamic libc_poll poll "libc.so.6"
++
++//go:cgo_import_dynamic libc_clock_gettime clock_gettime "libc.so.6"
++//go:cgo_import_dynamic libc_setitimer setitimer "libc.so.6"
++//go:cgo_import_dynamic libc_usleep usleep "libc.so.6"
++
++//go:cgo_import_dynamic libc_sigaction sigaction "libc.so.6"
++//go:cgo_import_dynamic libc_sigaltstack sigaltstack "libc.so.6"
++
++//go:cgo_import_dynamic _ _ "libc.so.6"
+diff --git a/src/runtime/sys_qnx_amd64.s b/src/runtime/sys_qnx_amd64.s
+new file mode 100644
+index 00000000..c044f8bc
+--- /dev/null
++++ b/src/runtime/sys_qnx_amd64.s
+@@ -0,0 +1,668 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++//
++// System calls and other sys.stuff for AMD64, QNX OS 8.0.
++//
++// All OS services are reached through libc.so.6. This file contains the
++// trampolines that convert from the Go calling convention to the System V
++// AMD64 C calling convention, plus thread and signal entry points.
++// Modelled on sys_openbsd_amd64.s.
++//
++// Trampoline contract (see sys_qnx.go): called via libcCall/asmcgocall on
++// the system stack with a pointer to the Go-side argument block in DI.
++// A single int32 result is returned in AX; anything else is written back
++// into the argument block.
++
++#include "go_asm.h"
++#include "go_tls.h"
++#include "textflag.h"
++#include "cgo/abi_amd64.h"
++
++TEXT runtime·settls(SB),NOSPLIT,$0
++	// Nothing to do: libc (_init_libc for the main thread, pthread_create
++	// for others) sets up %fs and the static TLS block that holds g.
++	RET
++
++// mstart_stub is the first function executed on a new thread started by
++// pthread_create. It just does some low-level setup and then calls mstart.
++// Note: called with the C calling convention.
++TEXT runtime·mstart_stub(SB),NOSPLIT,$0
++	// DI points to the m.
++	// We are already on m's g0 stack.
++
++	// Transition from C ABI to Go ABI.
++	PUSH_REGS_HOST_TO_ABI0()
++
++	// Load g and save to TLS entry.
++	// See cmd/link/internal/ld/sym.go:computeTLSOffset.
++	MOVQ	m_g0(DI), DX // g
++	MOVQ	DX, -8(FS)
++
++	CALL	runtime·mstart(SB)
++
++	POP_REGS_HOST_TO_ABI0()
++
++	// Go is all done with this OS thread.
++	// Tell pthread everything is ok (we never join with this thread, so
++	// the value here doesn't really matter).
++	XORL	AX, AX
++	RET
++
++TEXT runtime·sigfwd(SB),NOSPLIT,$0-32
++	MOVQ	fn+0(FP),    AX
++	MOVL	sig+8(FP),   DI
++	MOVQ	info+16(FP), SI
++	MOVQ	ctx+24(FP),  DX
++	MOVQ	SP, BX		// callee-saved
++	ANDQ	$~15, SP	// alignment for x86_64 ABI
++	CALL	AX
++	MOVQ	BX, SP
++	RET
++
++// sigtramp is installed with sigaction(SA_SIGINFO) and called by the
++// kernel/libc as handler(int signo, siginfo_t *info, void *ucontext).
++// Called using C ABI.
++TEXT runtime·sigtramp(SB),NOSPLIT|TOPFRAME|NOFRAME,$0
++	// Transition from C ABI to Go ABI.
++	PUSH_REGS_HOST_TO_ABI0()
++
++	// Set up ABIInternal environment: g in R14, cleared X15.
++	get_tls(R12)
++	MOVQ	g(R12), R14
++	PXOR	X15, X15
++
++	// Reserve space for spill slots.
++	NOP	SP		// disable vet stack checking
++	ADJSP   $24
++
++	// Call into the Go signal handler
++	MOVQ	DI, AX	// sig
++	MOVQ	SI, BX	// info
++	MOVQ	DX, CX	// ctx
++	CALL	·sigtrampgo<ABIInternal>(SB)
++
++	ADJSP	$-24
++
++	POP_REGS_HOST_TO_ABI0()
++	RET
++
++// ---- Threads ----------------------------------------------------------------
++
++TEXT runtime·pthread_attr_init_trampoline(SB),NOSPLIT,$0
++	MOVQ	0(DI), DI		// arg 1 - attr
++	CALL	libc_pthread_attr_init(SB)
++	RET
++
++TEXT runtime·pthread_attr_destroy_trampoline(SB),NOSPLIT,$0
++	MOVQ	0(DI), DI		// arg 1 - attr
++	CALL	libc_pthread_attr_destroy(SB)
++	RET
++
++TEXT runtime·pthread_attr_getstacksize_trampoline(SB),NOSPLIT,$0
++	MOVQ	8(DI), SI		// arg 2 - stacksize
++	MOVQ	0(DI), DI		// arg 1 - attr
++	CALL	libc_pthread_attr_getstacksize(SB)
++	RET
++
++TEXT runtime·pthread_attr_setstacksize_trampoline(SB),NOSPLIT,$0
++	MOVQ	8(DI), SI		// arg 2 - stacksize
++	MOVQ	0(DI), DI		// arg 1 - attr
++	CALL	libc_pthread_attr_setstacksize(SB)
++	RET
++
++TEXT runtime·pthread_attr_setdetachstate_trampoline(SB),NOSPLIT,$0
++	MOVQ	8(DI), SI		// arg 2 - detachstate
++	MOVQ	0(DI), DI		// arg 1 - attr
++	CALL	libc_pthread_attr_setdetachstate(SB)
++	RET
++
++TEXT runtime·pthread_create_trampoline(SB),NOSPLIT,$16
++	MOVQ	0(DI), SI		// arg 2 - attr
++	MOVQ	8(DI), DX		// arg 3 - start
++	MOVQ	16(DI), CX		// arg 4 - arg
++	MOVQ	SP, DI			// arg 1 - &thread (discarded)
++	CALL	libc_pthread_create(SB)
++	RET
++
++TEXT runtime·pthread_self_trampoline(SB),NOSPLIT,$0
++	MOVQ	DI, BX			// BX is callee-saved
++	CALL	libc_pthread_self(SB)
++	MOVL	AX, 0(BX)		// return value (pthread_t is a 32-bit thread ID)
++	RET
++
++// pthread_kill returns an error number directly, not via errno.
++TEXT runtime·pthread_kill_trampoline(SB),NOSPLIT,$0
++	MOVL	4(DI), SI		// arg 2 - signal
++	MOVL	0(DI), DI		// arg 1 - thread
++	CALL	libc_pthread_kill(SB)
++	RET
++
++// ---- Semaphores ---------------------------------------------------------------
++// The sem_* functions return -1 and set errno on failure; the trampolines
++// turn that into a negative errno so the caller can tell ETIMEDOUT from EINTR.
++
++TEXT runtime·sem_init_trampoline(SB),NOSPLIT,$0
++	MOVL	8(DI), SI		// arg 2 - pshared
++	MOVL	12(DI), DX		// arg 3 - value
++	MOVQ	0(DI), DI		// arg 1 - sem
++	CALL	libc_sem_init(SB)
++	CMPL	AX, $-1
++	JNE	ok
++	CALL	libc_errno(SB)
++	MOVL	(AX), AX
++	NEGL	AX
++ok:
++	RET
++
++TEXT runtime·sem_destroy_trampoline(SB),NOSPLIT,$0
++	MOVQ	0(DI), DI		// arg 1 - sem
++	CALL	libc_sem_destroy(SB)
++	RET
++
++TEXT runtime·sem_post_trampoline(SB),NOSPLIT,$0
++	MOVQ	0(DI), DI		// arg 1 - sem
++	CALL	libc_sem_post(SB)
++	CMPL	AX, $-1
++	JNE	ok
++	CALL	libc_errno(SB)
++	MOVL	(AX), AX
++	NEGL	AX
++ok:
++	RET
++
++TEXT runtime·sem_wait_trampoline(SB),NOSPLIT,$0
++	MOVQ	0(DI), DI		// arg 1 - sem
++	CALL	libc_sem_wait(SB)
++	CMPL	AX, $-1
++	JNE	ok
++	CALL	libc_errno(SB)
++	MOVL	(AX), AX
++	NEGL	AX
++ok:
++	RET
++
++TEXT runtime·sem_clockwait_trampoline(SB),NOSPLIT,$0
++	MOVL	8(DI), SI		// arg 2 - clock id
++	MOVQ	16(DI), DX		// arg 3 - absolute timeout
++	MOVQ	0(DI), DI		// arg 1 - sem
++	CALL	libc_sem_clockwait(SB)
++	CMPL	AX, $-1
++	JNE	ok
++	CALL	libc_errno(SB)
++	MOVL	(AX), AX
++	NEGL	AX
++ok:
++	RET
++
++// ---- Process ------------------------------------------------------------------
++
++TEXT runtime·exit_trampoline(SB),NOSPLIT,$0
++	MOVL	0(DI), DI		// arg 1 exit status
++	CALL	libc_exit(SB)
++	MOVL	$0xf1, 0xf1  // crash
++	RET
++
++TEXT runtime·raiseproc_trampoline(SB),NOSPLIT,$0
++	MOVL	0(DI), BX	// signal
++	CALL	libc_getpid(SB)
++	MOVL	AX, DI		// arg 1 pid
++	MOVL	BX, SI		// arg 2 signal
++	CALL	libc_kill(SB)
++	RET
++
++TEXT runtime·sched_yield_trampoline(SB),NOSPLIT,$0
++	CALL	libc_sched_yield(SB)
++	RET
++
++// issetid_trampoline stores 1 in the int32 at 0(DI) if the real and
++// effective user or group IDs differ, else 0 (see security_qnx.go).
++// R12 and R13 are callee-saved in the C ABI, so they survive the calls.
++TEXT runtime·issetid_trampoline(SB),NOSPLIT,$0
++	MOVQ	DI, BX			// BX is callee-saved
++	MOVL	$1, 0(BX)		// assume set-id until proven otherwise
++	CALL	libc_getuid(SB)
++	MOVL	AX, R12
++	CALL	libc_geteuid(SB)
++	CMPL	AX, R12
++	JNE	done
++	CALL	libc_getgid(SB)
++	MOVL	AX, R12
++	CALL	libc_getegid(SB)
++	CMPL	AX, R12
++	JNE	done
++	MOVL	$0, 0(BX)
++done:
++	RET
++
++TEXT runtime·sysconf_trampoline(SB),NOSPLIT,$0
++	MOVQ	DI, BX			// BX is callee-saved
++	MOVL	0(BX), DI		// arg 1 name
++	CALL	libc_sysconf(SB)
++	MOVQ	AX, 8(BX)		// return value (long)
++	RET
++
++// ---- Memory -------------------------------------------------------------------
++
++TEXT runtime·mmap_trampoline(SB),NOSPLIT,$0
++	MOVQ	DI, BX
++	MOVQ	0(BX), DI		// arg 1 addr
++	MOVQ	8(BX), SI		// arg 2 len
++	MOVL	16(BX), DX		// arg 3 prot
++	MOVL	20(BX), CX		// arg 4 flags
++	MOVL	24(BX), R8		// arg 5 fid
++	MOVL	28(BX), R9		// arg 6 offset
++	CALL	libc_mmap(SB)
++	XORL	DX, DX
++	CMPQ	AX, $-1			// MAP_FAILED
++	JNE	ok
++	CALL	libc_errno(SB)
++	MOVLQSX	(AX), DX		// errno
++	XORQ	AX, AX
++ok:
++	MOVQ	AX, 32(BX)
++	MOVQ	DX, 40(BX)
++	RET
++
++TEXT runtime·munmap_trampoline(SB),NOSPLIT,$0
++	MOVQ	8(DI), SI		// arg 2 len
++	MOVQ	0(DI), DI		// arg 1 addr
++	CALL	libc_munmap(SB)
++	TESTQ	AX, AX
++	JEQ	2(PC)
++	MOVL	$0xf1, 0xf1  // crash
++	RET
++
++TEXT runtime·posix_madvise_trampoline(SB), NOSPLIT, $0
++	MOVQ	8(DI), SI	// arg 2 len
++	MOVL	16(DI), DX	// arg 3 advice
++	MOVQ	0(DI), DI	// arg 1 addr
++	CALL	libc_posix_madvise(SB)
++	// ignore failure - it is only advice
++	RET
++
++// ---- Files --------------------------------------------------------------------
++
++TEXT runtime·open_trampoline(SB),NOSPLIT,$0
++	MOVL	8(DI), SI		// arg 2 - flags
++	MOVL	12(DI), DX		// arg 3 - mode
++	MOVQ	0(DI), DI		// arg 1 - path
++	XORL	AX, AX			// vararg: say "no float args"
++	CALL	libc_open(SB)
++	RET
++
++TEXT runtime·close_trampoline(SB),NOSPLIT,$0
++	MOVL	0(DI), DI		// arg 1 - fd
++	CALL	libc_close(SB)
++	RET
++
++TEXT runtime·read_trampoline(SB),NOSPLIT,$0
++	MOVQ	8(DI), SI		// arg 2 - buf
++	MOVL	16(DI), DX		// arg 3 - count
++	MOVL	0(DI), DI		// arg 1 - fd
++	CALL	libc_read(SB)
++	TESTL	AX, AX
++	JGE	noerr
++	CALL	libc_errno(SB)
++	MOVL	(AX), AX		// errno
++	NEGL	AX			// caller expects negative errno value
++noerr:
++	RET
++
++TEXT runtime·write_trampoline(SB),NOSPLIT,$0
++	MOVQ	8(DI), SI		// arg 2 buf
++	MOVL	16(DI), DX		// arg 3 count
++	MOVL	0(DI), DI		// arg 1 fd
++	CALL	libc_write(SB)
++	TESTL	AX, AX
++	JGE	noerr
++	CALL	libc_errno(SB)
++	MOVL	(AX), AX		// errno
++	NEGL	AX			// caller expects negative errno value
++noerr:
++	RET
++
++TEXT runtime·pipe2_trampoline(SB),NOSPLIT,$0
++	MOVL	8(DI), SI		// arg 2 flags
++	MOVQ	0(DI), DI		// arg 1 filedes
++	CALL	libc_pipe2(SB)
++	TESTL	AX, AX
++	JEQ	3(PC)
++	CALL	libc_errno(SB)
++	MOVL	(AX), AX		// errno
++	NEGL	AX			// caller expects negative errno value
++	RET
++
++TEXT runtime·fcntl_trampoline(SB),NOSPLIT,$0
++	MOVQ	DI, BX
++	MOVL	0(BX), DI		// arg 1 fd
++	MOVL	4(BX), SI		// arg 2 cmd
++	MOVL	8(BX), DX		// arg 3 arg
++	XORL	AX, AX			// vararg: say "no float args"
++	CALL	libc_fcntl(SB)
++	XORL	DX, DX
++	CMPL	AX, $-1
++	JNE	noerr
++	CALL	libc_errno(SB)
++	MOVL	(AX), DX
++	MOVL	$-1, AX
++noerr:
++	MOVL	AX, 12(BX)
++	MOVL	DX, 16(BX)
++	RET
++
++TEXT runtime·poll_trampoline(SB),NOSPLIT,$0
++	MOVQ	8(DI), SI		// arg 2 nfds
++	MOVL	16(DI), DX		// arg 3 timeout (ms)
++	MOVQ	0(DI), DI		// arg 1 fds
++	CALL	libc_poll(SB)
++	CMPL	AX, $-1
++	JNE	ok
++	CALL	libc_errno(SB)
++	MOVL	(AX), AX		// errno
++	NEGL	AX			// caller expects negative errno value
++ok:
++	RET
++
++// ---- Time ---------------------------------------------------------------------
++
++TEXT runtime·setitimer_trampoline(SB),NOSPLIT,$0
++	MOVQ	8(DI), SI		// arg 2 new
++	MOVQ	16(DI), DX		// arg 3 old
++	MOVL	0(DI), DI		// arg 1 which
++	CALL	libc_setitimer(SB)
++	RET
++
++TEXT runtime·usleep_trampoline(SB),NOSPLIT,$0
++	MOVL	0(DI), DI		// arg 1 usec
++	CALL	libc_usleep(SB)
++	RET
++
++TEXT runtime·clock_gettime_trampoline(SB),NOSPLIT,$0
++	MOVQ	8(DI), SI		// arg 2 tp
++	MOVL	0(DI), DI		// arg 1 clock_id
++	CALL	libc_clock_gettime(SB)
++	TESTL	AX, AX
++	JEQ	noerr
++	CALL	libc_errno(SB)
++	MOVL	(AX), AX		// errno
++	NEGL	AX			// caller expects negative errno value
++noerr:
++	RET
++
++// ---- Signals ------------------------------------------------------------------
++
++TEXT runtime·sigaction_trampoline(SB),NOSPLIT,$0
++	MOVQ	8(DI), SI		// arg 2 new
++	MOVQ	16(DI), DX		// arg 3 old
++	MOVL	0(DI), DI		// arg 1 sig
++	CALL	libc_sigaction(SB)
++	TESTL	AX, AX
++	JEQ	2(PC)
++	MOVL	$0xf1, 0xf1  // crash
++	RET
++
++TEXT runtime·sigprocmask_trampoline(SB),NOSPLIT,$0
++	MOVQ	8(DI), SI	// arg 2 new
++	MOVQ	16(DI), DX	// arg 3 old
++	MOVL	0(DI), DI	// arg 1 how
++	CALL	libc_pthread_sigmask(SB)
++	TESTL	AX, AX
++	JEQ	2(PC)
++	MOVL	$0xf1, 0xf1  // crash
++	RET
++
++TEXT runtime·sigaltstack_trampoline(SB),NOSPLIT,$0
++	MOVQ	8(DI), SI		// arg 2 old
++	MOVQ	0(DI), DI		// arg 1 new
++	CALL	libc_sigaltstack(SB)
++	TESTQ	AX, AX
++	JEQ	2(PC)
++	MOVL	$0xf1, 0xf1  // crash
++	RET
++
++// ---- Generic libc calls for package syscall -------------------------------------
++
++// syscall calls a function in libc on behalf of the syscall package.
++// syscall takes a pointer to a struct like:
++// struct {
++//	fn    uintptr
++//	a1    uintptr
++//	a2    uintptr
++//	a3    uintptr
++//	r1    uintptr
++//	r2    uintptr
++//	err   uintptr
++// }
++// syscall must be called on the g0 stack with the
++// C calling convention (use libcCall).
++//
++// syscall expects a 32-bit result and tests for 32-bit -1
++// to decide there was an error.
++TEXT runtime·syscall(SB),NOSPLIT,$16
++	MOVQ	(0*8)(DI), CX // fn
++	MOVQ	(2*8)(DI), SI // a2
++	MOVQ	(3*8)(DI), DX // a3
++	MOVQ	DI, (SP)
++	MOVQ	(1*8)(DI), DI // a1
++	XORL	AX, AX	      // vararg: say "no float args"
++
++	CALL	CX
++
++	MOVQ	(SP), DI
++	MOVQ	AX, (4*8)(DI) // r1
++	MOVQ	DX, (5*8)(DI) // r2
++
++	// Standard libc functions return -1 on error
++	// and set errno.
++	CMPL	AX, $-1	      // Note: high 32 bits are junk
++	JNE	ok
++
++	// Get error code from libc.
++	CALL	libc_errno(SB)
++	MOVLQSX	(AX), AX
++	MOVQ	(SP), DI
++	MOVQ	AX, (6*8)(DI) // err
++
++ok:
++	XORL	AX, AX        // no error (it's ignored anyway)
++	RET
++
++// syscallX is like syscall but expects a 64-bit result
++// and tests for 64-bit -1 to decide there was an error.
++TEXT runtime·syscallX(SB),NOSPLIT,$16
++	MOVQ	(0*8)(DI), CX // fn
++	MOVQ	(2*8)(DI), SI // a2
++	MOVQ	(3*8)(DI), DX // a3
++	MOVQ	DI, (SP)
++	MOVQ	(1*8)(DI), DI // a1
++	XORL	AX, AX	      // vararg: say "no float args"
++
++	CALL	CX
++
++	MOVQ	(SP), DI
++	MOVQ	AX, (4*8)(DI) // r1
++	MOVQ	DX, (5*8)(DI) // r2
++
++	CMPQ	AX, $-1
++	JNE	ok
++
++	CALL	libc_errno(SB)
++	MOVLQSX	(AX), AX
++	MOVQ	(SP), DI
++	MOVQ	AX, (6*8)(DI) // err
++
++ok:
++	XORL	AX, AX        // no error (it's ignored anyway)
++	RET
++
++// syscall6 calls a function in libc on behalf of the syscall package.
++// syscall6 takes a pointer to a struct like:
++// struct {
++//	fn    uintptr
++//	a1    uintptr
++//	a2    uintptr
++//	a3    uintptr
++//	a4    uintptr
++//	a5    uintptr
++//	a6    uintptr
++//	r1    uintptr
++//	r2    uintptr
++//	err   uintptr
++// }
++// syscall6 must be called on the g0 stack with the
++// C calling convention (use libcCall).
++//
++// syscall6 expects a 32-bit result and tests for 32-bit -1
++// to decide there was an error.
++TEXT runtime·syscall6(SB),NOSPLIT,$16
++	MOVQ	(0*8)(DI), R11// fn
++	MOVQ	(2*8)(DI), SI // a2
++	MOVQ	(3*8)(DI), DX // a3
++	MOVQ	(4*8)(DI), CX // a4
++	MOVQ	(5*8)(DI), R8 // a5
++	MOVQ	(6*8)(DI), R9 // a6
++	MOVQ	DI, (SP)
++	MOVQ	(1*8)(DI), DI // a1
++	XORL	AX, AX	      // vararg: say "no float args"
++
++	CALL	R11
++
++	MOVQ	(SP), DI
++	MOVQ	AX, (7*8)(DI) // r1
++	MOVQ	DX, (8*8)(DI) // r2
++
++	CMPL	AX, $-1
++	JNE	ok
++
++	CALL	libc_errno(SB)
++	MOVLQSX	(AX), AX
++	MOVQ	(SP), DI
++	MOVQ	AX, (9*8)(DI) // err
++
++ok:
++	XORL	AX, AX        // no error (it's ignored anyway)
++	RET
++
++// syscall6X is like syscall6 but expects a 64-bit result
++// and tests for 64-bit -1 to decide there was an error.
++TEXT runtime·syscall6X(SB),NOSPLIT,$16
++	MOVQ	(0*8)(DI), R11// fn
++	MOVQ	(2*8)(DI), SI // a2
++	MOVQ	(3*8)(DI), DX // a3
++	MOVQ	(4*8)(DI), CX // a4
++	MOVQ	(5*8)(DI), R8 // a5
++	MOVQ	(6*8)(DI), R9 // a6
++	MOVQ	DI, (SP)
++	MOVQ	(1*8)(DI), DI // a1
++	XORL	AX, AX	      // vararg: say "no float args"
++
++	CALL	R11
++
++	MOVQ	(SP), DI
++	MOVQ	AX, (7*8)(DI) // r1
++	MOVQ	DX, (8*8)(DI) // r2
++
++	CMPQ	AX, $-1
++	JNE	ok
++
++	CALL	libc_errno(SB)
++	MOVLQSX	(AX), AX
++	MOVQ	(SP), DI
++	MOVQ	AX, (9*8)(DI) // err
++
++ok:
++	XORL	AX, AX        // no error (it's ignored anyway)
++	RET
++
++// syscall10 calls a function in libc on behalf of the syscall package.
++// syscall10 takes a pointer to a struct like:
++// struct {
++//	fn    uintptr
++//	a1    uintptr
++//	...
++//	a10   uintptr
++//	r1    uintptr
++//	r2    uintptr
++//	err   uintptr
++// }
++// syscall10 must be called on the g0 stack with the
++// C calling convention (use libcCall).
++TEXT runtime·syscall10(SB),NOSPLIT,$48
++	// Arguments a1 to a6 get passed in registers, with a7 onwards being
++	// passed via the stack per the x86-64 System V ABI
++	// (https://github.com/hjl-tools/x86-psABI/wiki/x86-64-psABI-1.0.pdf).
++	MOVQ	(7*8)(DI), R10	// a7
++	MOVQ	(8*8)(DI), R11	// a8
++	MOVQ	(9*8)(DI), R12	// a9
++	MOVQ	(10*8)(DI), R13	// a10
++	MOVQ	R10, (0*8)(SP)	// a7
++	MOVQ	R11, (1*8)(SP)	// a8
++	MOVQ	R12, (2*8)(SP)	// a9
++	MOVQ	R13, (3*8)(SP)	// a10
++	MOVQ	(0*8)(DI), R11	// fn
++	MOVQ	(2*8)(DI), SI	// a2
++	MOVQ	(3*8)(DI), DX	// a3
++	MOVQ	(4*8)(DI), CX	// a4
++	MOVQ	(5*8)(DI), R8	// a5
++	MOVQ	(6*8)(DI), R9	// a6
++	MOVQ	DI, (4*8)(SP)
++	MOVQ	(1*8)(DI), DI	// a1
++	XORL	AX, AX	     	// vararg: say "no float args"
++
++	CALL	R11
++
++	MOVQ	(4*8)(SP), DI
++	MOVQ	AX, (11*8)(DI) // r1
++	MOVQ	DX, (12*8)(DI) // r2
++
++	CMPL	AX, $-1
++	JNE	ok
++
++	CALL	libc_errno(SB)
++	MOVLQSX	(AX), AX
++	MOVQ	(4*8)(SP), DI
++	MOVQ	AX, (13*8)(DI) // err
++
++ok:
++	XORL	AX, AX        // no error (it's ignored anyway)
++	RET
++
++// syscall10X is like syscall10 but expects a 64-bit result
++// and tests for 64-bit -1 to decide there was an error.
++TEXT runtime·syscall10X(SB),NOSPLIT,$48
++	MOVQ	(7*8)(DI), R10	// a7
++	MOVQ	(8*8)(DI), R11	// a8
++	MOVQ	(9*8)(DI), R12	// a9
++	MOVQ	(10*8)(DI), R13	// a10
++	MOVQ	R10, (0*8)(SP)	// a7
++	MOVQ	R11, (1*8)(SP)	// a8
++	MOVQ	R12, (2*8)(SP)	// a9
++	MOVQ	R13, (3*8)(SP)	// a10
++	MOVQ	(0*8)(DI), R11	// fn
++	MOVQ	(2*8)(DI), SI	// a2
++	MOVQ	(3*8)(DI), DX	// a3
++	MOVQ	(4*8)(DI), CX	// a4
++	MOVQ	(5*8)(DI), R8	// a5
++	MOVQ	(6*8)(DI), R9	// a6
++	MOVQ	DI, (4*8)(SP)
++	MOVQ	(1*8)(DI), DI	// a1
++	XORL	AX, AX	     	// vararg: say "no float args"
++
++	CALL	R11
++
++	MOVQ	(4*8)(SP), DI
++	MOVQ	AX, (11*8)(DI) // r1
++	MOVQ	DX, (12*8)(DI) // r2
++
++	CMPQ	AX, $-1
++	JNE	ok
++
++	CALL	libc_errno(SB)
++	MOVLQSX	(AX), AX
++	MOVQ	(4*8)(SP), DI
++	MOVQ	AX, (13*8)(DI) // err
++
++ok:
++	XORL	AX, AX        // no error (it's ignored anyway)
++	RET
+diff --git a/src/runtime/timestub2.go b/src/runtime/timestub2.go
+index 336bac4b..76ccce69 100644
+--- a/src/runtime/timestub2.go
++++ b/src/runtime/timestub2.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !aix && !darwin && !freebsd && !openbsd && !solaris && !wasip1 && !windows && !(linux && amd64) && !plan9
++//go:build !aix && !darwin && !freebsd && !openbsd && !qnx && !solaris && !wasip1 && !windows && !(linux && amd64) && !plan9
+ 
+ package runtime
+ 

@@ -1,0 +1,21 @@
+# M2 partial: println-only Go program on QNX 8.0 x86_64
+# date: 2026-11-25T23:09:12Z
+# toolchain: go1.27.4-3-g53d1f7ae + qnx8-go patches (3 commits, work tree may be dirty)
+
+$ cat main.go
+package main
+
+func main() {
+	println("hello from Go on QNX (println)")
+}
+
+$ GOOS=qnx GOARCH=amd64 CGO_ENABLED=0 go build -o hello-println .
+$ file hello-println
+hello-println: ELF 64-bit LSB executable, x86-64, version 1 (SYSV), dynamically linked, interpreter /usr/lib/ldqnx-64.so.2, Go BuildID=cocFsqLhfcPTUrb9kU7e/LE4-xUiDmF8u0k9yJM_e/ub2ulqj_i75wdfItYV99/lPu2J19HLmSChfwTj4rA, BuildID[sha1]=bf494d4f77bfcd32cce6fb18a5155d29977b83c7, with debug_info, not stripped
+
+# on the target:
+$ uname -a
+QNX qnx8go 8.0.0 2026/10/30-09:10:05EDT x86pc x86_64
+$ scripts/qnx-run.sh hello-println
+hello from Go on QNX (println)
+exit status: 0

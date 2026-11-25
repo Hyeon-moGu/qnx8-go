@@ -1,0 +1,165 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Thu, 26 Nov 2026 07:57:13 +0900
+Subject: [PATCH 2/3] cmd/link, cmd/internal: support qnx/amd64 ELF executables
+
+QNX 8.0 executables are ordinary ELF64 files. The differences from the
+other ELF ports, verified against qcc (SDP 8.0) output and on a QNX 8.0
+x86_64 target:
+
+  - PT_INTERP is /usr/lib/ldqnx-64.so.2.
+  - Thread-local storage follows x86-64 variant II: %fs holds the thread
+    pointer and initial-exec variables live at negative offsets, so g is
+    reached at -8(FS) as on Linux.
+  - System calls go through libc (UsesLibc), so text may reference
+    dynamic imports directly, as on OpenBSD and Solaris.
+  - Like the other libc ports, use a larger stack guard for libc calls.
+
+diff --git a/src/cmd/internal/obj/x86/asm6.go b/src/cmd/internal/obj/x86/asm6.go
+index 64617303..d0c1d30b 100644
+--- a/src/cmd/internal/obj/x86/asm6.go
++++ b/src/cmd/internal/obj/x86/asm6.go
+@@ -2563,6 +2563,7 @@ func prefixof(ctxt *obj.Link, a *obj.Addr) int {
+ 				objabi.Hfreebsd,
+ 				objabi.Hnetbsd,
+ 				objabi.Hopenbsd,
++				objabi.Hqnx,
+ 				objabi.Hsolaris:
+ 				return 0x64 // FS
+ 
+diff --git a/src/cmd/internal/objabi/stack.go b/src/cmd/internal/objabi/stack.go
+index 6a1edd46..f4186d03 100644
+--- a/src/cmd/internal/objabi/stack.go
++++ b/src/cmd/internal/objabi/stack.go
+@@ -20,8 +20,8 @@ func StackNosplit(race bool) int {
+ func stackGuardMultiplier(race bool) int {
+ 	// This arithmetic must match that in internal/runtime/sys/consts.go:StackGuardMultiplier.
+ 	n := 1
+-	// On AIX and OpenBSD, a larger stack is needed for syscalls.
+-	if buildcfg.GOOS == "aix" || buildcfg.GOOS == "openbsd" {
++	// On AIX, OpenBSD and QNX, a larger stack is needed for syscalls.
++	if buildcfg.GOOS == "aix" || buildcfg.GOOS == "openbsd" || buildcfg.GOOS == "qnx" {
+ 		n += 1
+ 	}
+ 	// The race build also needs more stack.
+diff --git a/src/cmd/link/internal/amd64/obj.go b/src/cmd/link/internal/amd64/obj.go
+index 3a6141b9..3aba14ee 100644
+--- a/src/cmd/link/internal/amd64/obj.go
++++ b/src/cmd/link/internal/amd64/obj.go
+@@ -66,6 +66,9 @@ func Init() (*sys.Arch, ld.Arch) {
+ 			LinuxdynldMusl: "/lib/ld-musl-x86_64.so.1",
+ 			Freebsddynld:   "/libexec/ld-elf.so.1",
+ 			Openbsddynld:   "/usr/libexec/ld.so",
++			// Program interpreter of QNX 8.0 x86_64 executables, as found
++			// in the PT_INTERP of qcc output (readelf -l).
++			Qnxdynld: "/usr/lib/ldqnx-64.so.2",
+ 			Netbsddynld:    "/libexec/ld.elf_so",
+ 			Dragonflydynld: "/usr/libexec/ld-elf.so.2",
+ 			Solarisdynld:   "/lib/amd64/ld.so.1",
+@@ -107,6 +110,7 @@ func archinit(ctxt *ld.Link) {
+ 		objabi.Hnetbsd,    /* netbsd */
+ 		objabi.Hopenbsd,   /* openbsd */
+ 		objabi.Hdragonfly, /* dragonfly */
++		objabi.Hqnx,       /* qnx */
+ 		objabi.Hsolaris:   /* solaris */
+ 		ld.Elfinit(ctxt)
+ 
+diff --git a/src/cmd/link/internal/ld/asmb.go b/src/cmd/link/internal/ld/asmb.go
+index 2088e13b..604f2348 100644
+--- a/src/cmd/link/internal/ld/asmb.go
++++ b/src/cmd/link/internal/ld/asmb.go
+@@ -111,6 +111,7 @@ func asmb2(ctxt *Link) {
+ 		objabi.Hlinux,
+ 		objabi.Hnetbsd,
+ 		objabi.Hopenbsd,
++		objabi.Hqnx,
+ 		objabi.Hsolaris:
+ 		asmbElf(ctxt)
+ 	}
+diff --git a/src/cmd/link/internal/ld/data.go b/src/cmd/link/internal/ld/data.go
+index 4a27db5a..64ac6fa2 100644
+--- a/src/cmd/link/internal/ld/data.go
++++ b/src/cmd/link/internal/ld/data.go
+@@ -251,8 +251,8 @@ func (st *relocSymState) relocsym(s loader.Sym, P []byte) {
+ 		}
+ 
+ 		// We need to be able to reference dynimport symbols when linking against
+-		// shared libraries, and AIX, Darwin, OpenBSD and Solaris always need it.
+-		if !target.IsAIX() && !target.IsDarwin() && !target.IsSolaris() && !target.IsOpenbsd() && rs != 0 && rst == sym.SDYNIMPORT && !target.IsDynlinkingGo() && !ldr.AttrSubSymbol(rs) {
++		// shared libraries, and AIX, Darwin, OpenBSD, QNX and Solaris always need it.
++		if !target.IsAIX() && !target.IsDarwin() && !target.IsSolaris() && !target.IsOpenbsd() && !target.IsQnx() && rs != 0 && rst == sym.SDYNIMPORT && !target.IsDynlinkingGo() && !ldr.AttrSubSymbol(rs) {
+ 			if !(target.IsPPC64() && target.IsExternal() && ldr.SymName(rs) == ".TOC.") {
+ 				st.err.Errorf(s, "unhandled relocation for %s (type %d (%s) rtype %d (%s))", ldr.SymName(rs), rst, rst, rt, sym.RelocName(target.Arch, rt))
+ 			}
+diff --git a/src/cmd/link/internal/ld/elf.go b/src/cmd/link/internal/ld/elf.go
+index 949ca6a3..bd53219e 100644
+--- a/src/cmd/link/internal/ld/elf.go
++++ b/src/cmd/link/internal/ld/elf.go
+@@ -152,6 +152,7 @@ type ELFArch struct {
+ 	Openbsddynld   string
+ 	Dragonflydynld string
+ 	Solarisdynld   string
++	Qnxdynld       string
+ 
+ 	Reloc1    func(*Link, *OutBuf, *loader.Loader, loader.Sym, loader.ExtReloc, int, int64) bool
+ 	RelocSize uint32 // size of an ELF relocation record, must match Reloc1.
+@@ -1858,6 +1859,9 @@ func asmbElf(ctxt *Link) {
+ 
+ 			case objabi.Hsolaris:
+ 				interpreter = thearch.ELF.Solarisdynld
++
++			case objabi.Hqnx:
++				interpreter = thearch.ELF.Qnxdynld
+ 			}
+ 		}
+ 
+diff --git a/src/cmd/link/internal/ld/sym.go b/src/cmd/link/internal/ld/sym.go
+index 6ae11060..a6a5c8a6 100644
+--- a/src/cmd/link/internal/ld/sym.go
++++ b/src/cmd/link/internal/ld/sym.go
+@@ -83,6 +83,7 @@ func (ctxt *Link) computeTLSOffset() {
+ 		objabi.Hnetbsd,
+ 		objabi.Hopenbsd,
+ 		objabi.Hdragonfly,
++		objabi.Hqnx,
+ 		objabi.Hsolaris:
+ 		/*
+ 		 * ELF uses TLS offset negative from FS.
+diff --git a/src/cmd/link/internal/ld/target.go b/src/cmd/link/internal/ld/target.go
+index d0ce99f3..f77c88a2 100644
+--- a/src/cmd/link/internal/ld/target.go
++++ b/src/cmd/link/internal/ld/target.go
+@@ -176,6 +176,11 @@ func (t *Target) IsOpenbsd() bool {
+ 	return t.HeadType == objabi.Hopenbsd
+ }
+ 
++func (t *Target) IsQnx() bool {
++	t.mustSetHeadType()
++	return t.HeadType == objabi.Hqnx
++}
++
+ func (t *Target) IsFreebsd() bool {
+ 	t.mustSetHeadType()
+ 	return t.HeadType == objabi.Hfreebsd
+@@ -198,7 +203,7 @@ func (t *Target) IsBigEndian() bool {
+ func (t *Target) UsesLibc() bool {
+ 	t.mustSetHeadType()
+ 	switch t.HeadType {
+-	case objabi.Haix, objabi.Hdarwin, objabi.Hopenbsd, objabi.Hsolaris, objabi.Hwindows:
++	case objabi.Haix, objabi.Hdarwin, objabi.Hopenbsd, objabi.Hqnx, objabi.Hsolaris, objabi.Hwindows:
+ 		// platforms where we use libc for syscalls.
+ 		return true
+ 	}
+diff --git a/src/internal/runtime/sys/consts.go b/src/internal/runtime/sys/consts.go
+index 96e630ed..8ba8ef7a 100644
+--- a/src/internal/runtime/sys/consts.go
++++ b/src/internal/runtime/sys/consts.go
+@@ -12,7 +12,7 @@ import (
+ // AIX and OpenBSD require a larger stack for syscalls.
+ // The race build also needs more stack. See issue 54291.
+ // This arithmetic must match that in cmd/internal/objabi/stack.go:stackGuardMultiplier.
+-const StackGuardMultiplier = 1 + goos.IsAix + goos.IsOpenbsd + isRace
++const StackGuardMultiplier = 1 + goos.IsAix + goos.IsOpenbsd + goos.IsQnx + isRace
+ 
+ // DefaultPhysPageSize is the default physical page size.
+ const DefaultPhysPageSize = goarch.DefaultPhysPageSize

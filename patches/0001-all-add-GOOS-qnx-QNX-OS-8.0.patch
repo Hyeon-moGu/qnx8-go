@@ -1,0 +1,344 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Thu, 26 Nov 2026 07:57:13 +0900
+Subject: [PATCH 1/3] all: add GOOS=qnx (QNX OS 8.0)
+
+Register qnx as a known and Unix GOOS, add qnx/amd64 to the list of
+ports (cgo not yet supported), regenerate internal/goos and
+internal/platform, and add the qnx head type to objabi.
+
+diff --git a/src/cmd/dist/build.go b/src/cmd/dist/build.go
+index 78d55bec..50546be8 100644
+--- a/src/cmd/dist/build.go
++++ b/src/cmd/dist/build.go
+@@ -102,6 +102,7 @@ var okgoos = []string{
+ 	"netbsd",
+ 	"openbsd",
+ 	"plan9",
++	"qnx",
+ 	"windows",
+ 	"aix",
+ }
+@@ -1090,6 +1091,7 @@ var unixOS = map[string]bool{
+ 	"linux":     true,
+ 	"netbsd":    true,
+ 	"openbsd":   true,
++	"qnx":       true,
+ 	"solaris":   true,
+ }
+ 
+@@ -1827,6 +1829,7 @@ var cgoEnabled = map[string]bool{
+ 	"plan9/386":       false,
+ 	"plan9/amd64":     false,
+ 	"plan9/arm":       false,
++	"qnx/amd64":       false,
+ 	"solaris/amd64":   true,
+ 	"windows/386":     true,
+ 	"windows/amd64":   true,
+diff --git a/src/cmd/internal/objabi/head.go b/src/cmd/internal/objabi/head.go
+index 3109b5cb..22a616bc 100644
+--- a/src/cmd/internal/objabi/head.go
++++ b/src/cmd/internal/objabi/head.go
+@@ -49,6 +49,7 @@ const (
+ 	Hwasip1
+ 	Hwindows
+ 	Haix
++	Hqnx
+ )
+ 
+ func (h *HeadType) Set(s string) error {
+@@ -71,6 +72,8 @@ func (h *HeadType) Set(s string) error {
+ 		*h = Hopenbsd
+ 	case "plan9":
+ 		*h = Hplan9
++	case "qnx":
++		*h = Hqnx
+ 	case "illumos", "solaris":
+ 		*h = Hsolaris
+ 	case "wasip1":
+@@ -103,6 +106,8 @@ func (h HeadType) String() string {
+ 		return "openbsd"
+ 	case Hplan9:
+ 		return "plan9"
++	case Hqnx:
++		return "qnx"
+ 	case Hsolaris:
+ 		return "solaris"
+ 	case Hwasip1:
+diff --git a/src/internal/goos/zgoos_aix.go b/src/internal/goos/zgoos_aix.go
+index 24e05c93..7a226882 100644
+--- a/src/internal/goos/zgoos_aix.go
++++ b/src/internal/goos/zgoos_aix.go
+@@ -20,6 +20,7 @@ const IsNacl = 0
+ const IsNetbsd = 0
+ const IsOpenbsd = 0
+ const IsPlan9 = 0
++const IsQnx = 0
+ const IsSolaris = 0
+ const IsWasip1 = 0
+ const IsWindows = 0
+diff --git a/src/internal/goos/zgoos_android.go b/src/internal/goos/zgoos_android.go
+index 3c4a3185..f2e39ade 100644
+--- a/src/internal/goos/zgoos_android.go
++++ b/src/internal/goos/zgoos_android.go
+@@ -20,6 +20,7 @@ const IsNacl = 0
+ const IsNetbsd = 0
+ const IsOpenbsd = 0
+ const IsPlan9 = 0
++const IsQnx = 0
+ const IsSolaris = 0
+ const IsWasip1 = 0
+ const IsWindows = 0
+diff --git a/src/internal/goos/zgoos_darwin.go b/src/internal/goos/zgoos_darwin.go
+index 10b14998..22bed031 100644
+--- a/src/internal/goos/zgoos_darwin.go
++++ b/src/internal/goos/zgoos_darwin.go
+@@ -20,6 +20,7 @@ const IsNacl = 0
+ const IsNetbsd = 0
+ const IsOpenbsd = 0
+ const IsPlan9 = 0
++const IsQnx = 0
+ const IsSolaris = 0
+ const IsWasip1 = 0
+ const IsWindows = 0
+diff --git a/src/internal/goos/zgoos_dragonfly.go b/src/internal/goos/zgoos_dragonfly.go
+index b92d1269..73d1aaea 100644
+--- a/src/internal/goos/zgoos_dragonfly.go
++++ b/src/internal/goos/zgoos_dragonfly.go
+@@ -20,6 +20,7 @@ const IsNacl = 0
+ const IsNetbsd = 0
+ const IsOpenbsd = 0
+ const IsPlan9 = 0
++const IsQnx = 0
+ const IsSolaris = 0
+ const IsWasip1 = 0
+ const IsWindows = 0
+diff --git a/src/internal/goos/zgoos_freebsd.go b/src/internal/goos/zgoos_freebsd.go
+index f547591a..10d5903b 100644
+--- a/src/internal/goos/zgoos_freebsd.go
++++ b/src/internal/goos/zgoos_freebsd.go
+@@ -20,6 +20,7 @@ const IsNacl = 0
+ const IsNetbsd = 0
+ const IsOpenbsd = 0
+ const IsPlan9 = 0
++const IsQnx = 0
+ const IsSolaris = 0
+ const IsWasip1 = 0
+ const IsWindows = 0
+diff --git a/src/internal/goos/zgoos_hurd.go b/src/internal/goos/zgoos_hurd.go
+index 1189d65d..7775364c 100644
+--- a/src/internal/goos/zgoos_hurd.go
++++ b/src/internal/goos/zgoos_hurd.go
+@@ -20,6 +20,7 @@ const IsNacl = 0
+ const IsNetbsd = 0
+ const IsOpenbsd = 0
+ const IsPlan9 = 0
++const IsQnx = 0
+ const IsSolaris = 0
+ const IsWasip1 = 0
+ const IsWindows = 0
+diff --git a/src/internal/goos/zgoos_illumos.go b/src/internal/goos/zgoos_illumos.go
+index 4f025408..fbb73d60 100644
+--- a/src/internal/goos/zgoos_illumos.go
++++ b/src/internal/goos/zgoos_illumos.go
+@@ -20,6 +20,7 @@ const IsNacl = 0
+ const IsNetbsd = 0
+ const IsOpenbsd = 0
+ const IsPlan9 = 0
++const IsQnx = 0
+ const IsSolaris = 0
+ const IsWasip1 = 0
+ const IsWindows = 0
+diff --git a/src/internal/goos/zgoos_ios.go b/src/internal/goos/zgoos_ios.go
+index 02f3586f..337deb3b 100644
+--- a/src/internal/goos/zgoos_ios.go
++++ b/src/internal/goos/zgoos_ios.go
+@@ -20,6 +20,7 @@ const IsNacl = 0
+ const IsNetbsd = 0
+ const IsOpenbsd = 0
+ const IsPlan9 = 0
++const IsQnx = 0
+ const IsSolaris = 0
+ const IsWasip1 = 0
+ const IsWindows = 0
+diff --git a/src/internal/goos/zgoos_js.go b/src/internal/goos/zgoos_js.go
+index 48187418..62145b0b 100644
+--- a/src/internal/goos/zgoos_js.go
++++ b/src/internal/goos/zgoos_js.go
+@@ -20,6 +20,7 @@ const IsNacl = 0
+ const IsNetbsd = 0
+ const IsOpenbsd = 0
+ const IsPlan9 = 0
++const IsQnx = 0
+ const IsSolaris = 0
+ const IsWasip1 = 0
+ const IsWindows = 0
+diff --git a/src/internal/goos/zgoos_linux.go b/src/internal/goos/zgoos_linux.go
+index 6f4d4e07..14ee88ec 100644
+--- a/src/internal/goos/zgoos_linux.go
++++ b/src/internal/goos/zgoos_linux.go
+@@ -20,6 +20,7 @@ const IsNacl = 0
+ const IsNetbsd = 0
+ const IsOpenbsd = 0
+ const IsPlan9 = 0
++const IsQnx = 0
+ const IsSolaris = 0
+ const IsWasip1 = 0
+ const IsWindows = 0
+diff --git a/src/internal/goos/zgoos_netbsd.go b/src/internal/goos/zgoos_netbsd.go
+index 948603df..de00ae53 100644
+--- a/src/internal/goos/zgoos_netbsd.go
++++ b/src/internal/goos/zgoos_netbsd.go
+@@ -20,6 +20,7 @@ const IsNacl = 0
+ const IsNetbsd = 1
+ const IsOpenbsd = 0
+ const IsPlan9 = 0
++const IsQnx = 0
+ const IsSolaris = 0
+ const IsWasip1 = 0
+ const IsWindows = 0
+diff --git a/src/internal/goos/zgoos_openbsd.go b/src/internal/goos/zgoos_openbsd.go
+index f4b20145..5be96761 100644
+--- a/src/internal/goos/zgoos_openbsd.go
++++ b/src/internal/goos/zgoos_openbsd.go
+@@ -20,6 +20,7 @@ const IsNacl = 0
+ const IsNetbsd = 0
+ const IsOpenbsd = 1
+ const IsPlan9 = 0
++const IsQnx = 0
+ const IsSolaris = 0
+ const IsWasip1 = 0
+ const IsWindows = 0
+diff --git a/src/internal/goos/zgoos_plan9.go b/src/internal/goos/zgoos_plan9.go
+index 95572dff..3a594323 100644
+--- a/src/internal/goos/zgoos_plan9.go
++++ b/src/internal/goos/zgoos_plan9.go
+@@ -20,6 +20,7 @@ const IsNacl = 0
+ const IsNetbsd = 0
+ const IsOpenbsd = 0
+ const IsPlan9 = 1
++const IsQnx = 0
+ const IsSolaris = 0
+ const IsWasip1 = 0
+ const IsWindows = 0
+diff --git a/src/internal/goos/zgoos_qnx.go b/src/internal/goos/zgoos_qnx.go
+new file mode 100644
+index 00000000..176707bb
+--- /dev/null
++++ b/src/internal/goos/zgoos_qnx.go
+@@ -0,0 +1,27 @@
++// Code generated by gengoos.go using 'go generate'. DO NOT EDIT.
++
++//go:build qnx
++
++package goos
++
++const GOOS = `qnx`
++
++const IsAix = 0
++const IsAndroid = 0
++const IsDarwin = 0
++const IsDragonfly = 0
++const IsFreebsd = 0
++const IsHurd = 0
++const IsIllumos = 0
++const IsIos = 0
++const IsJs = 0
++const IsLinux = 0
++const IsNacl = 0
++const IsNetbsd = 0
++const IsOpenbsd = 0
++const IsPlan9 = 0
++const IsQnx = 1
++const IsSolaris = 0
++const IsWasip1 = 0
++const IsWindows = 0
++const IsZos = 0
+diff --git a/src/internal/goos/zgoos_solaris.go b/src/internal/goos/zgoos_solaris.go
+index c7058260..4546d826 100644
+--- a/src/internal/goos/zgoos_solaris.go
++++ b/src/internal/goos/zgoos_solaris.go
+@@ -20,6 +20,7 @@ const IsNacl = 0
+ const IsNetbsd = 0
+ const IsOpenbsd = 0
+ const IsPlan9 = 0
++const IsQnx = 0
+ const IsSolaris = 1
+ const IsWasip1 = 0
+ const IsWindows = 0
+diff --git a/src/internal/goos/zgoos_wasip1.go b/src/internal/goos/zgoos_wasip1.go
+index ae35eeba..9f6e0498 100644
+--- a/src/internal/goos/zgoos_wasip1.go
++++ b/src/internal/goos/zgoos_wasip1.go
+@@ -20,6 +20,7 @@ const IsNacl = 0
+ const IsNetbsd = 0
+ const IsOpenbsd = 0
+ const IsPlan9 = 0
++const IsQnx = 0
+ const IsSolaris = 0
+ const IsWasip1 = 1
+ const IsWindows = 0
+diff --git a/src/internal/goos/zgoos_windows.go b/src/internal/goos/zgoos_windows.go
+index f89f4cf8..717a038e 100644
+--- a/src/internal/goos/zgoos_windows.go
++++ b/src/internal/goos/zgoos_windows.go
+@@ -20,6 +20,7 @@ const IsNacl = 0
+ const IsNetbsd = 0
+ const IsOpenbsd = 0
+ const IsPlan9 = 0
++const IsQnx = 0
+ const IsSolaris = 0
+ const IsWasip1 = 0
+ const IsWindows = 1
+diff --git a/src/internal/goos/zgoos_zos.go b/src/internal/goos/zgoos_zos.go
+index 29fb0f8b..b8df53a5 100644
+--- a/src/internal/goos/zgoos_zos.go
++++ b/src/internal/goos/zgoos_zos.go
+@@ -20,6 +20,7 @@ const IsNacl = 0
+ const IsNetbsd = 0
+ const IsOpenbsd = 0
+ const IsPlan9 = 0
++const IsQnx = 0
+ const IsSolaris = 0
+ const IsWasip1 = 0
+ const IsWindows = 0
+diff --git a/src/internal/platform/zosarch.go b/src/internal/platform/zosarch.go
+index ec6368e8..f98b5aaa 100644
+--- a/src/internal/platform/zosarch.go
++++ b/src/internal/platform/zosarch.go
+@@ -52,6 +52,7 @@ var List = []OSArch{
+ 	{"plan9", "386"},
+ 	{"plan9", "amd64"},
+ 	{"plan9", "arm"},
++	{"qnx", "amd64"},
+ 	{"solaris", "amd64"},
+ 	{"wasip1", "wasm"},
+ 	{"windows", "386"},
+@@ -104,6 +105,7 @@ var distInfo = map[OSArch]osArchInfo{
+ 	{"plan9", "386"}:       {},
+ 	{"plan9", "amd64"}:     {},
+ 	{"plan9", "arm"}:       {},
++	{"qnx", "amd64"}:       {},
+ 	{"solaris", "amd64"}:   {CgoSupported: true},
+ 	{"wasip1", "wasm"}:     {},
+ 	{"windows", "386"}:     {CgoSupported: true, FirstClass: true},
+diff --git a/src/internal/syslist/syslist.go b/src/internal/syslist/syslist.go
+index 2349b6ea..8cb59369 100644
+--- a/src/internal/syslist/syslist.go
++++ b/src/internal/syslist/syslist.go
+@@ -29,6 +29,7 @@ var KnownOS = map[string]bool{
+ 	"netbsd":    true,
+ 	"openbsd":   true,
+ 	"plan9":     true,
++	"qnx":       true,
+ 	"solaris":   true,
+ 	"wasip1":    true,
+ 	"windows":   true,
+@@ -50,6 +51,7 @@ var UnixOS = map[string]bool{
+ 	"linux":     true,
+ 	"netbsd":    true,
+ 	"openbsd":   true,
++	"qnx":       true,
+ 	"solaris":   true,
+ }
+ 
