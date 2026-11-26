@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Build the QNX 8.0 QEMU target image with the SDP's mkqnximage.
-# Usage: scripts/mk-target.sh            (QNX_ARCH selects the architecture)
+# Usage: scripts/mk-target.sh [mkqnximage options...]
+# Environment: QNX_ARCH (selects the architecture), QNX_SDP,
+#   QNX8GO_TARGET_DIR, QNX8GO_SSH_KEY (created if missing) (see lib.sh)
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 qnx_sdp_env

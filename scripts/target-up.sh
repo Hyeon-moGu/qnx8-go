@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # Boot the QNX 8.0 target headless in QEMU and wait until ssh answers.
+# Usage: scripts/target-up.sh
+# Environment: QNX_ARCH, QNX8GO_TARGET_DIR, QNX8GO_SSH_KEY, QNX8GO_SSH_PORT
+#   (see lib.sh)
 #
 # mkqnximage's own --run uses bridged networking, which needs root to set up
 # (qemu-bridge-helper, virbr0). We boot the same image with QEMU user-mode
 # networking instead and forward 127.0.0.1:$QNX8GO_SSH_PORT to the target's
-# port 22. No root needed. See docs/PORTING_NOTES.md.
+# port 22. No root needed.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Fetch the pinned upstream Go into $QNX8GO_WORK/go and a bootstrap Go
 # release into $QNX8GO_WORK/bootstrap. Idempotent.
+# Usage: scripts/fetch-upstream.sh
+# Environment: QNX8GO_WORK, QNX8GO_BOOTSTRAP (see lib.sh)
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 

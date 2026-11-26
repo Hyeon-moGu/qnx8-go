@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # M2 gate: build qnx/hello/{println,fmt} with the patched toolchain
-# (GOOS=qnx GOARCH=amd64 or arm64 per QNX_ARCH, CGO_ENABLED=0), run them on the target, and print
-# everything needed for evidence/m2-hello.txt.
-# Usage: scripts/m2-check.sh > evidence/m2-hello.txt
+# (GOOS=qnx, GOARCH=amd64 or arm64 per QNX_ARCH, CGO_ENABLED=0), run them
+# on the target, and print everything needed for evidence/$QNX_ARCH/m2.txt.
+# Usage: scripts/m2-check.sh > evidence/$QNX_ARCH/m2.txt
+# Environment: QNX_ARCH, QNX8GO_WORK (see lib.sh)
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"

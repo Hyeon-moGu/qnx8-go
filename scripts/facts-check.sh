@@ -1,18 +1,20 @@
 #!/usr/bin/env bash
 # Run the QNX fact reproducers on the target and save their output.
 #
-# Each qnx/tests/facts/NAME.c is a small C program behind one or more
-# "verified on target" facts in docs/PORTING_NOTES.md. It is built with qcc,
-# run on the target with scripts/qnx-run.sh, and its output saved to
-# evidence/facts/$QNX_ARCH/NAME.txt. The Go reproducer qnx/tests/spawnsem (posix_spawn
-# child state, needs the built toolchain) is run the same way.
+# Each qnx/tests/facts/NAME.c is a small C program that demonstrates one or
+# more facts about QNX 8.0 the port relies on (its leading comment states
+# them). It is built with qcc, run on the target with scripts/qnx-run.sh,
+# and its output saved to evidence/$QNX_ARCH/facts/NAME.txt. The Go
+# reproducer qnx/tests/spawnsem (posix_spawn child state, needs the built
+# toolchain) is run the same way. With no NAME, all of them are run.
 # Usage: scripts/facts-check.sh [NAME...]
+# Environment: QNX_ARCH, QNX_SDP, QNX8GO_WORK (see lib.sh)
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
 qnx_sdp_env
 src=$QNX8GO_ROOT/qnx/tests/facts
-ev=$QNX8GO_ROOT/evidence/facts/$QNX_ARCH
+ev=$QNX8GO_ROOT/evidence/$QNX_ARCH/facts
 mkdir -p "$ev"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

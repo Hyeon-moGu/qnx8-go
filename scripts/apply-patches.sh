@@ -2,6 +2,8 @@
 # Reset branch "qnx" in the upstream checkout to the pinned commit and apply
 # patches/*.patch with git am. Uncommitted work in the checkout is refused,
 # not discarded.
+# Usage: scripts/apply-patches.sh
+# Environment: QNX8GO_WORK (see lib.sh)
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 

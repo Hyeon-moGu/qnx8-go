@@ -1,30 +1,30 @@
 #!/usr/bin/env bash
 # M3 gate: run the core runtime and OS package tests on the QNX target and
-# keep every log under evidence/m3/.
+# keep every log under evidence/$QNX_ARCH/m3/.
+# Usage: scripts/gate-m3.sh
+# Environment: QNX_ARCH, QNX8GO_WORK (see lib.sh); QNX8GO_TEST_TIMEOUT
+#   (default 10m, see qnx-test.sh) can be raised for the emulated aarch64
+#   target.
 #
 #   - go test -short -v for runtime, sync, time, os, syscall, os/exec
 #     (scripts/qnx-test.sh; SUMMARY.txt has one line per package with
 #     pass/skip/fail counts);
 #   - two more full os runs (os-run2.txt, os-run3.txt): os once failed
-#     intermittently (docs/TEST_STATUS.md);
+#     intermittently, so one passing run is not enough;
 #   - qnx/tests/dirstress for 30 s (dirstress.txt): directory listings
 #     under descriptor churn and SIGCHLD.
 #
 # The toolchain must be built first (scripts/build-go.sh). The gate's own
 # old logs are removed before the run (other files are kept), never after
-# it. QNX8GO_TEST_TIMEOUT
-# (default 10m) can be raised for the emulated aarch64 target.
-# Usage: scripts/gate-m3.sh
+# it.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
-# x86_64 logs go to evidence/m3, other architectures to evidence/m3-$QNX_ARCH.
-ev=$QNX8GO_ROOT/evidence/m3
-[ "$QNX_ARCH" = x86_64 ] || ev=$ev-$QNX_ARCH
+ev=$QNX8GO_ROOT/evidence/$QNX_ARCH/m3
 pkgs="runtime sync time os syscall os/exec"
 
 # Remove only this gate's own logs: other files in the directory (logs of
-# single-test reruns, probes) are evidence cited by the docs.
+# single-test reruns, probes) are kept as evidence.
 mkdir -p "$ev"
 for p in $pkgs; do rm -f "$ev/${p//\//_}.txt"; done
 rm -f "$ev/SUMMARY.txt" "$ev/os-run2.txt" "$ev/os-run3.txt" "$ev/dirstress.txt"

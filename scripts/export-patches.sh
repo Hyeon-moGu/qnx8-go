@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Regenerate patches/ from the commits on branch "qnx" after the pinned
 # upstream commit. Commit your work in the checkout first.
+# Usage: scripts/export-patches.sh
+# Environment: QNX8GO_WORK (see lib.sh)
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 

@@ -1,8 +1,8 @@
-# Upstream checkouts and build output
-/work/
-
-# QNX SDP material is proprietary and is never committed
+# QNX SDP material is proprietary and is never committed.
 *.run
 qnx800/
 .qnx/
 *.lic
+
+# Logs of ad-hoc test runs (scripts/qnx-test.sh without -out).
+/evidence/*/tests/

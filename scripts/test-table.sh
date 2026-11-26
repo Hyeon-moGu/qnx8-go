@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Turn the summary printed by qnx-test.sh (one line per package) into a
-# Markdown table with totals, for docs/TEST_STATUS.md.
-# Usage: scripts/test-table.sh evidence/m4/SUMMARY.txt
+# Markdown table with totals and a list of the packages that did not pass.
+# Usage: scripts/test-table.sh SUMMARY.txt   (e.g. evidence/x86_64/m4/SUMMARY.txt)
+# Environment: none
 set -euo pipefail
 summary=${1:?usage: $0 SUMMARY.txt}
 

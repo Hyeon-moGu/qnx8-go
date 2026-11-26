@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Stop the QEMU target started by target-up.sh.
+# Usage: scripts/target-down.sh
+# Environment: QNX_ARCH, QNX8GO_TARGET_DIR (see lib.sh)
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 

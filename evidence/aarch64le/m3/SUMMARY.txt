@@ -1,6 +1,6 @@
 ok         runtime (118s) [pass 385 skip 119 fail 0]
 ok         sync (13s) [pass 53 skip 0 fail 0]
-FAIL       time (exit 1, 88s, see evidence/m3-aarch64le/time.txt) [pass 180 skip 3 fail 1]
+FAIL       time (exit 1, 88s, see evidence/aarch64le/m3/time.txt) [pass 180 skip 3 fail 1]
 ok         os (339s) [pass 241 skip 27 fail 0]
 ok         syscall (29s) [pass 21 skip 3 fail 0]
 ok         os/exec (19s) [pass 39 skip 3 fail 0]

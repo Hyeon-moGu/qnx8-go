@@ -2,7 +2,7 @@
 # Regenerate the machine-generated files of the qnx port from the QNX SDP
 # headers and libraries, in the upstream checkout ($QNX8GO_GOROOT):
 #
-#   runtime/defs_qnx_amd64.go is NOT regenerated here: it is converted to
+#   runtime/defs_qnx_$GOARCH.go is NOT regenerated here: it is converted to
 #   runtime naming by hand (see the comment at its top); this script only
 #   prints the raw cgo -godefs output for comparison.
 #   syscall/ztypes_qnx_$GOARCH.go   cgo -godefs types_qnx.go | mkpost.go
@@ -11,7 +11,9 @@
 #   syscall/zsyscall_qnx_$GOARCH.s  mkasm.go
 #
 # Requires the SDP environment, the built toolchain and (for zerrors) a
-# running target. Usage: scripts/gen-syscall.sh [types|errors|syscall|all]
+# running target.
+# Usage: scripts/gen-syscall.sh [types|errors|syscall|all]   (default all)
+# Environment: QNX_ARCH, QNX_SDP, QNX8GO_WORK (see lib.sh)
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
@@ -25,6 +27,10 @@ case "$QNX_ARCH" in
 	aarch64le) goarch=arm64; cc=ntoaarch64-gcc; cflags=(-- -fsigned-char) ;;
 esac
 what=${1:-all}
+case "$what" in
+	types|errors|syscall|all) ;;
+	*) echo "usage: $0 [types|errors|syscall|all]" >&2; exit 2 ;;
+esac
 export PATH=$QNX8GO_GOROOT/bin:$PATH
 cd "$QNX8GO_GOROOT/src/syscall"
 tmp=$(mktemp -d)

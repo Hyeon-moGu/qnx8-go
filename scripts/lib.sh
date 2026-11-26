@@ -1,10 +1,15 @@
-# Common settings for the target scripts. Source this file; do not run it.
+# Common settings for the scripts in this directory.
+# Usage: . "$(dirname "$0")/lib.sh"   (source it; do not run it)
 #
 # Everything here runs inside WSL2/Linux. Overridable through the environment:
 #   QNX_SDP            SDP 8.0 install root            (default ~/qnx800)
 #   QNX8GO_TARGET_DIR  where target images are built   (default ~/qnx8go-target)
 #   QNX_ARCH           x86_64 | aarch64le              (default x86_64)
 #   QNX8GO_SSH_KEY     private key with root access    (default ~/.ssh/qnx8go_ed25519)
+#   QNX8GO_SSH_PORT    host port forwarded to the target's sshd
+#                                                      (default 2222 x86_64, 2223 aarch64le)
+#   QNX8GO_WORK        upstream checkout and bootstrap (default ~/qnx8go-work)
+#   QNX8GO_BOOTSTRAP   bootstrap Go                    (default $QNX8GO_WORK/bootstrap)
 #
 # The target images contain QNX binaries and therefore live outside this
 # repository: QNX SDP material is proprietary and is never committed.

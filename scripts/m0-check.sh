@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # M0 gate: build qnx/hello/hello.c with qcc, run it on the target through
-# qnx-run.sh, and print everything needed for evidence/m0-target.txt.
-# Usage: scripts/m0-check.sh > evidence/m0-target.txt
+# qnx-run.sh, and print everything needed for evidence/$QNX_ARCH/m0.txt.
+# Usage: scripts/m0-check.sh > evidence/$QNX_ARCH/m0.txt
+# Environment: QNX_ARCH, QNX_SDP (see lib.sh)
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"

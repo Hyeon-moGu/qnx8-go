@@ -2,6 +2,7 @@
 # Copy one binary to a scratch directory on the target, run it with the given
 # arguments, remove it, and exit with its exit status.
 # Usage: scripts/qnx-run.sh <binary> [args...]
+# Environment: QNX_ARCH, QNX8GO_SSH_KEY, QNX8GO_SSH_PORT (see lib.sh)
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 

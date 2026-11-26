@@ -7,7 +7,7 @@
 # -test.short, and save the full output to a log file.
 #
 # Usage: scripts/qnx-test.sh [-out DIR] [-run REGEXP] [-v] [-goroot] PACKAGE...
-#   -out DIR     where logs go (default: evidence/tests/YYYY-MM-DD)
+#   -out DIR     where logs go (default: evidence/$QNX_ARCH/tests/YYYY-MM-DD)
 #   -run REGEXP  passed as -test.run
 #   -v           passed as -test.v; the summary line then also counts the
 #                top-level tests (and examples) that passed, skipped, failed
@@ -15,6 +15,7 @@
 #                40 MB compressed): needed when tests read files of other
 #                packages, as many std tests do; used for std-wide runs
 # Environment:
+#   QNX_ARCH, QNX8GO_WORK  see lib.sh
 #   QNX8GO_TEST_TIMEOUT  -test.timeout value (default 10m)
 #   QNX8GO_TEST_ARGS     extra arguments for the test binary
 #   QNX8GO_TMPDIR        TMPDIR for the tests (default: the real path behind
@@ -31,7 +32,7 @@ set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
 
-out=$QNX8GO_ROOT/evidence/tests/$(date -u +%Y-%m-%d)
+out=$QNX8GO_ROOT/evidence/$QNX_ARCH/tests/$(date -u +%Y-%m-%d)
 run=""
 verbose=""
 fullsrc=""
@@ -97,7 +98,7 @@ fi
 # /data/var/tmp on the target): QNX reports AF_UNIX socket names with
 # symlinks resolved, so net tests that compare a bound socket's name with
 # the path they bound would otherwise see /data/var/tmp/... instead of
-# /tmp/... (documented in docs/TEST_STATUS.md).
+# /tmp/... and fail.
 tmpdir=${QNX8GO_TMPDIR:-$(qnx_ssh "cd /tmp && pwd -P")}
 
 failed=0
