@@ -1,0 +1,272 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Thu, 26 Nov 2026 09:40:01 +0900
+Subject: [PATCH 12/13] syscall: start processes with posix_spawn on qnx
+
+fork must account for a copy of all of the parent's private writable
+mappings on QNX, which does not overcommit, so a Go process with a grown
+heap failed to fork with ENOMEM (runtime TestTracebackSystem after the
+rest of the runtime tests, on a 2 GB target). posix_spawn creates the
+child without copying the parent. QNX's posix_spawn supports process
+groups, new sessions (POSIX_SPAWN_SETSID) and a working directory
+(posix_spawnattr_setcwd_np, a QNX extension), so forkAndExecInChild uses
+it unless SysProcAttr needs chroot, credentials, controlling-terminal
+handling, or the original RLIMIT_NOFILE restored; then it forks as
+before.
+
+diff --git a/src/syscall/asm_qnx_amd64.s b/src/syscall/asm_qnx_amd64.s
+index d0061316..251dc7c2 100644
+--- a/src/syscall/asm_qnx_amd64.s
++++ b/src/syscall/asm_qnx_amd64.s
+@@ -28,6 +28,31 @@ TEXT	·RawSyscall(SB),NOSPLIT,$0-56
+ TEXT	·RawSyscall6(SB),NOSPLIT,$0-80
+ 	JMP	·rawSyscall6Internal(SB)
+ 
++// Trampolines for the posix_spawn functions used by spawn_qnx.go. They are
++// written here by hand because mkasm.go only scans syscall_qnx*.go.
++TEXT ·libc_posix_spawn_trampoline(SB),NOSPLIT,$0-0
++	JMP	libc_posix_spawn(SB)
++TEXT ·libc_posix_spawnattr_init_trampoline(SB),NOSPLIT,$0-0
++	JMP	libc_posix_spawnattr_init(SB)
++TEXT ·libc_posix_spawnattr_destroy_trampoline(SB),NOSPLIT,$0-0
++	JMP	libc_posix_spawnattr_destroy(SB)
++TEXT ·libc_posix_spawnattr_setsigmask_trampoline(SB),NOSPLIT,$0-0
++	JMP	libc_posix_spawnattr_setsigmask(SB)
++TEXT ·libc_posix_spawnattr_setpgroup_trampoline(SB),NOSPLIT,$0-0
++	JMP	libc_posix_spawnattr_setpgroup(SB)
++TEXT ·libc_posix_spawnattr_setcwd_np_trampoline(SB),NOSPLIT,$0-0
++	JMP	libc_posix_spawnattr_setcwd_np(SB)
++TEXT ·libc_posix_spawnattr_setxflags_trampoline(SB),NOSPLIT,$0-0
++	JMP	libc_posix_spawnattr_setxflags(SB)
++TEXT ·libc_posix_spawn_file_actions_init_trampoline(SB),NOSPLIT,$0-0
++	JMP	libc_posix_spawn_file_actions_init(SB)
++TEXT ·libc_posix_spawn_file_actions_destroy_trampoline(SB),NOSPLIT,$0-0
++	JMP	libc_posix_spawn_file_actions_destroy(SB)
++TEXT ·libc_posix_spawn_file_actions_adddup2_trampoline(SB),NOSPLIT,$0-0
++	JMP	libc_posix_spawn_file_actions_adddup2(SB)
++TEXT ·libc_posix_spawn_file_actions_addclose_trampoline(SB),NOSPLIT,$0-0
++	JMP	libc_posix_spawn_file_actions_addclose(SB)
++
+ // func Syscall9(trap, a1, a2, a3, a4, a5, a6, a7, a8, a9 uintptr) (r1, r2 uintptr, err Errno)
+ TEXT	·Syscall9(SB),NOSPLIT,$0-104
+ 	JMP	·syscall9Internal(SB)
+diff --git a/src/syscall/exec_qnx.go b/src/syscall/exec_qnx.go
+index acad5823..e892f64c 100644
+--- a/src/syscall/exec_qnx.go
++++ b/src/syscall/exec_qnx.go
+@@ -86,6 +86,11 @@ func forkAndExecInChild(argv0 *byte, argv, envv []*byte, chroot, dir *byte, attr
+ 	}
+ 	nextfd++
+ 
++	// Prefer posix_spawn, which does not copy the parent (see spawn_qnx.go).
++	if canSpawn(chroot, sys) {
++		return spawnChild(argv0, argv, envv, dir, fd, nextfd, sys)
++	}
++
+ 	// About to call fork.
+ 	// No more allocation or calls of non-assembly functions.
+ 	runtime_BeforeFork()
+diff --git a/src/syscall/spawn_qnx.go b/src/syscall/spawn_qnx.go
+new file mode 100644
+index 00000000..dda262e8
+--- /dev/null
++++ b/src/syscall/spawn_qnx.go
+@@ -0,0 +1,157 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package syscall
++
++import (
++	"internal/abi"
++	"unsafe"
++)
++
++// Starting processes with posix_spawn on QNX OS 8.0.
++//
++// QNX does not overcommit memory, and fork must account for a copy of all
++// of the parent's private writable mappings. A Go process whose heap has
++// grown can therefore fail to fork with ENOMEM even though the child is
++// about to exec (seen in runtime's TestTracebackSystem on a 2 GB target).
++// posix_spawn creates the child in the process manager without copying the
++// parent, and QNX's version supports most of SysProcAttr: process group,
++// new session and a working directory (posix_spawnattr_setcwd_np, a QNX
++// extension). forkAndExecInChild uses it whenever the request can be
++// expressed with it, and falls back to fork otherwise.
++
++// canSpawn reports whether the child can be started with posix_spawn with
++// exactly the semantics of the fork path.
++func canSpawn(chroot *byte, sys *SysProcAttr) bool {
++	return chroot == nil && // no chroot in posix_spawn
++		sys.Credential == nil && // supplementary groups cannot be set
++		!sys.Setctty && !sys.Noctty && !sys.Foreground && // no controlling-terminal control
++		origRlimitNofile.Load() == nil // the fork path restores RLIMIT_NOFILE in the child
++}
++
++// spawnChild starts argv0 with posix_spawn. fd maps child descriptor i to
++// parent descriptor fd[i] (-1: closed in the child), as attr.Files does;
++// nextfd is above every descriptor in fd and is used for temporaries.
++func spawnChild(argv0 *byte, argv, envv []*byte, dir *byte, fd []int, nextfd int, sys *SysProcAttr) (pid int, err Errno) {
++	var attr, acts uintptr // posix_spawnattr_t, posix_spawn_file_actions_t (handles)
++	if err = spawnCall(abi.FuncPCABI0(libc_posix_spawnattr_init_trampoline), uintptr(unsafe.Pointer(&attr)), 0, 0); err != 0 {
++		return 0, err
++	}
++	defer spawnCall(abi.FuncPCABI0(libc_posix_spawnattr_destroy_trampoline), uintptr(unsafe.Pointer(&attr)), 0, 0)
++	if err = spawnCall(abi.FuncPCABI0(libc_posix_spawn_file_actions_init_trampoline), uintptr(unsafe.Pointer(&acts)), 0, 0); err != 0 {
++		return 0, err
++	}
++	defer spawnCall(abi.FuncPCABI0(libc_posix_spawn_file_actions_destroy_trampoline), uintptr(unsafe.Pointer(&acts)), 0, 0)
++
++	// As after fork+exec, the child starts with no signals blocked.
++	// Signals ignored in the parent stay ignored (POSIX exec semantics);
++	// caught ones revert to their default action.
++	flags := uint32(_POSIX_SPAWN_SETSIGMASK)
++	var mask uint64 // sigset_t: 64 bits on QNX
++	if err = spawnCall(abi.FuncPCABI0(libc_posix_spawnattr_setsigmask_trampoline), uintptr(unsafe.Pointer(&attr)), uintptr(unsafe.Pointer(&mask)), 0); err != 0 {
++		return 0, err
++	}
++	if sys.Setsid {
++		flags |= _POSIX_SPAWN_SETSID
++	}
++	if sys.Setpgid {
++		flags |= _POSIX_SPAWN_SETPGROUP
++		if err = spawnCall(abi.FuncPCABI0(libc_posix_spawnattr_setpgroup_trampoline), uintptr(unsafe.Pointer(&attr)), uintptr(sys.Pgid), 0); err != 0 {
++			return 0, err
++		}
++	}
++	if dir != nil {
++		// posix_spawnattr_setcwd_np takes a directory descriptor.
++		dfd, _, e := syscall(abi.FuncPCABI0(libc_open_trampoline), uintptr(unsafe.Pointer(dir)), O_RDONLY|O_DIRECTORY|O_CLOEXEC, 0)
++		if e != 0 {
++			return 0, e
++		}
++		defer rawClose(int(dfd))
++		flags |= _POSIX_SPAWN_SETCWD
++		if err = spawnCall(abi.FuncPCABI0(libc_posix_spawnattr_setcwd_np_trampoline), uintptr(unsafe.Pointer(&attr)), dfd, 0); err != 0 {
++			return 0, err
++		}
++	}
++	// setflags takes a short; setxflags sets the full 32-bit flag word,
++	// which the QNX extensions (SETSID, SETCWD) need.
++	if err = spawnCall(abi.FuncPCABI0(libc_posix_spawnattr_setxflags_trampoline), uintptr(unsafe.Pointer(&attr)), uintptr(flags), 0); err != 0 {
++		return 0, err
++	}
++
++	// Descriptors. First copy every source above all targets, then move
++	// the copies into place, so that no step overwrites a descriptor a
++	// later step still needs. dup2 also clears FD_CLOEXEC, which the
++	// parent's descriptors normally have.
++	for i, f := range fd {
++		if f >= 0 {
++			if err = spawnCall(abi.FuncPCABI0(libc_posix_spawn_file_actions_adddup2_trampoline), uintptr(unsafe.Pointer(&acts)), uintptr(f), uintptr(nextfd+i)); err != 0 {
++				return 0, err
++			}
++		}
++	}
++	for i, f := range fd {
++		if f >= 0 {
++			if err = spawnCall(abi.FuncPCABI0(libc_posix_spawn_file_actions_adddup2_trampoline), uintptr(unsafe.Pointer(&acts)), uintptr(nextfd+i), uintptr(i)); err != 0 {
++				return 0, err
++			}
++			if err = spawnCall(abi.FuncPCABI0(libc_posix_spawn_file_actions_addclose_trampoline), uintptr(unsafe.Pointer(&acts)), uintptr(nextfd+i), 0); err != 0 {
++				return 0, err
++			}
++		} else if isOpen(i) {
++			// Close an inherited descriptor; closing one that is not
++			// open would make posix_spawn fail.
++			if err = spawnCall(abi.FuncPCABI0(libc_posix_spawn_file_actions_addclose_trampoline), uintptr(unsafe.Pointer(&acts)), uintptr(i), 0); err != 0 {
++				return 0, err
++			}
++		}
++	}
++
++	var cpid int32 // pid_t
++	r, _, _ := syscall6(abi.FuncPCABI0(libc_posix_spawn_trampoline),
++		uintptr(unsafe.Pointer(&cpid)), uintptr(unsafe.Pointer(argv0)),
++		uintptr(unsafe.Pointer(&acts)), uintptr(unsafe.Pointer(&attr)),
++		uintptr(unsafe.Pointer(&argv[0])), uintptr(unsafe.Pointer(&envv[0])))
++	if r != 0 {
++		return 0, Errno(int32(r))
++	}
++	return int(cpid), 0
++}
++
++// spawnCall calls a posix_spawn* setup function. These return an error
++// number (0 on success) instead of setting errno.
++func spawnCall(fn uintptr, a1, a2, a3 uintptr) Errno {
++	r, _, _ := syscall(fn, a1, a2, a3)
++	return Errno(int32(r))
++}
++
++func isOpen(fd int) bool {
++	_, _, e := syscall(abi.FuncPCABI0(libc_fcntl_trampoline), uintptr(fd), F_GETFD, 0)
++	return e == 0
++}
++
++// Trampolines (asm_qnx_amd64.s) and imports. All in libc.so.6 (nm -D).
++
++func libc_posix_spawn_trampoline()
++func libc_posix_spawnattr_init_trampoline()
++func libc_posix_spawnattr_destroy_trampoline()
++func libc_posix_spawnattr_setsigmask_trampoline()
++func libc_posix_spawnattr_setpgroup_trampoline()
++func libc_posix_spawnattr_setcwd_np_trampoline()
++func libc_posix_spawnattr_setxflags_trampoline()
++func libc_posix_spawn_file_actions_init_trampoline()
++func libc_posix_spawn_file_actions_destroy_trampoline()
++func libc_posix_spawn_file_actions_adddup2_trampoline()
++func libc_posix_spawn_file_actions_addclose_trampoline()
++
++//go:cgo_import_dynamic libc_posix_spawn posix_spawn "libc.so.6"
++//go:cgo_import_dynamic libc_posix_spawnattr_init posix_spawnattr_init "libc.so.6"
++//go:cgo_import_dynamic libc_posix_spawnattr_destroy posix_spawnattr_destroy "libc.so.6"
++//go:cgo_import_dynamic libc_posix_spawnattr_setsigmask posix_spawnattr_setsigmask "libc.so.6"
++//go:cgo_import_dynamic libc_posix_spawnattr_setpgroup posix_spawnattr_setpgroup "libc.so.6"
++//go:cgo_import_dynamic libc_posix_spawnattr_setcwd_np posix_spawnattr_setcwd_np "libc.so.6"
++//go:cgo_import_dynamic libc_posix_spawnattr_setxflags posix_spawnattr_setxflags "libc.so.6"
++//go:cgo_import_dynamic libc_posix_spawn_file_actions_init posix_spawn_file_actions_init "libc.so.6"
++//go:cgo_import_dynamic libc_posix_spawn_file_actions_destroy posix_spawn_file_actions_destroy "libc.so.6"
++//go:cgo_import_dynamic libc_posix_spawn_file_actions_adddup2 posix_spawn_file_actions_adddup2 "libc.so.6"
++//go:cgo_import_dynamic libc_posix_spawn_file_actions_addclose posix_spawn_file_actions_addclose "libc.so.6"
+diff --git a/src/syscall/types_qnx.go b/src/syscall/types_qnx.go
+index 5cd5360b..d1164846 100644
+--- a/src/syscall/types_qnx.go
++++ b/src/syscall/types_qnx.go
+@@ -29,6 +29,7 @@ package syscall
+ #include <stdio.h>
+ #include <unistd.h>
+ #include <sys/types.h>
++#include <spawn.h>
+ #include <sys/iomsg.h>
+ #include <sys/mman.h>
+ #include <sys/resource.h>
+@@ -178,6 +179,12 @@ const (
+ 	// (enum _io_msg_xtypes in <sys/iomsg.h>).
+ 	_IO_XTYPE_READDIR = C._IO_XTYPE_READDIR
+ 
++	// posix_spawn flags (<spawn.h>); SETSID and SETCWD are QNX extensions.
++	_POSIX_SPAWN_SETPGROUP  = C.POSIX_SPAWN_SETPGROUP
++	_POSIX_SPAWN_SETSIGMASK = C.POSIX_SPAWN_SETSIGMASK
++	_POSIX_SPAWN_SETSID     = C.POSIX_SPAWN_SETSID
++	_POSIX_SPAWN_SETCWD     = C.POSIX_SPAWN_SETCWD
++
+ 	_AT_FDCWD            = C.AT_FDCWD
+ 	_AT_SYMLINK_NOFOLLOW = C.AT_SYMLINK_NOFOLLOW
+ 	_AT_REMOVEDIR        = C.AT_REMOVEDIR
+diff --git a/src/syscall/ztypes_qnx_amd64.go b/src/syscall/ztypes_qnx_amd64.go
+index 833e1b23..af1f2239 100644
+--- a/src/syscall/ztypes_qnx_amd64.go
++++ b/src/syscall/ztypes_qnx_amd64.go
+@@ -238,6 +238,11 @@ type FdSet struct {
+ const (
+ 	_IO_XTYPE_READDIR = 0x9
+ 
++	_POSIX_SPAWN_SETPGROUP  = 0x1
++	_POSIX_SPAWN_SETSIGMASK = 0x2
++	_POSIX_SPAWN_SETSID     = 0x200
++	_POSIX_SPAWN_SETCWD     = 0x4000000
++
+ 	_AT_FDCWD            = -0x64
+ 	_AT_SYMLINK_NOFOLLOW = 0x2
+ 	_AT_REMOVEDIR        = 0x8

@@ -1,7 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Thu, 26 Nov 2026 07:57:13 +0900
-Subject: [PATCH 2/5] cmd/link, cmd/internal: support qnx/amd64 ELF executables
+Subject: [PATCH 02/13] cmd/link, cmd/internal: support qnx/amd64 ELF
+ executables
 
 QNX 8.0 executables are ordinary ELF64 files. The differences from the
 other ELF ports, verified against qcc (SDP 8.0) output and on a QNX 8.0

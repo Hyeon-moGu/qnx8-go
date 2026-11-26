@@ -1,0 +1,662 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Thu, 26 Nov 2026 09:20:45 +0900
+Subject: [PATCH 07/13] syscall: QNX directory descriptors, ReadDirent and
+ sysctl
+
+QNX 8.0 has two kinds of directory descriptor, each supporting half of
+what Go expects (verified with C programs on a target):
+  - without O_DIRECTORY, entries can be read with
+    _readx(_IO_XTYPE_READDIR) (what libc readdir uses; read(2) fails
+    with EISDIR), but fchdir and the *at functions reject it (ENOTDIR);
+  - with O_DIRECTORY, fchdir and *at work, but reading entries and
+    lseek fail with ENOSYS.
+dirfd_qnx.go makes Open/openat return O_DIRECTORY descriptors for
+directories opened read-only, and reads entries (and seeks) through a
+companion descriptor from openat(fd, ".", O_RDONLY), kept per fd,
+validated by device/inode, and closed by Close.
+
+Also:
+  - Sysctl/SysctlUint32 via sysctlbyname (libsocket.so.4): QNX's
+    io-sock exports FreeBSD's sysctl tree (kern.ipc.somaxconn).
+  - mkpost.go restores struct stat's timespec members for qnx, so
+    ztypes is reproducible (scripts/gen-syscall.sh in qnx8-go).
+  - Tests: Tcgetpgrp/Tcsetpgrp exported on qnx; TestOpenFileLimit opens
+    768 files on qnx, whose default RLIMIT_NOFILE is 1000 (soft and
+    hard).
+
+diff --git a/src/syscall/dirfd_qnx.go b/src/syscall/dirfd_qnx.go
+new file mode 100644
+index 00000000..2da8d2f1
+--- /dev/null
++++ b/src/syscall/dirfd_qnx.go
+@@ -0,0 +1,183 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package syscall
++
++import (
++	"sync"
++	"sync/atomic"
++)
++
++// Directory descriptors on QNX OS 8.0.
++//
++// QNX has two kinds of descriptor for a directory, and each supports only
++// half of what Go's packages expect (all verified with C programs on a
++// QNX 8.0 x86_64 target):
++//
++//   - opened without O_DIRECTORY: entries can be read with
++//     _readx(_IO_XTYPE_READDIR) (see ReadDirent), but fchdir and the
++//     *at() functions reject the descriptor with ENOTDIR;
++//   - opened with O_DIRECTORY: fchdir and the *at() functions accept it,
++//     but reading entries fails with ENOSYS.
++//
++// openfd() cannot convert either way, but openat(dirfd, ".", O_RDONLY) on
++// an O_DIRECTORY descriptor yields a readable one. So:
++//
++//   - Open and openat give the caller an O_DIRECTORY descriptor whenever a
++//     read-only open lands on a directory (dirUpgrade), so that os.File.Chdir,
++//     os.Root, os.RemoveAll and other *at() users work;
++//   - ReadDirent reads such a descriptor through a companion descriptor
++//     from openat(fd, ".", O_RDONLY), created on first use and kept, so
++//     that successive calls continue where the previous one stopped, like
++//     getdents. Seek on such a descriptor (lseek fails with ENOSYS) moves
++//     the companion instead. The companion is closed by Close and
++//     re-validated (same device and inode) on every use in case fd was
++//     closed and reused behind this package's back.
++
++// dirUpgrade is called after fd was opened from (dirfd, path) with flags.
++// If fd is a directory opened read-only without O_DIRECTORY, it returns an
++// O_DIRECTORY descriptor for the same directory and closes fd. On any
++// failure it returns fd unchanged.
++func dirUpgrade(dirfd int, path string, fd int, flags int) int {
++	if flags&O_DIRECTORY != 0 || flags&O_ACCMODE != O_RDONLY || flags&O_CREAT != 0 {
++		return fd
++	}
++	var st Stat_t
++	if Fstat(fd, &st) != nil || st.Mode&S_IFMT != S_IFDIR {
++		return fd
++	}
++	dfd, err := rawOpenat(dirfd, path, flags|O_DIRECTORY, 0)
++	if err != nil {
++		return fd
++	}
++	var dst Stat_t
++	if Fstat(dfd, &dst) != nil || dst.Dev != st.Dev || dst.Ino != st.Ino {
++		// The path now names something else; keep what was opened.
++		rawClose(dfd)
++		return fd
++	}
++	rawClose(fd)
++	return dfd
++}
++
++// dirReaders maps a directory descriptor to its companion descriptor for
++// reading entries. count mirrors len(m) so that Close and Seek, which are
++// called for every file, can skip the lock when no companion exists.
++var dirReaders struct {
++	sync.Mutex
++	m     map[int]int
++	count atomic.Int32
++}
++
++// dirReader returns the companion read descriptor for directory fd,
++// creating it if needed.
++func dirReader(fd int) (int, error) {
++	dirReaders.Lock()
++	defer dirReaders.Unlock()
++	if rfd, ok := dirReaders.m[fd]; ok {
++		if sameFile(fd, rfd) {
++			return rfd, nil
++		}
++		// fd was closed and reused without Close; drop the stale entry.
++		rawClose(rfd)
++		delete(dirReaders.m, fd)
++		dirReaders.count.Add(-1)
++	}
++	rfd, err := rawOpenat(fd, ".", O_RDONLY|O_CLOEXEC, 0)
++	if err != nil {
++		return -1, err
++	}
++	if dirReaders.m == nil {
++		dirReaders.m = make(map[int]int)
++	}
++	dirReaders.m[fd] = rfd
++	dirReaders.count.Add(1)
++	return rfd, nil
++}
++
++// dropDirReader closes fd's companion read descriptor, if any.
++func dropDirReader(fd int) {
++	if dirReaders.count.Load() == 0 {
++		return
++	}
++	dirReaders.Lock()
++	if rfd, ok := dirReaders.m[fd]; ok {
++		rawClose(rfd)
++		delete(dirReaders.m, fd)
++		dirReaders.count.Add(-1)
++	}
++	dirReaders.Unlock()
++}
++
++func sameFile(a, b int) bool {
++	var sa, sb Stat_t
++	if Fstat(a, &sa) != nil || Fstat(b, &sb) != nil {
++		return false
++	}
++	return sa.Dev == sb.Dev && sa.Ino == sb.Ino
++}
++
++// ReadDirent reads directory entries from fd into buf.
++//
++// QNX has no getdents, and read(2) on a directory fails (EISDIR). libc's
++// readdir sends an extended read instead, _readx(fd, buf, n,
++// _IO_XTYPE_READDIR, NULL, 0), which returns struct dirent records and
++// advances the descriptor's position like getdents; lseek(fd, 0, SEEK_SET)
++// rewinds it. On an O_DIRECTORY descriptor it fails with ENOSYS, and the
++// entries are read through the companion descriptor (see above).
++func ReadDirent(fd int, buf []byte) (n int, err error) {
++	n, err = readx(fd, buf, _IO_XTYPE_READDIR, nil, 0)
++	if err != ENOSYS {
++		return n, err
++	}
++	rfd, err := dirReader(fd)
++	if err != nil {
++		return 0, err
++	}
++	return readx(rfd, buf, _IO_XTYPE_READDIR, nil, 0)
++}
++
++func Open(path string, mode int, perm uint32) (fd int, err error) {
++	fd, err = rawOpen(path, mode, perm)
++	if err != nil {
++		return fd, err
++	}
++	return dirUpgrade(_AT_FDCWD, path, fd, mode), nil
++}
++
++// openat is used by internal/syscall/unix (Openat) through linkname.
++func openat(dirfd int, path string, flags int, perm uint32) (fdret int, err error) {
++	fd, err := rawOpenat(dirfd, path, flags, perm)
++	if err != nil {
++		return fd, err
++	}
++	return dirUpgrade(dirfd, path, fd, flags), nil
++}
++
++func Close(fd int) (err error) {
++	dropDirReader(fd)
++	return rawClose(fd)
++}
++
++// Seek repositions fd. lseek on an O_DIRECTORY descriptor fails with
++// ENOSYS; for those the position that matters is the one of the companion
++// read descriptor, so seek that instead (lseek(rfd, 0, SEEK_SET) rewinds
++// _readx(_IO_XTYPE_READDIR), verified on target).
++func Seek(fd int, offset int64, whence int) (newoffset int64, err error) {
++	newoffset, err = rawSeek(fd, offset, whence)
++	if err != ENOSYS {
++		return newoffset, err
++	}
++	rfd, rerr := dirReader(fd)
++	if rerr != nil {
++		return newoffset, err
++	}
++	return rawSeek(rfd, offset, whence)
++}
++
++//sys	readx(fd int, buf []byte, xtype uint32, xdata *byte, xdatalen uintptr) (n int, err error) = SYS__readx
++//sys	rawOpen(path string, mode int, perm uint32) (fd int, err error) = SYS_open
++//sys	rawOpenat(fd int, path string, flags int, perm uint32) (fdret int, err error) = SYS_openat
++//sys	rawClose(fd int) (err error) = SYS_close
++//sys	rawSeek(fd int, offset int64, whence int) (newoffset int64, err error) = SYS_lseek
+diff --git a/src/syscall/export_bsd_test.go b/src/syscall/export_bsd_test.go
+index 457203f1..175bcf67 100644
+--- a/src/syscall/export_bsd_test.go
++++ b/src/syscall/export_bsd_test.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || netbsd || openbsd
++//go:build darwin || dragonfly || freebsd || netbsd || openbsd || qnx
+ 
+ package syscall
+ 
+diff --git a/src/syscall/mkpost.go b/src/syscall/mkpost.go
+index 48d3511f..74193959 100644
+--- a/src/syscall/mkpost.go
++++ b/src/syscall/mkpost.go
+@@ -61,6 +61,12 @@ func main() {
+ 		re = regexp.MustCompile("(Data\\s+\\[14\\])uint8")
+ 		s = re.ReplaceAllString(s, "${1}int8")
+ 
++	case goos == "qnx":
++		// struct stat's st_mtim, st_atim and st_ctim are struct timespec
++		// members of a union, which cgo flattens to an int64 and padding.
++		// Restore them as Timespec.
++		re := regexp.MustCompile(`(?m)^\t(M|A|C)time(\s+)int64\n\tPad_cgo_[0-9]+\s+\[8\]byte\n`)
++		s = re.ReplaceAllString(s, "\t${1}tim${2}Timespec\n")
+ 	case goos == "freebsd":
+ 		// Keep pre-FreeBSD 10 / non-POSIX 2008 names for timespec fields
+ 		re := regexp.MustCompile("(A|M|C|Birth)tim\\s+Timespec")
+diff --git a/src/syscall/mksyscall.pl b/src/syscall/mksyscall.pl
+index 3f32fc6b..545ae3ab 100755
+--- a/src/syscall/mksyscall.pl
++++ b/src/syscall/mksyscall.pl
+@@ -35,6 +35,7 @@ my $qnx = 0;
+ my %qnx_libsocket = map { $_ => 1 } qw(
+ 	accept accept4 bind connect getpeername getsockname getsockopt listen
+ 	recvfrom recvmsg sendmsg sendto setsockopt shutdown socket socketpair
++	sysctl sysctlbyname
+ );
+ my $arm = 0; # 64-bit value should use (even, odd)-pair
+ my $libc = 0;
+diff --git a/src/syscall/rlimit_test.go b/src/syscall/rlimit_test.go
+index 764694fe..53904c0b 100644
+--- a/src/syscall/rlimit_test.go
++++ b/src/syscall/rlimit_test.go
+@@ -26,6 +26,11 @@ func TestOpenFileLimit(t *testing.T) {
+ 		fileCount = 768
+ 	}
+ 
++	// QNX 8.0 has a default soft and hard limit of 1000.
++	if runtime.GOOS == "qnx" {
++		fileCount = 768
++	}
++
+ 	var files []*os.File
+ 	for i := 0; i < fileCount; i++ {
+ 		f, err := os.Open("rlimit.go")
+diff --git a/src/syscall/syscall_qnx.go b/src/syscall/syscall_qnx.go
+index 9745e4c2..8a20e58e 100644
+--- a/src/syscall/syscall_qnx.go
++++ b/src/syscall/syscall_qnx.go
+@@ -181,11 +181,8 @@ func Setgroups(gids []int) (err error) {
+ 
+ // ---- Directories -----------------------------------------------------------
+ 
+-// On QNX, read(2) on a directory descriptor returns struct dirent records
+-// (there is no getdents). ParseDirent walks them with the helpers below.
+-func ReadDirent(fd int, buf []byte) (n int, err error) {
+-	return read(fd, buf)
+-}
++// ReadDirent is in dirfd_qnx.go. ParseDirent walks the struct dirent
++// records it returns with the helpers below.
+ 
+ func direntIno(buf []byte) (uint64, bool) {
+ 	return readInt(buf, unsafe.Offsetof(Dirent{}.Ino), unsafe.Sizeof(Dirent{}.Ino))
+@@ -575,6 +572,58 @@ func sendfile(outfd int, infd int, offset *int64, count int) (written int, err e
+ 	return -1, ENOSYS
+ }
+ 
++// ---- sysctl ----------------------------------------------------------------
++//
++// QNX's network stack (io-sock, derived from FreeBSD) exports FreeBSD's
++// sysctl tree (for example kern.ipc.somaxconn, verified with sysctl(8) on
++// a QNX 8.0 target). sysctl and sysctlbyname are in libsocket.so.4.
++
++//sys	sysctlbyname(name *byte, old *byte, oldlen *uintptr, new *byte, newlen uintptr) (err error)
++
++func Sysctl(name string) (value string, err error) {
++	p, err := BytePtrFromString(name)
++	if err != nil {
++		return "", err
++	}
++
++	// Find size.
++	n := uintptr(0)
++	if err = sysctlbyname(p, nil, &n, nil, 0); err != nil {
++		return "", err
++	}
++	if n == 0 {
++		return "", nil
++	}
++
++	// Read into buffer of that size.
++	buf := make([]byte, n)
++	if err = sysctlbyname(p, &buf[0], &n, nil, 0); err != nil {
++		return "", err
++	}
++
++	// Throw away terminating NUL.
++	if n > 0 && buf[n-1] == '\x00' {
++		n--
++	}
++	return string(buf[0:n]), nil
++}
++
++func SysctlUint32(name string) (value uint32, err error) {
++	p, err := BytePtrFromString(name)
++	if err != nil {
++		return 0, err
++	}
++	n := uintptr(4)
++	buf := make([]byte, 4)
++	if err = sysctlbyname(p, &buf[0], &n, nil, 0); err != nil {
++		return 0, err
++	}
++	if n != 4 {
++		return 0, EIO
++	}
++	return *(*uint32)(unsafe.Pointer(&buf[0])), nil
++}
++
+ // ---- Times -----------------------------------------------------------------
+ 
+ //sys	utimes(path string, timeval *[2]Timeval) (err error)
+@@ -638,7 +687,6 @@ func Munmap(b []byte) (err error) {
+ //sys	Chmod(path string, mode uint32) (err error)
+ //sys	Chown(path string, uid int, gid int) (err error)
+ //sys	Chroot(path string) (err error)
+-//sys	Close(fd int) (err error)
+ //sys	Dup(fd int) (nfd int, err error)
+ //sys	Dup2(from int, to int) (err error)
+ //sys	Fchdir(fd int) (err error)
+@@ -672,7 +720,6 @@ func Munmap(b []byte) (err error) {
+ //sys	Mkfifo(path string, mode uint32) (err error)
+ //sys	Mknod(path string, mode uint32, dev int) (err error)
+ //sys	Nanosleep(time *Timespec, leftover *Timespec) (err error)
+-//sys	Open(path string, mode int, perm uint32) (fd int, err error)
+ //sys	Pathconf(path string, name int) (val int, err error)
+ //sys	pread(fd int, p []byte, offset int64) (n int, err error)
+ //sys	pwrite(fd int, p []byte, offset int64) (n int, err error)
+@@ -703,7 +750,6 @@ func Munmap(b []byte) (err error) {
+ //sys	mmap(addr uintptr, length uintptr, prot int, flag int, fd int, pos int64) (ret uintptr, err error)
+ //sys	munmap(addr uintptr, length uintptr) (err error)
+ //sys	readlen(fd int, buf *byte, nbuf int) (n int, err error) = SYS_read
+-//sys	Seek(fd int, offset int64, whence int) (newoffset int64, err error) = SYS_lseek
+ //sys	fcntl(fd int, cmd int, arg int) (val int, err error)
+ //sys	fcntlPtr(fd int, cmd int, arg unsafe.Pointer) (val int, err error) = SYS_fcntl
+ //sysnb	ioctl(fd int, req int, arg int) (err error)
+@@ -712,4 +758,3 @@ func Munmap(b []byte) (err error) {
+ //sysnb execve(path *byte, argv **byte, envp **byte) (err error)
+ //sys   fstatat(fd int, path string, stat *Stat_t, flags int) (err error)
+ //sys   unlinkat(fd int, path string, flags int) (err error)
+-//sys   openat(fd int, path string, flags int, perm uint32) (fdret int, err error)
+diff --git a/src/syscall/types_qnx.go b/src/syscall/types_qnx.go
+index 5872faac..5cd5360b 100644
+--- a/src/syscall/types_qnx.go
++++ b/src/syscall/types_qnx.go
+@@ -29,6 +29,7 @@ package syscall
+ #include <stdio.h>
+ #include <unistd.h>
+ #include <sys/types.h>
++#include <sys/iomsg.h>
+ #include <sys/mman.h>
+ #include <sys/resource.h>
+ #include <sys/select.h>
+@@ -173,6 +174,10 @@ type FdSet C.fd_set
+ // Misc
+ 
+ const (
++	// _readx(2) extended read type that returns directory entries
++	// (enum _io_msg_xtypes in <sys/iomsg.h>).
++	_IO_XTYPE_READDIR = C._IO_XTYPE_READDIR
++
+ 	_AT_FDCWD            = C.AT_FDCWD
+ 	_AT_SYMLINK_NOFOLLOW = C.AT_SYMLINK_NOFOLLOW
+ 	_AT_REMOVEDIR        = C.AT_REMOVEDIR
+diff --git a/src/syscall/zsyscall_qnx_amd64.go b/src/syscall/zsyscall_qnx_amd64.go
+index 59806f27..83f68b15 100644
+--- a/src/syscall/zsyscall_qnx_amd64.go
++++ b/src/syscall/zsyscall_qnx_amd64.go
+@@ -1,4 +1,4 @@
+-// mksyscall.pl -qnx -libc -tags qnx,amd64 syscall_qnx.go syscall_qnx_amd64.go
++// mksyscall.pl -qnx -libc -tags qnx,amd64 syscall_qnx.go dirfd_qnx.go syscall_qnx_amd64.go
+ // Code generated by the command above; DO NOT EDIT.
+ 
+ //go:build qnx && amd64
+@@ -316,6 +316,20 @@ func libc_sendmsg_trampoline()
+ 
+ // THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
+ 
++func sysctlbyname(name *byte, old *byte, oldlen *uintptr, new *byte, newlen uintptr) (err error) {
++	_, _, e1 := syscall6(abi.FuncPCABI0(libc_sysctlbyname_trampoline), uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(old)), uintptr(unsafe.Pointer(oldlen)), uintptr(unsafe.Pointer(new)), uintptr(newlen), 0)
++	if e1 != 0 {
++		err = errnoErr(e1)
++	}
++	return
++}
++
++func libc_sysctlbyname_trampoline()
++
++//go:cgo_import_dynamic libc_sysctlbyname sysctlbyname "libsocket.so.4"
++
++// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
++
+ func utimes(path string, timeval *[2]Timeval) (err error) {
+ 	var _p0 *byte
+ 	_p0, err = BytePtrFromString(path)
+@@ -496,20 +510,6 @@ func libc_chroot_trampoline()
+ 
+ // THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
+ 
+-func Close(fd int) (err error) {
+-	_, _, e1 := syscall(abi.FuncPCABI0(libc_close_trampoline), uintptr(fd), 0, 0)
+-	if e1 != 0 {
+-		err = errnoErr(e1)
+-	}
+-	return
+-}
+-
+-func libc_close_trampoline()
+-
+-//go:cgo_import_dynamic libc_close close "libc.so.6"
+-
+-// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
+-
+ func Dup(fd int) (nfd int, err error) {
+ 	r0, _, e1 := syscall(abi.FuncPCABI0(libc_dup_trampoline), uintptr(fd), 0, 0)
+ 	nfd = int(r0)
+@@ -998,26 +998,6 @@ func libc_nanosleep_trampoline()
+ 
+ // THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
+ 
+-func Open(path string, mode int, perm uint32) (fd int, err error) {
+-	var _p0 *byte
+-	_p0, err = BytePtrFromString(path)
+-	if err != nil {
+-		return
+-	}
+-	r0, _, e1 := syscall(abi.FuncPCABI0(libc_open_trampoline), uintptr(unsafe.Pointer(_p0)), uintptr(mode), uintptr(perm))
+-	fd = int(r0)
+-	if e1 != 0 {
+-		err = errnoErr(e1)
+-	}
+-	return
+-}
+-
+-func libc_open_trampoline()
+-
+-//go:cgo_import_dynamic libc_open open "libc.so.6"
+-
+-// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
+-
+ func Pathconf(path string, name int) (val int, err error) {
+ 	var _p0 *byte
+ 	_p0, err = BytePtrFromString(path)
+@@ -1528,21 +1508,6 @@ func readlen(fd int, buf *byte, nbuf int) (n int, err error) {
+ 
+ // THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
+ 
+-func Seek(fd int, offset int64, whence int) (newoffset int64, err error) {
+-	r0, _, e1 := syscallX(abi.FuncPCABI0(libc_lseek_trampoline), uintptr(fd), uintptr(offset), uintptr(whence))
+-	newoffset = int64(r0)
+-	if e1 != 0 {
+-		err = errnoErr(e1)
+-	}
+-	return
+-}
+-
+-func libc_lseek_trampoline()
+-
+-//go:cgo_import_dynamic libc_lseek lseek "libc.so.6"
+-
+-// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
+-
+ func fcntl(fd int, cmd int, arg int) (val int, err error) {
+ 	r0, _, e1 := syscall(abi.FuncPCABI0(libc_fcntl_trampoline), uintptr(fd), uintptr(cmd), uintptr(arg))
+ 	val = int(r0)
+@@ -1660,7 +1625,48 @@ func libc_unlinkat_trampoline()
+ 
+ // THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
+ 
+-func openat(fd int, path string, flags int, perm uint32) (fdret int, err error) {
++func readx(fd int, buf []byte, xtype uint32, xdata *byte, xdatalen uintptr) (n int, err error) {
++	var _p0 unsafe.Pointer
++	if len(buf) > 0 {
++		_p0 = unsafe.Pointer(&buf[0])
++	} else {
++		_p0 = unsafe.Pointer(&_zero)
++	}
++	r0, _, e1 := syscall6(abi.FuncPCABI0(libc__readx_trampoline), uintptr(fd), uintptr(_p0), uintptr(len(buf)), uintptr(xtype), uintptr(unsafe.Pointer(xdata)), uintptr(xdatalen))
++	n = int(r0)
++	if e1 != 0 {
++		err = errnoErr(e1)
++	}
++	return
++}
++
++func libc__readx_trampoline()
++
++//go:cgo_import_dynamic libc__readx _readx "libc.so.6"
++
++// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
++
++func rawOpen(path string, mode int, perm uint32) (fd int, err error) {
++	var _p0 *byte
++	_p0, err = BytePtrFromString(path)
++	if err != nil {
++		return
++	}
++	r0, _, e1 := syscall(abi.FuncPCABI0(libc_open_trampoline), uintptr(unsafe.Pointer(_p0)), uintptr(mode), uintptr(perm))
++	fd = int(r0)
++	if e1 != 0 {
++		err = errnoErr(e1)
++	}
++	return
++}
++
++func libc_open_trampoline()
++
++//go:cgo_import_dynamic libc_open open "libc.so.6"
++
++// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
++
++func rawOpenat(fd int, path string, flags int, perm uint32) (fdret int, err error) {
+ 	var _p0 *byte
+ 	_p0, err = BytePtrFromString(path)
+ 	if err != nil {
+@@ -1677,3 +1683,32 @@ func openat(fd int, path string, flags int, perm uint32) (fdret int, err error)
+ func libc_openat_trampoline()
+ 
+ //go:cgo_import_dynamic libc_openat openat "libc.so.6"
++
++// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
++
++func rawClose(fd int) (err error) {
++	_, _, e1 := syscall(abi.FuncPCABI0(libc_close_trampoline), uintptr(fd), 0, 0)
++	if e1 != 0 {
++		err = errnoErr(e1)
++	}
++	return
++}
++
++func libc_close_trampoline()
++
++//go:cgo_import_dynamic libc_close close "libc.so.6"
++
++// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
++
++func rawSeek(fd int, offset int64, whence int) (newoffset int64, err error) {
++	r0, _, e1 := syscallX(abi.FuncPCABI0(libc_lseek_trampoline), uintptr(fd), uintptr(offset), uintptr(whence))
++	newoffset = int64(r0)
++	if e1 != 0 {
++		err = errnoErr(e1)
++	}
++	return
++}
++
++func libc_lseek_trampoline()
++
++//go:cgo_import_dynamic libc_lseek lseek "libc.so.6"
+diff --git a/src/syscall/zsyscall_qnx_amd64.s b/src/syscall/zsyscall_qnx_amd64.s
+index a23b996e..bac8841c 100644
+--- a/src/syscall/zsyscall_qnx_amd64.s
++++ b/src/syscall/zsyscall_qnx_amd64.s
+@@ -45,6 +45,8 @@ TEXT ·libc_recvmsg_trampoline(SB),NOSPLIT,$0-0
+ 	JMP	libc_recvmsg(SB)
+ TEXT ·libc_sendmsg_trampoline(SB),NOSPLIT,$0-0
+ 	JMP	libc_sendmsg(SB)
++TEXT ·libc_sysctlbyname_trampoline(SB),NOSPLIT,$0-0
++	JMP	libc_sysctlbyname(SB)
+ TEXT ·libc_utimes_trampoline(SB),NOSPLIT,$0-0
+ 	JMP	libc_utimes(SB)
+ TEXT ·libc_futimens_trampoline(SB),NOSPLIT,$0-0
+@@ -65,8 +67,6 @@ TEXT ·libc_chown_trampoline(SB),NOSPLIT,$0-0
+ 	JMP	libc_chown(SB)
+ TEXT ·libc_chroot_trampoline(SB),NOSPLIT,$0-0
+ 	JMP	libc_chroot(SB)
+-TEXT ·libc_close_trampoline(SB),NOSPLIT,$0-0
+-	JMP	libc_close(SB)
+ TEXT ·libc_dup_trampoline(SB),NOSPLIT,$0-0
+ 	JMP	libc_dup(SB)
+ TEXT ·libc_dup2_trampoline(SB),NOSPLIT,$0-0
+@@ -133,8 +133,6 @@ TEXT ·libc_mknod_trampoline(SB),NOSPLIT,$0-0
+ 	JMP	libc_mknod(SB)
+ TEXT ·libc_nanosleep_trampoline(SB),NOSPLIT,$0-0
+ 	JMP	libc_nanosleep(SB)
+-TEXT ·libc_open_trampoline(SB),NOSPLIT,$0-0
+-	JMP	libc_open(SB)
+ TEXT ·libc_pathconf_trampoline(SB),NOSPLIT,$0-0
+ 	JMP	libc_pathconf(SB)
+ TEXT ·libc_pread_trampoline(SB),NOSPLIT,$0-0
+@@ -193,8 +191,6 @@ TEXT ·libc_mmap_trampoline(SB),NOSPLIT,$0-0
+ 	JMP	libc_mmap(SB)
+ TEXT ·libc_munmap_trampoline(SB),NOSPLIT,$0-0
+ 	JMP	libc_munmap(SB)
+-TEXT ·libc_lseek_trampoline(SB),NOSPLIT,$0-0
+-	JMP	libc_lseek(SB)
+ TEXT ·libc_fcntl_trampoline(SB),NOSPLIT,$0-0
+ 	JMP	libc_fcntl(SB)
+ TEXT ·libc_ioctl_trampoline(SB),NOSPLIT,$0-0
+@@ -207,5 +203,13 @@ TEXT ·libc_fstatat_trampoline(SB),NOSPLIT,$0-0
+ 	JMP	libc_fstatat(SB)
+ TEXT ·libc_unlinkat_trampoline(SB),NOSPLIT,$0-0
+ 	JMP	libc_unlinkat(SB)
++TEXT ·libc__readx_trampoline(SB),NOSPLIT,$0-0
++	JMP	libc__readx(SB)
++TEXT ·libc_open_trampoline(SB),NOSPLIT,$0-0
++	JMP	libc_open(SB)
+ TEXT ·libc_openat_trampoline(SB),NOSPLIT,$0-0
+ 	JMP	libc_openat(SB)
++TEXT ·libc_close_trampoline(SB),NOSPLIT,$0-0
++	JMP	libc_close(SB)
++TEXT ·libc_lseek_trampoline(SB),NOSPLIT,$0-0
++	JMP	libc_lseek(SB)
+diff --git a/src/syscall/ztypes_qnx_amd64.go b/src/syscall/ztypes_qnx_amd64.go
+index 44dec12d..833e1b23 100644
+--- a/src/syscall/ztypes_qnx_amd64.go
++++ b/src/syscall/ztypes_qnx_amd64.go
+@@ -1,7 +1,5 @@
+ // Code generated by cmd/cgo -godefs; DO NOT EDIT.
+ // cgo -godefs types_qnx.go | go run mkpost.go
+-// Then st_mtim, st_atim and st_ctim restored as Timespec by hand: in C they
+-// are struct timespec members of a union that cgo flattens (see types_qnx.go).
+ 
+ //go:build qnx && amd64
+ 
+@@ -238,6 +236,8 @@ type FdSet struct {
+ }
+ 
+ const (
++	_IO_XTYPE_READDIR = 0x9
++
+ 	_AT_FDCWD            = -0x64
+ 	_AT_SYMLINK_NOFOLLOW = 0x2
+ 	_AT_REMOVEDIR        = 0x8

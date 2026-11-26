@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Thu, 26 Nov 2026 09:20:45 +0900
+Subject: [PATCH 08/13] crypto/internal/sysrand: use /dev/urandom on qnx
+
+QNX 8.0 libc has no getrandom, getentropy or arc4random_buf; the
+random(8) service provides /dev/urandom.
+
+diff --git a/src/crypto/internal/sysrand/rand.go b/src/crypto/internal/sysrand/rand.go
+index 5f3977aa..7618bc2d 100644
+--- a/src/crypto/internal/sysrand/rand.go
++++ b/src/crypto/internal/sysrand/rand.go
+@@ -53,7 +53,8 @@ func Read(b []byte) {
+ 	}
+ }
+ 
+-// The urandom fallback is only used on Linux kernels before 3.17 and on AIX.
++// The urandom fallback is only used on Linux kernels before 3.17, on AIX
++// and on QNX.
+ 
+ var urandomOnce sync.Once
+ var urandomFile *os.File
+diff --git a/src/crypto/internal/sysrand/rand_qnx.go b/src/crypto/internal/sysrand/rand_qnx.go
+new file mode 100644
+index 00000000..f83b06df
+--- /dev/null
++++ b/src/crypto/internal/sysrand/rand_qnx.go
+@@ -0,0 +1,12 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package sysrand
++
++// QNX OS 8.0 libc has no getrandom, getentropy or arc4random_buf. The
++// random(8) service provides /dev/urandom, which is the documented source
++// of cryptographically secure random numbers on QNX.
++func read(b []byte) error {
++	return urandomRead(b)
++}
