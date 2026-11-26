@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Thu, 26 Nov 2026 09:40:01 +0900
-Subject: [PATCH 12/13] syscall: start processes with posix_spawn on qnx
+Subject: [PATCH 12/14] syscall: start processes with posix_spawn on qnx
 
 fork must account for a copy of all of the parent's private writable
 mappings on QNX, which does not overcommit, so a Go process with a grown
