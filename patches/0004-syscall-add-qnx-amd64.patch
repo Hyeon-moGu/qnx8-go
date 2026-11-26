@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Thu, 26 Nov 2026 08:22:56 +0900
-Subject: [PATCH 04/29] syscall: add qnx/amd64
+Subject: [PATCH 04/31] syscall: add qnx/amd64
 
 Implement package syscall for QNX OS 8.0 on top of libc, like darwin
 and openbsd: every function calls a libc symbol through a trampoline

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # M2 gate: build qnx/hello/{println,fmt} with the patched toolchain
-# (GOOS=qnx GOARCH=amd64 CGO_ENABLED=0), run them on the target, and print
+# (GOOS=qnx GOARCH=amd64 or arm64 per QNX_ARCH, CGO_ENABLED=0), run them on the target, and print
 # everything needed for evidence/m2-hello.txt.
 # Usage: scripts/m2-check.sh > evidence/m2-hello.txt
 set -euo pipefail
@@ -22,11 +22,15 @@ echo
 echo "# on the target:"
 echo "\$ uname -a"
 qnx_ssh uname -a
+case "$QNX_ARCH" in
+	x86_64)    goarch=amd64 ;;
+	aarch64le) goarch=arm64 ;;
+esac
 rc=0
 for p in println fmt; do
 	echo
-	echo "\$ cd qnx/hello/$p && GOOS=qnx GOARCH=amd64 CGO_ENABLED=0 go build -o hello-$p ."
-	(cd "$QNX8GO_ROOT/qnx/hello/$p" && GOOS=qnx GOARCH=${QNX_ARCH/x86_64/amd64} CGO_ENABLED=0 GO111MODULE=off "$go" build -o "$tmp/hello-$p" .)
+	echo "\$ cd qnx/hello/$p && GOOS=qnx GOARCH=$goarch CGO_ENABLED=0 go build -o hello-$p ."
+	(cd "$QNX8GO_ROOT/qnx/hello/$p" && GOOS=qnx GOARCH=$goarch CGO_ENABLED=0 GO111MODULE=off "$go" build -o "$tmp/hello-$p" .)
 	echo "\$ file hello-$p"
 	file "$tmp/hello-$p" | sed "s|$tmp/||"
 	echo "\$ scripts/qnx-run.sh hello-$p"

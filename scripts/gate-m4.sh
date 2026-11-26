@@ -10,7 +10,9 @@
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
+# x86_64 logs go to evidence/m4, other architectures to evidence/m4-$QNX_ARCH.
 ev=$QNX8GO_ROOT/evidence/m4
+[ "$QNX_ARCH" = x86_64 ] || ev=$ev-$QNX_ARCH
 
 case "$QNX_ARCH" in
 	x86_64)    goarch=amd64 ;;
@@ -21,7 +23,7 @@ pkgs=$(cd "$QNX8GO_GOROOT/src" && GOOS=qnx GOARCH=$goarch "$QNX8GO_GOROOT/bin/go
 
 rm -rf "$ev" && mkdir -p "$ev"
 qnx_ssh 'rm -rf /data/tmp/qnx8go-test.* /data/var/dumper/*.core' || true
-QNX8GO_TEST_TIMEOUT=10m "$here/qnx-test.sh" -v -goroot -out "$ev" $pkgs | tee "$ev/SUMMARY.txt"
+QNX8GO_TEST_TIMEOUT=${QNX8GO_TEST_TIMEOUT:-10m} "$here/qnx-test.sh" -v -goroot -out "$ev" $pkgs | tee "$ev/SUMMARY.txt"
 rc=${PIPESTATUS[0]}
 "$here/test-table.sh" "$ev/SUMMARY.txt"
 exit $rc

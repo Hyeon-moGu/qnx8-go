@@ -4,7 +4,7 @@
 # Each qnx/tests/facts/NAME.c is a small C program behind one or more
 # "verified on target" facts in docs/PORTING_NOTES.md. It is built with qcc,
 # run on the target with scripts/qnx-run.sh, and its output saved to
-# evidence/facts/NAME.txt. The Go reproducer qnx/tests/spawnsem (posix_spawn
+# evidence/facts/$QNX_ARCH/NAME.txt. The Go reproducer qnx/tests/spawnsem (posix_spawn
 # child state, needs the built toolchain) is run the same way.
 # Usage: scripts/facts-check.sh [NAME...]
 set -uo pipefail
@@ -12,7 +12,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
 qnx_sdp_env
 src=$QNX8GO_ROOT/qnx/tests/facts
-ev=$QNX8GO_ROOT/evidence/facts
+ev=$QNX8GO_ROOT/evidence/facts/$QNX_ARCH
 mkdir -p "$ev"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

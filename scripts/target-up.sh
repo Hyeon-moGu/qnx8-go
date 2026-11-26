@@ -36,8 +36,24 @@ case "$QNX_ARCH" in
               -kernel "$out/ifs.bin")
         timeout=120
         ;;
+    aarch64le)
+        # The machine, CPU and devices of the SDP's mkqnximage/qemu/runimage
+        # for --aarch64-version=8 (the default): virt-4.2 with a Cortex-A57,
+        # virtio-mmio block, network and rng devices. There is no KVM for
+        # an arm64 guest on an x86 host, so this is full emulation (TCG),
+        # much slower than the x86_64 target.
+        qemu=(qemu-system-aarch64 -machine virt-4.2 -cpu cortex-a57 -smp 4 -m 2G
+              -drive "file=$out/disk-qemu.vmdk,if=none,id=drv0"
+              -device virtio-blk-device,drive=drv0
+              -netdev "user,id=net0,hostfwd=tcp:127.0.0.1:$QNX8GO_SSH_PORT-:22"
+              -device virtio-net-device,netdev=net0
+              -object rng-random,filename=/dev/urandom,id=rng0
+              -device virtio-rng-device,rng=rng0
+              -kernel "$out/ifs.bin")
+        timeout=600
+        ;;
     *)
-        echo "target-up.sh: $QNX_ARCH not implemented yet (milestone M5)" >&2
+        echo "target-up.sh: unknown QNX_ARCH $QNX_ARCH" >&2
         exit 2
         ;;
 esac

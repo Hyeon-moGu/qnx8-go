@@ -11,18 +11,21 @@
 #     under descriptor churn and SIGCHLD.
 #
 # The toolchain must be built first (scripts/build-go.sh). Old evidence/m3
-# logs are removed before the run, never after it.
+# logs are removed before the run, never after it. QNX8GO_TEST_TIMEOUT
+# (default 10m) can be raised for the emulated aarch64 target.
 # Usage: scripts/gate-m3.sh
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
+# x86_64 logs go to evidence/m3, other architectures to evidence/m3-$QNX_ARCH.
 ev=$QNX8GO_ROOT/evidence/m3
+[ "$QNX_ARCH" = x86_64 ] || ev=$ev-$QNX_ARCH
 pkgs="runtime sync time os syscall os/exec"
 
 rm -rf "$ev" && mkdir -p "$ev"
 qnx_ssh 'rm -rf /data/tmp/qnx8go-test.* /data/var/dumper/*.core' || true
 
-QNX8GO_TEST_TIMEOUT=10m "$here/qnx-test.sh" -v -out "$ev" $pkgs | tee "$ev/SUMMARY.txt"
+QNX8GO_TEST_TIMEOUT=${QNX8GO_TEST_TIMEOUT:-10m} "$here/qnx-test.sh" -v -out "$ev" $pkgs | tee "$ev/SUMMARY.txt"
 rc=${PIPESTATUS[0]}
 
 tmp=$(mktemp -d)

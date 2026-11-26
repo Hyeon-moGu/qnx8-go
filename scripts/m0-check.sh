@@ -27,8 +27,12 @@ echo
 echo "\$ file hello"
 file "$tmp/hello" | sed "s|$tmp/||"
 echo
-echo "\$ qemu-system-x86_64 --version | head -1"
-qemu-system-x86_64 --version | head -1
+case "$QNX_ARCH" in
+    x86_64)    qemu=qemu-system-x86_64 ;;
+    aarch64le) qemu=qemu-system-aarch64 ;;
+esac
+echo "\$ $qemu --version | head -1"
+$qemu --version | head -1
 echo
 echo "# on the target:"
 echo "\$ uname -a"

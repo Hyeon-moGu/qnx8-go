@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Thu, 26 Nov 2026 10:12:11 +0900
-Subject: [PATCH 14/29] syscall: retry EINTR in the QNX directory descriptor
+Subject: [PATCH 14/31] syscall: retry EINTR in the QNX directory descriptor
  helpers
 
 QNX has no SA_RESTART, so fstat and openat fail with EINTR when a

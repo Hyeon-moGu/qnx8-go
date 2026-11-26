@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Thu, 26 Nov 2026 10:57:02 +0900
-Subject: [PATCH 18/29] runtime/pprof, crypto/internal/sysrand, os/signal: qnx
+Subject: [PATCH 18/31] runtime/pprof, crypto/internal/sysrand, os/signal: qnx
  adjustments
 
   - runtime/pprof: omit MaxRSS on qnx. QNX 8.0's getrusage leaves
