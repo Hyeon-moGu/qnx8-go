@@ -10,8 +10,9 @@
 #   - qnx/tests/dirstress for 30 s (dirstress.txt): directory listings
 #     under descriptor churn and SIGCHLD.
 #
-# The toolchain must be built first (scripts/build-go.sh). Old evidence/m3
-# logs are removed before the run, never after it. QNX8GO_TEST_TIMEOUT
+# The toolchain must be built first (scripts/build-go.sh). The gate's own
+# old logs are removed before the run (other files are kept), never after
+# it. QNX8GO_TEST_TIMEOUT
 # (default 10m) can be raised for the emulated aarch64 target.
 # Usage: scripts/gate-m3.sh
 set -uo pipefail
@@ -22,7 +23,11 @@ ev=$QNX8GO_ROOT/evidence/m3
 [ "$QNX_ARCH" = x86_64 ] || ev=$ev-$QNX_ARCH
 pkgs="runtime sync time os syscall os/exec"
 
-rm -rf "$ev" && mkdir -p "$ev"
+# Remove only this gate's own logs: other files in the directory (logs of
+# single-test reruns, probes) are evidence cited by the docs.
+mkdir -p "$ev"
+for p in $pkgs; do rm -f "$ev/${p//\//_}.txt"; done
+rm -f "$ev/SUMMARY.txt" "$ev/os-run2.txt" "$ev/os-run3.txt" "$ev/dirstress.txt"
 qnx_ssh 'rm -rf /data/tmp/qnx8go-test.* /data/var/dumper/*.core' || true
 
 QNX8GO_TEST_TIMEOUT=${QNX8GO_TEST_TIMEOUT:-10m} "$here/qnx-test.sh" -v -out "$ev" $pkgs | tee "$ev/SUMMARY.txt"
@@ -51,6 +56,7 @@ esac
 	"$here/qnx-run.sh" "$tmp/dirstress" 30 2>&1
 	echo "exit status: $?"
 } > "$ev/dirstress.txt"
+qnx8go_scrub "$ev/dirstress.txt"
 tail -2 "$ev/dirstress.txt"
 grep -q '^exit status: 0$' "$ev/dirstress.txt" || rc=1
 

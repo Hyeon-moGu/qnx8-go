@@ -104,6 +104,7 @@ failed=0
 for pkg in "$@"; do
 	name=${pkg//\//_}
 	log=$out/$name.txt
+	shown=${log#"$QNX8GO_ROOT/"}
 	bin=$tmp/$name.test
 	start=$SECONDS
 
@@ -123,7 +124,8 @@ for pkg in "$@"; do
 
 	if ! (cd "$QNX8GO_GOROOT/src" && GOOS=qnx GOARCH=$goarch CGO_ENABLED=0 \
 		"$go" test -c -o "$bin" "$pkg") >> "$log" 2>&1; then
-		echo "BUILD-FAIL $pkg (see $log)"
+		qnx8go_scrub "$log"
+		echo "BUILD-FAIL $pkg (see $shown)"
 		failed=1
 		continue
 	fi
@@ -159,6 +161,7 @@ for pkg in "$@"; do
 		qnx_ssh "rm -rf $rdir; rm -f /data/var/dumper/test.core" >/dev/null 2>&1 || true
 	fi
 	echo "exit status: $rc" >> "$log"
+	qnx8go_scrub "$log"
 
 	dur=$((SECONDS - start))
 	counts=""
@@ -170,14 +173,14 @@ for pkg in "$@"; do
 		counts=" [pass $np skip $ns fail $nf]"
 	fi
 	if [ $rc -eq 0 ] && ! grep -qx PASS <<<"$output"; then
-		echo "FAIL       $pkg (exit 0 without a PASS line, ${dur}s, see $log)"
+		echo "FAIL       $pkg (exit 0 without a PASS line, ${dur}s, see $shown)"
 		failed=1
 	elif [ $rc -eq 0 ] && [ -z "$run" ] && grep -q '^testing: warning: no tests to run' <<<"$output"; then
 		echo "no-tests   $pkg (${dur}s, binary ran no tests)"
 	elif [ $rc -eq 0 ]; then
 		echo "ok         $pkg (${dur}s)$counts"
 	else
-		echo "FAIL       $pkg (exit $rc, ${dur}s, see $log)$counts"
+		echo "FAIL       $pkg (exit $rc, ${dur}s, see $shown)$counts"
 		failed=1
 	fi
 done

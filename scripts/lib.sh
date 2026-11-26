@@ -31,6 +31,13 @@ QNX8GO_GOROOT=$QNX8GO_WORK/go
 QNX8GO_BOOTSTRAP=${QNX8GO_BOOTSTRAP:-$QNX8GO_WORK/bootstrap}
 QNX8GO_BRANCH=qnx
 
+# Evidence logs are published. The host account name gets into them through
+# the GOROOT path compiled into test binaries (tracebacks, file names), so
+# the home directory is rewritten to /home/user in the given log files.
+qnx8go_scrub() {
+    sed -i "s#$HOME/#/home/user/#g" "$@"
+}
+
 upstream_get() {
     sed -n "s/^$1=//p" "$QNX8GO_ROOT/UPSTREAM"
 }
