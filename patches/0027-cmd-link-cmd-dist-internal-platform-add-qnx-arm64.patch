@@ -1,0 +1,64 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Thu, 26 Nov 2026 13:26:07 +0900
+Subject: [PATCH 27/29] cmd/link, cmd/dist, internal/platform: add qnx/arm64
+
+The QNX 8.0 aarch64le program interpreter is /usr/lib/ldqnx-64.so.2
+(PT_INTERP of qcc output). Its TLS layout is variant I with a 16-byte
+TCB at TPIDR_EL0 (qcc local-exec code adds 16), which is what the arm64
+linker's R_ARM64_TLS_LE handling already assumes.
+
+diff --git a/src/cmd/dist/build.go b/src/cmd/dist/build.go
+index 50546be8..9d073298 100644
+--- a/src/cmd/dist/build.go
++++ b/src/cmd/dist/build.go
+@@ -1830,6 +1830,7 @@ var cgoEnabled = map[string]bool{
+ 	"plan9/amd64":     false,
+ 	"plan9/arm":       false,
+ 	"qnx/amd64":       false,
++	"qnx/arm64":       false,
+ 	"solaris/amd64":   true,
+ 	"windows/386":     true,
+ 	"windows/amd64":   true,
+diff --git a/src/cmd/link/internal/arm64/obj.go b/src/cmd/link/internal/arm64/obj.go
+index 3d358155..f29a79d8 100644
+--- a/src/cmd/link/internal/arm64/obj.go
++++ b/src/cmd/link/internal/arm64/obj.go
+@@ -66,6 +66,7 @@ func Init() (*sys.Arch, ld.Arch) {
+ 
+ 			Freebsddynld:   "/usr/libexec/ld-elf.so.1",
+ 			Openbsddynld:   "/usr/libexec/ld.so",
++			Qnxdynld:       "/usr/lib/ldqnx-64.so.2", // PT_INTERP of qcc output (readelf -l)
+ 			Netbsddynld:    "/libexec/ld.elf_so",
+ 			Dragonflydynld: "XXX",
+ 			Solarisdynld:   "XXX",
+@@ -96,7 +97,8 @@ func archinit(ctxt *ld.Link) {
+ 	case objabi.Hlinux, /* arm64 elf */
+ 		objabi.Hfreebsd,
+ 		objabi.Hnetbsd,
+-		objabi.Hopenbsd:
++		objabi.Hopenbsd,
++		objabi.Hqnx:
+ 		ld.Elfinit(ctxt)
+ 		ld.HEADR = ld.ELFRESERVE
+ 		if *ld.FlagRound == -1 {
+diff --git a/src/internal/platform/zosarch.go b/src/internal/platform/zosarch.go
+index f98b5aaa..56084ad6 100644
+--- a/src/internal/platform/zosarch.go
++++ b/src/internal/platform/zosarch.go
+@@ -53,6 +53,7 @@ var List = []OSArch{
+ 	{"plan9", "amd64"},
+ 	{"plan9", "arm"},
+ 	{"qnx", "amd64"},
++	{"qnx", "arm64"},
+ 	{"solaris", "amd64"},
+ 	{"wasip1", "wasm"},
+ 	{"windows", "386"},
+@@ -106,6 +107,7 @@ var distInfo = map[OSArch]osArchInfo{
+ 	{"plan9", "amd64"}:     {},
+ 	{"plan9", "arm"}:       {},
+ 	{"qnx", "amd64"}:       {},
++	{"qnx", "arm64"}:       {},
+ 	{"solaris", "amd64"}:   {CgoSupported: true},
+ 	{"wasip1", "wasm"}:     {},
+ 	{"windows", "386"}:     {CgoSupported: true, FirstClass: true},

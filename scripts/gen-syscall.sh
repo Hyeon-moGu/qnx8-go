@@ -17,9 +17,12 @@ here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
 qnx_sdp_env
 
+# char is unsigned on aarch64; generate with -fsigned-char, as upstream
+# does for linux/arm64 (syscall/mkall.sh), so that char arrays are [N]int8
+# on every architecture and the shared Go code compiles unchanged.
 case "$QNX_ARCH" in
-	x86_64)    goarch=amd64; cc=ntox86_64-gcc ;;
-	aarch64le) goarch=arm64; cc=ntoaarch64-gcc ;;
+	x86_64)    goarch=amd64; cc=ntox86_64-gcc; cflags=() ;;
+	aarch64le) goarch=arm64; cc=ntoaarch64-gcc; cflags=(-- -fsigned-char) ;;
 esac
 what=${1:-all}
 export PATH=$QNX8GO_GOROOT/bin:$PATH
@@ -31,7 +34,7 @@ trap 'rm -rf "$tmp" _obj' EXIT
 (GOOS= GOARCH= go build -o "$tmp/mkpost" mkpost.go)
 
 if [ "$what" = types ] || [ "$what" = all ]; then
-	GOOS=qnx GOARCH=$goarch CC=$cc go tool cgo -godefs types_qnx.go >"$tmp/types.go"
+	GOOS=qnx GOARCH=$goarch CC=$cc go tool cgo -godefs "${cflags[@]}" types_qnx.go >"$tmp/types.go"
 	# Add the build constraint after the generated-code header.
 	GOOS=qnx GOARCH=$goarch "$tmp/mkpost" <"$tmp/types.go" |
 		awk -v tag="//go:build qnx && $goarch" 'NR==3{print ""; print tag} {print}' >"ztypes_qnx_$goarch.go"
