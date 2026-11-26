@@ -1,0 +1,671 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Thu, 26 Nov 2026 10:24:19 +0900
+Subject: [PATCH 15/18] net, internal/routebsd, syscall: interface enumeration
+ on qnx
+
+QNX's io-sock network stack derives from FreeBSD and exports FreeBSD's
+CTL_NET/AF_ROUTE sysctl tree with FreeBSD's routing message formats
+(struct if_msghdr, ifa_msghdr, ifma_msghdr, if_data in the QNX SDP 8.0
+<net/if.h>; sizes generated, if_msghdr is 0xa8 bytes as on FreeBSD).
+
+  - syscall: sysctl by MIB (libsocket.so.4) and RouteRIB; routing
+    constants and message types generated from <net/route.h> and
+    <sys/sysctl.h>.
+  - internal/routebsd: build for qnx; sys_qnx.go with the QNX sizes;
+    interface_qnx.go is interface_freebsd.go unchanged.
+  - net: use the BSD interface code and FreeBSD's multicast list
+    (NET_RT_IFMALIST) instead of interface_stub.go.
+
+net.Interfaces, Addrs and MulticastAddrs on a QNX 8.0 target match
+ifconfig -a (names, indexes, MTUs, flags, MAC and IPv4/IPv6 addresses).
+
+diff --git a/src/internal/routebsd/address.go b/src/internal/routebsd/address.go
+index aa1bc21d..13f734d4 100644
+--- a/src/internal/routebsd/address.go
++++ b/src/internal/routebsd/address.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || netbsd || openbsd
++//go:build darwin || dragonfly || freebsd || netbsd || openbsd || qnx
+ 
+ package routebsd
+ 
+diff --git a/src/internal/routebsd/binary.go b/src/internal/routebsd/binary.go
+index 15f88047..bd724778 100644
+--- a/src/internal/routebsd/binary.go
++++ b/src/internal/routebsd/binary.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || netbsd || openbsd
++//go:build darwin || dragonfly || freebsd || netbsd || openbsd || qnx
+ 
+ package routebsd
+ 
+diff --git a/src/internal/routebsd/interface.go b/src/internal/routebsd/interface.go
+index c517a388..286275d8 100644
+--- a/src/internal/routebsd/interface.go
++++ b/src/internal/routebsd/interface.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || netbsd || openbsd
++//go:build darwin || dragonfly || freebsd || netbsd || openbsd || qnx
+ 
+ package routebsd
+ 
+diff --git a/src/internal/routebsd/interface_multicast.go b/src/internal/routebsd/interface_multicast.go
+index 8d2c7f56..089ab83a 100644
+--- a/src/internal/routebsd/interface_multicast.go
++++ b/src/internal/routebsd/interface_multicast.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd
++//go:build darwin || dragonfly || freebsd || qnx
+ 
+ package routebsd
+ 
+diff --git a/src/internal/routebsd/interface_qnx.go b/src/internal/routebsd/interface_qnx.go
+new file mode 100644
+index 00000000..d2a302c1
+--- /dev/null
++++ b/src/internal/routebsd/interface_qnx.go
+@@ -0,0 +1,68 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++// QNX's io-sock network stack derives from FreeBSD and produces
++// FreeBSD's interface messages (struct if_msghdr, ifa_msghdr and
++// ifma_msghdr in <net/if.h> have the FreeBSD layout), so this file is
++// interface_freebsd.go unchanged.
++
++package routebsd
++
++import "syscall"
++
++func (w *wireFormat) parseInterfaceMessage(b []byte) (Message, error) {
++	extOff := w.extOff
++	bodyOff := w.bodyOff
++	if len(b) < extOff || len(b) < bodyOff {
++		return nil, errInvalidMessage
++	}
++	l := int(nativeEndian.Uint16(b[:2]))
++	if len(b) < l {
++		return nil, errInvalidMessage
++	}
++	attrs := uint(nativeEndian.Uint32(b[4:8]))
++	if attrs&syscall.RTA_IFP == 0 {
++		return nil, nil
++	}
++	m := &InterfaceMessage{
++		Version: int(b[2]),
++		Type:    int(b[3]),
++		Flags:   int(nativeEndian.Uint32(b[8:12])),
++		Index:   int(nativeEndian.Uint16(b[12:14])),
++		Addrs:   make([]Addr, syscall.RTAX_MAX),
++		extOff:  extOff,
++		raw:     b[:l],
++	}
++	a, err := parseLinkAddr(b[bodyOff:])
++	if err != nil {
++		return nil, err
++	}
++	m.Addrs[syscall.RTAX_IFP] = a
++	m.Name = a.(*LinkAddr).Name
++	return m, nil
++}
++
++func (w *wireFormat) parseInterfaceAddrMessage(b []byte) (Message, error) {
++	bodyOff := w.bodyOff
++	if len(b) < bodyOff {
++		return nil, errInvalidMessage
++	}
++	l := int(nativeEndian.Uint16(b[:2]))
++	if len(b) < l {
++		return nil, errInvalidMessage
++	}
++	m := &InterfaceAddrMessage{
++		Version: int(b[2]),
++		Type:    int(b[3]),
++		Flags:   int(nativeEndian.Uint32(b[8:12])),
++		Index:   int(nativeEndian.Uint16(b[12:14])),
++		raw:     b[:l],
++	}
++	var err error
++	m.Addrs, err = parseAddrs(uint(nativeEndian.Uint32(b[4:8])), b[bodyOff:])
++	if err != nil {
++		return nil, err
++	}
++	return m, nil
++}
+diff --git a/src/internal/routebsd/message.go b/src/internal/routebsd/message.go
+index f08dfc25..7caae500 100644
+--- a/src/internal/routebsd/message.go
++++ b/src/internal/routebsd/message.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || netbsd || openbsd
++//go:build darwin || dragonfly || freebsd || netbsd || openbsd || qnx
+ 
+ package routebsd
+ 
+diff --git a/src/internal/routebsd/route.go b/src/internal/routebsd/route.go
+index 5b6062e1..dfb42f6c 100644
+--- a/src/internal/routebsd/route.go
++++ b/src/internal/routebsd/route.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || netbsd || openbsd
++//go:build darwin || dragonfly || freebsd || netbsd || openbsd || qnx
+ 
+ // Package routebsd supports reading interface addresses on BSD systems.
+ // This is a very stripped down version of x/net/route,
+diff --git a/src/internal/routebsd/sys.go b/src/internal/routebsd/sys.go
+index 8805bca9..7f659f5b 100644
+--- a/src/internal/routebsd/sys.go
++++ b/src/internal/routebsd/sys.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || netbsd || openbsd
++//go:build darwin || dragonfly || freebsd || netbsd || openbsd || qnx
+ 
+ package routebsd
+ 
+diff --git a/src/internal/routebsd/sys_qnx.go b/src/internal/routebsd/sys_qnx.go
+new file mode 100644
+index 00000000..4be8a9e6
+--- /dev/null
++++ b/src/internal/routebsd/sys_qnx.go
+@@ -0,0 +1,40 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package routebsd
++
++import "syscall"
++
++// QNX's io-sock routing messages have FreeBSD's layout (<net/if.h>,
++// <net/route.h> in the QNX SDP 8.0). Sizes come from the generated
++// syscall package, not from FreeBSD constants.
++
++// MTU returns the interface MTU. ifi_mtu is at offset 8 of struct if_data.
++func (m *InterfaceMessage) MTU() int {
++	return int(nativeEndian.Uint32(m.raw[m.extOff+8 : m.extOff+12]))
++}
++
++const sizeofIfMsghdr = syscall.SizeofIfMsghdr
++
++func probeRoutingStack() (int, map[int]*wireFormat) {
++	// Socket addresses in routing messages are padded to a multiple of
++	// sizeof(long) (SA_SIZE in <net/route.h>).
++	const align = 8
++	// ifm_data (struct if_data) starts at offset 16 of struct if_msghdr:
++	// u_short msglen, u_char version, u_char type, int addrs, int flags,
++	// u_short index, u_short spare.
++	ifm := &wireFormat{extOff: 16, bodyOff: sizeofIfMsghdr}
++	ifm.parse = ifm.parseInterfaceMessage
++	ifam := &wireFormat{extOff: syscall.SizeofIfaMsghdr, bodyOff: syscall.SizeofIfaMsghdr}
++	ifam.parse = ifam.parseInterfaceAddrMessage
++	ifmam := &wireFormat{extOff: syscall.SizeofIfmaMsghdr, bodyOff: syscall.SizeofIfmaMsghdr}
++	ifmam.parse = ifmam.parseInterfaceMulticastAddrMessage
++	return align, map[int]*wireFormat{
++		syscall.RTM_NEWADDR:  ifam,
++		syscall.RTM_DELADDR:  ifam,
++		syscall.RTM_IFINFO:   ifm,
++		syscall.RTM_NEWMADDR: ifmam,
++		syscall.RTM_DELMADDR: ifmam,
++	}
++}
+diff --git a/src/net/interface_bsd.go b/src/net/interface_bsd.go
+index 0861610f..f901cae9 100644
+--- a/src/net/interface_bsd.go
++++ b/src/net/interface_bsd.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || netbsd || openbsd
++//go:build darwin || dragonfly || freebsd || netbsd || openbsd || qnx
+ 
+ package net
+ 
+diff --git a/src/net/interface_qnx.go b/src/net/interface_qnx.go
+new file mode 100644
+index 00000000..fea0fd9a
+--- /dev/null
++++ b/src/net/interface_qnx.go
+@@ -0,0 +1,52 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++// QNX's io-sock produces FreeBSD's routing messages, including the
++// multicast address list (NET_RT_IFMALIST), so this file is
++// interface_freebsd.go unchanged.
++
++package net
++
++import (
++	"internal/routebsd"
++	"syscall"
++)
++
++func interfaceMessages(ifindex int) ([]routebsd.Message, error) {
++	return routebsd.FetchRIBMessages(syscall.NET_RT_IFLIST, ifindex)
++}
++
++// interfaceMulticastAddrTable returns addresses for a specific
++// interface.
++func interfaceMulticastAddrTable(ifi *Interface) ([]Addr, error) {
++	msgs, err := routebsd.FetchRIBMessages(syscall.NET_RT_IFMALIST, ifi.Index)
++	if err != nil {
++		return nil, err
++	}
++	ifmat := make([]Addr, 0, len(msgs))
++	for _, m := range msgs {
++		switch m := m.(type) {
++		case *routebsd.InterfaceMulticastAddrMessage:
++			if ifi.Index != m.Index {
++				continue
++			}
++			var ip IP
++			switch sa := m.Addrs[syscall.RTAX_IFA].(type) {
++			case *routebsd.InetAddr:
++				if sa.IP.Is4() {
++					a := sa.IP.As4()
++					ip = IPv4(a[0], a[1], a[2], a[3])
++				} else if sa.IP.Is6() {
++					a := sa.IP.As16()
++					ip = make(IP, IPv6len)
++					copy(ip, a[:])
++				}
++			}
++			if ip != nil {
++				ifmat = append(ifmat, &IPAddr{IP: ip})
++			}
++		}
++	}
++	return ifmat, nil
++}
+diff --git a/src/net/interface_stub.go b/src/net/interface_stub.go
+index a2868dda..4c280c6f 100644
+--- a/src/net/interface_stub.go
++++ b/src/net/interface_stub.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build js || qnx || wasip1
++//go:build js || wasip1
+ 
+ package net
+ 
+diff --git a/src/syscall/mkerrors.sh b/src/syscall/mkerrors.sh
+index e9854511..9e7cc634 100755
+--- a/src/syscall/mkerrors.sh
++++ b/src/syscall/mkerrors.sh
+@@ -230,9 +230,11 @@ includes_QNX='
+ #include <termios.h>
+ #include <net/if.h>
+ #include <net/if_types.h>
++#include <net/route.h>
+ #include <netinet/in.h>
+ #include <netinet/ip.h>
+ #include <netinet/tcp.h>
++#include <sys/sysctl.h>
+ '
+ 
+ includes_SunOS='
+diff --git a/src/syscall/syscall_qnx.go b/src/syscall/syscall_qnx.go
+index 8a20e58e..a03e22b5 100644
+--- a/src/syscall/syscall_qnx.go
++++ b/src/syscall/syscall_qnx.go
+@@ -624,6 +624,28 @@ func SysctlUint32(name string) (value uint32, err error) {
+ 	return *(*uint32)(unsafe.Pointer(&buf[0])), nil
+ }
+ 
++//sys	sysctl(mib []_C_int, old *byte, oldlen *uintptr, new *byte, newlen uintptr) (err error)
++
++// RouteRIB returns routing information base, as known as RIB, which
++// consists of network facility information, states and parameters.
++// QNX's io-sock implements FreeBSD's CTL_NET/AF_ROUTE sysctl tree.
++func RouteRIB(facility, param int) ([]byte, error) {
++	mib := []_C_int{CTL_NET, AF_ROUTE, 0, 0, _C_int(facility), _C_int(param)}
++	// Find size.
++	n := uintptr(0)
++	if err := sysctl(mib, nil, &n, nil, 0); err != nil {
++		return nil, err
++	}
++	if n == 0 {
++		return nil, nil
++	}
++	tab := make([]byte, n)
++	if err := sysctl(mib, &tab[0], &n, nil, 0); err != nil {
++		return nil, err
++	}
++	return tab[:n], nil
++}
++
+ // ---- Times -----------------------------------------------------------------
+ 
+ //sys	utimes(path string, timeval *[2]Timeval) (err error)
+diff --git a/src/syscall/types_qnx.go b/src/syscall/types_qnx.go
+index d1164846..4b88f7d8 100644
+--- a/src/syscall/types_qnx.go
++++ b/src/syscall/types_qnx.go
+@@ -43,6 +43,7 @@ package syscall
+ #include <sys/wait.h>
+ #include <net/if.h>
+ #include <net/if_dl.h>
++#include <net/route.h>
+ #include <netinet/in.h>
+ #include <netinet/icmp6.h>
+ #include <netinet/tcp.h>
+@@ -168,6 +169,29 @@ const (
+ 	SizeofICMPv6Filter     = C.sizeof_struct_icmp6_filter
+ )
+ 
++// Routing and interface messages (io-sock uses FreeBSD's formats)
++
++const (
++	SizeofIfMsghdr  = C.sizeof_struct_if_msghdr
++	SizeofIfData    = C.sizeof_struct_if_data
++	SizeofIfaMsghdr = C.sizeof_struct_ifa_msghdr
++	SizeofIfmaMsghdr = C.sizeof_struct_ifma_msghdr
++	SizeofRtMsghdr  = C.sizeof_struct_rt_msghdr
++	SizeofRtMetrics = C.sizeof_struct_rt_metrics
++)
++
++type IfMsghdr C.struct_if_msghdr
++
++type IfData C.struct_if_data
++
++type IfaMsghdr C.struct_ifa_msghdr
++
++type IfmaMsghdr C.struct_ifma_msghdr
++
++type RtMsghdr C.struct_rt_msghdr
++
++type RtMetrics C.struct_rt_metrics
++
+ // Select
+ 
+ type FdSet C.fd_set
+diff --git a/src/syscall/zerrors_qnx_amd64.go b/src/syscall/zerrors_qnx_amd64.go
+index 99f49abc..13a7f87f 100644
+--- a/src/syscall/zerrors_qnx_amd64.go
++++ b/src/syscall/zerrors_qnx_amd64.go
+@@ -1,4 +1,4 @@
+-// mkerrors.sh (GOOS=qnx GOARCH=amd64 CC=ntox86_64-gcc GORUN=scripts/qnx-run.sh)
++// mkerrors.sh
+ // Code generated by the command above; DO NOT EDIT.
+ 
+ //go:build qnx && amd64
+@@ -126,6 +126,8 @@ const (
+ 	CS8                          = 0x30
+ 	CSIZE                        = 0x30
+ 	CSTOPB                       = 0x40
++	CTL_MAXNAME                  = 0x18
++	CTL_NET                      = 0x4
+ 	ECHO                         = 0x8
+ 	ECHOCTL                      = 0x200
+ 	ECHOE                        = 0x10
+@@ -640,6 +642,87 @@ const (
+ 	RLIMIT_NOFILE                = 0x5
+ 	RLIMIT_STACK                 = 0x3
+ 	RLIM_INFINITY                = 0xfffffffffffffffd
++	RTAX_AUTHOR                  = 0x6
++	RTAX_BRD                     = 0x7
++	RTAX_DST                     = 0x0
++	RTAX_GATEWAY                 = 0x1
++	RTAX_GENMASK                 = 0x3
++	RTAX_IFA                     = 0x5
++	RTAX_IFP                     = 0x4
++	RTAX_MAX                     = 0x8
++	RTAX_NETMASK                 = 0x2
++	RTA_AUTHOR                   = 0x40
++	RTA_BRD                      = 0x80
++	RTA_DST                      = 0x1
++	RTA_GATEWAY                  = 0x2
++	RTA_GENMASK                  = 0x8
++	RTA_IFA                      = 0x20
++	RTA_IFP                      = 0x10
++	RTA_NETMASK                  = 0x4
++	RTF_BLACKHOLE                = 0x1000
++	RTF_BROADCAST                = 0x400000
++	RTF_DONE                     = 0x40
++	RTF_DYNAMIC                  = 0x10
++	RTF_FIXEDMTU                 = 0x80000
++	RTF_FMASK                    = 0x1004d808
++	RTF_GATEWAY                  = 0x2
++	RTF_GWFLAG_COMPAT            = 0x80000000
++	RTF_HOST                     = 0x4
++	RTF_LLDATA                   = 0x400
++	RTF_LLINFO                   = 0x400
++	RTF_LOCAL                    = 0x200000
++	RTF_MODIFIED                 = 0x20
++	RTF_MULTICAST                = 0x800000
++	RTF_PINNED                   = 0x100000
++	RTF_PROTO1                   = 0x8000
++	RTF_PROTO2                   = 0x4000
++	RTF_PROTO3                   = 0x40000
++	RTF_REJECT                   = 0x8
++	RTF_STATIC                   = 0x800
++	RTF_STICKY                   = 0x10000000
++	RTF_UP                       = 0x1
++	RTF_XRESOLVE                 = 0x200
++	RTM_ADD                      = 0x1
++	RTM_CHANGE                   = 0x3
++	RTM_DELADDR                  = 0xd
++	RTM_DELETE                   = 0x2
++	RTM_DELMADDR                 = 0x10
++	RTM_GET                      = 0x4
++	RTM_IEEE80211                = 0x12
++	RTM_IFANNOUNCE               = 0x11
++	RTM_IFINFO                   = 0xe
++	RTM_LOCK                     = 0x8
++	RTM_LOSING                   = 0x5
++	RTM_MISS                     = 0x7
++	RTM_NEWADDR                  = 0xc
++	RTM_NEWMADDR                 = 0xf
++	RTM_REDIRECT                 = 0x6
++	RTM_RESOLVE                  = 0xb
++	RTM_RTTUNIT                  = 0xf4240
++	RTM_VERSION                  = 0x5
++	RTV_EXPIRE                   = 0x4
++	RTV_HOPCOUNT                 = 0x2
++	RTV_MTU                      = 0x1
++	RTV_RPIPE                    = 0x8
++	RTV_RTT                      = 0x40
++	RTV_RTTVAR                   = 0x80
++	RTV_SPIPE                    = 0x10
++	RTV_SSTHRESH                 = 0x20
++	RTV_WEIGHT                   = 0x100
++	RT_ALL_FIBS                  = -0x1
++	RT_BLACKHOLE                 = 0x40
++	RT_DEFAULT_FIB               = 0x0
++	RT_DEFAULT_WEIGHT            = 0x1
++	RT_HAS_GW                    = 0x80
++	RT_HAS_HEADER                = 0x10
++	RT_HAS_HEADER_BIT            = 0x4
++	RT_L2_ME                     = 0x4
++	RT_L2_ME_BIT                 = 0x2
++	RT_LLE_CACHE                 = 0x100
++	RT_MAX_WEIGHT                = 0xffffff
++	RT_MAY_LOOP                  = 0x8
++	RT_MAY_LOOP_BIT              = 0x3
++	RT_REJECT                    = 0x20
+ 	RUSAGE_CHILDREN              = -0x1
+ 	RUSAGE_SELF                  = 0x0
+ 	SCM_BINTIME                  = 0x4
+diff --git a/src/syscall/zsyscall_qnx_amd64.go b/src/syscall/zsyscall_qnx_amd64.go
+index 83f68b15..c3c2e03a 100644
+--- a/src/syscall/zsyscall_qnx_amd64.go
++++ b/src/syscall/zsyscall_qnx_amd64.go
+@@ -330,6 +330,26 @@ func libc_sysctlbyname_trampoline()
+ 
+ // THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
+ 
++func sysctl(mib []_C_int, old *byte, oldlen *uintptr, new *byte, newlen uintptr) (err error) {
++	var _p0 unsafe.Pointer
++	if len(mib) > 0 {
++		_p0 = unsafe.Pointer(&mib[0])
++	} else {
++		_p0 = unsafe.Pointer(&_zero)
++	}
++	_, _, e1 := syscall6(abi.FuncPCABI0(libc_sysctl_trampoline), uintptr(_p0), uintptr(len(mib)), uintptr(unsafe.Pointer(old)), uintptr(unsafe.Pointer(oldlen)), uintptr(unsafe.Pointer(new)), uintptr(newlen))
++	if e1 != 0 {
++		err = errnoErr(e1)
++	}
++	return
++}
++
++func libc_sysctl_trampoline()
++
++//go:cgo_import_dynamic libc_sysctl sysctl "libsocket.so.4"
++
++// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
++
+ func utimes(path string, timeval *[2]Timeval) (err error) {
+ 	var _p0 *byte
+ 	_p0, err = BytePtrFromString(path)
+diff --git a/src/syscall/zsyscall_qnx_amd64.s b/src/syscall/zsyscall_qnx_amd64.s
+index bac8841c..65ed7d72 100644
+--- a/src/syscall/zsyscall_qnx_amd64.s
++++ b/src/syscall/zsyscall_qnx_amd64.s
+@@ -47,6 +47,8 @@ TEXT ·libc_sendmsg_trampoline(SB),NOSPLIT,$0-0
+ 	JMP	libc_sendmsg(SB)
+ TEXT ·libc_sysctlbyname_trampoline(SB),NOSPLIT,$0-0
+ 	JMP	libc_sysctlbyname(SB)
++TEXT ·libc_sysctl_trampoline(SB),NOSPLIT,$0-0
++	JMP	libc_sysctl(SB)
+ TEXT ·libc_utimes_trampoline(SB),NOSPLIT,$0-0
+ 	JMP	libc_utimes(SB)
+ TEXT ·libc_futimens_trampoline(SB),NOSPLIT,$0-0
+diff --git a/src/syscall/ztypes_qnx_amd64.go b/src/syscall/ztypes_qnx_amd64.go
+index af1f2239..c64f9219 100644
+--- a/src/syscall/ztypes_qnx_amd64.go
++++ b/src/syscall/ztypes_qnx_amd64.go
+@@ -231,6 +231,107 @@ const (
+ 	SizeofICMPv6Filter     = 0x20
+ )
+ 
++const (
++	SizeofIfMsghdr   = 0xa8
++	SizeofIfData     = 0x98
++	SizeofIfaMsghdr  = 0x14
++	SizeofIfmaMsghdr = 0x10
++	SizeofRtMsghdr   = 0x98
++	SizeofRtMetrics  = 0x70
++)
++
++type IfMsghdr struct {
++	Msglen       uint16
++	Version      uint8
++	Type         uint8
++	Addrs        int32
++	Flags        int32
++	Index        uint16
++	X_ifm_spare1 uint16
++	Data         IfData
++}
++
++type IfData struct {
++	Type              uint8
++	Physical          uint8
++	Addrlen           uint8
++	Hdrlen            uint8
++	Link_state        uint8
++	Vhid              uint8
++	Datalen           uint16
++	Mtu               uint32
++	Metric            uint32
++	Baudrate          uint64
++	Ipackets          uint64
++	Ierrors           uint64
++	Opackets          uint64
++	Oerrors           uint64
++	Collisions        uint64
++	Ibytes            uint64
++	Obytes            uint64
++	Imcasts           uint64
++	Omcasts           uint64
++	Iqdrops           uint64
++	Oqdrops           uint64
++	Noproto           uint64
++	Hwassist          uint64
++	X__ifi_epoch      [8]byte
++	X__ifi_lastchange [16]byte
++}
++
++type IfaMsghdr struct {
++	Msglen        uint16
++	Version       uint8
++	Type          uint8
++	Addrs         int32
++	Flags         int32
++	Index         uint16
++	X_ifam_spare1 uint16
++	Metric        int32
++}
++
++type IfmaMsghdr struct {
++	Msglen         uint16
++	Version        uint8
++	Type           uint8
++	Addrs          int32
++	Flags          int32
++	Index          uint16
++	X_ifmam_spare1 uint16
++}
++
++type RtMsghdr struct {
++	Msglen       uint16
++	Version      uint8
++	Type         uint8
++	Index        uint16
++	X_rtm_spare1 uint16
++	Flags        int32
++	Addrs        int32
++	Pid          int32
++	Seq          int32
++	Errno        int32
++	Fmask        int32
++	Inits        uint64
++	Rmx          RtMetrics
++}
++
++type RtMetrics struct {
++	Locks    uint64
++	Mtu      uint64
++	Hopcount uint64
++	Expire   uint64
++	Recvpipe uint64
++	Sendpipe uint64
++	Ssthresh uint64
++	Rtt      uint64
++	Rttvar   uint64
++	Pksent   uint64
++	Weight   uint64
++	Nhidx    uint64
++	Filler   [2]uint64
++}
++
+ type FdSet struct {
+ 	Bits [8]int32
+ }

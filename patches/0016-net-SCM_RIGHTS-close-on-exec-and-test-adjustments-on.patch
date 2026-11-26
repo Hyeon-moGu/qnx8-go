@@ -1,0 +1,108 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Thu, 26 Nov 2026 10:26:37 +0900
+Subject: [PATCH 16/18] net: SCM_RIGHTS close-on-exec and test adjustments on
+ qnx
+
+QNX defines MSG_CMSG_CLOEXEC but does not apply it: a descriptor
+received with it has FD_CLOEXEC clear (TestUnixConnReadMsgUnixSCMRights
+CloseOnExec on QNX 8.0). Set the flag after recvmsg instead, as on
+FreeBSD and Darwin.
+
+Tests:
+  - Buffers.WriteTo uses writev on qnx, as on the other Unix systems.
+  - TestUnixConnSpecificMethods: QNX cannot queue even a 13-byte
+    datagram on a unix datagram socket with SO_RCVBUF 2048 (ENOBUFS;
+    4096 works, verified with a C program), so use 4096 there.
+
+diff --git a/src/net/protoconn_test.go b/src/net/protoconn_test.go
+index a6174705..ad657502 100644
+--- a/src/net/protoconn_test.go
++++ b/src/net/protoconn_test.go
+@@ -244,6 +244,14 @@ func TestUnixListenerSpecificMethods(t *testing.T) {
+ }
+ 
+ func TestUnixConnSpecificMethods(t *testing.T) {
++	// QNX cannot queue even a 13-byte datagram on a unix datagram socket
++	// whose SO_RCVBUF is 2048 (sendto fails with ENOBUFS; 4096 works,
++	// verified with a C program on QNX 8.0).
++	bufSize := 2048
++	if runtime.GOOS == "qnx" {
++		bufSize = 4096
++	}
++
+ 	if !testableNetwork("unixgram") {
+ 		t.Skip("unixgram test")
+ 	}
+@@ -265,8 +273,8 @@ func TestUnixConnSpecificMethods(t *testing.T) {
+ 	c1.SetDeadline(time.Now().Add(someTimeout))
+ 	c1.SetReadDeadline(time.Now().Add(someTimeout))
+ 	c1.SetWriteDeadline(time.Now().Add(someTimeout))
+-	c1.SetReadBuffer(2048)
+-	c1.SetWriteBuffer(2048)
++	c1.SetReadBuffer(bufSize)
++	c1.SetWriteBuffer(bufSize)
+ 
+ 	a2, err := ResolveUnixAddr("unixgram", addr2)
+ 	if err != nil {
+@@ -283,8 +291,8 @@ func TestUnixConnSpecificMethods(t *testing.T) {
+ 	c2.SetDeadline(time.Now().Add(someTimeout))
+ 	c2.SetReadDeadline(time.Now().Add(someTimeout))
+ 	c2.SetWriteDeadline(time.Now().Add(someTimeout))
+-	c2.SetReadBuffer(2048)
+-	c2.SetWriteBuffer(2048)
++	c2.SetReadBuffer(bufSize)
++	c2.SetWriteBuffer(bufSize)
+ 
+ 	a3, err := ResolveUnixAddr("unixgram", addr3)
+ 	if err != nil {
+@@ -301,8 +309,8 @@ func TestUnixConnSpecificMethods(t *testing.T) {
+ 	c3.SetDeadline(time.Now().Add(someTimeout))
+ 	c3.SetReadDeadline(time.Now().Add(someTimeout))
+ 	c3.SetWriteDeadline(time.Now().Add(someTimeout))
+-	c3.SetReadBuffer(2048)
+-	c3.SetWriteBuffer(2048)
++	c3.SetReadBuffer(bufSize)
++	c3.SetWriteBuffer(bufSize)
+ 
+ 	wb := []byte("UNIXCONN TEST")
+ 	rb1 := make([]byte, 128)
+diff --git a/src/net/unixsock_readmsg_cloexec.go b/src/net/unixsock_readmsg_cloexec.go
+index fa4fd7d9..6e435304 100644
+--- a/src/net/unixsock_readmsg_cloexec.go
++++ b/src/net/unixsock_readmsg_cloexec.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || freebsd || solaris
++//go:build aix || darwin || freebsd || qnx || solaris
+ 
+ package net
+ 
+diff --git a/src/net/unixsock_readmsg_cmsg_cloexec.go b/src/net/unixsock_readmsg_cmsg_cloexec.go
+index d09ee0b7..6b0de875 100644
+--- a/src/net/unixsock_readmsg_cmsg_cloexec.go
++++ b/src/net/unixsock_readmsg_cmsg_cloexec.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build dragonfly || linux || netbsd || openbsd || qnx
++//go:build dragonfly || linux || netbsd || openbsd
+ 
+ package net
+ 
+diff --git a/src/net/writev_test.go b/src/net/writev_test.go
+index e4e88c4f..142975d1 100644
+--- a/src/net/writev_test.go
++++ b/src/net/writev_test.go
+@@ -151,7 +151,7 @@ func testBuffer_writeTo(t *testing.T, chunks int, useCopy bool) {
+ 
+ 		var wantSum int
+ 		switch runtime.GOOS {
+-		case "aix", "android", "darwin", "ios", "dragonfly", "freebsd", "illumos", "linux", "netbsd", "openbsd", "solaris":
++		case "aix", "android", "darwin", "ios", "dragonfly", "freebsd", "illumos", "linux", "netbsd", "openbsd", "qnx", "solaris":
+ 			var wantMinCalls int
+ 			wantSum = want.Len()
+ 			v := chunks

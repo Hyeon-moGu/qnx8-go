@@ -1,0 +1,58 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Thu, 26 Nov 2026 10:57:02 +0900
+Subject: [PATCH 18/18] runtime/pprof, crypto/internal/sysrand, os/signal: qnx
+ adjustments
+
+  - runtime/pprof: omit MaxRSS on qnx. QNX 8.0's getrusage leaves
+    ru_maxrss at 0 (a program that touched 100 MiB still reports 0).
+  - crypto/internal/sysrand: the urandom fallback is expected on qnx,
+    which has no getrandom/getentropy/arc4random_buf, as on AIX.
+  - os/signal: signal names come from the system's strsignal; QNX calls
+    SIGTERM "software termination signal".
+
+diff --git a/src/crypto/internal/sysrand/rand_test.go b/src/crypto/internal/sysrand/rand_test.go
+index 1e81974b..9fae52f5 100644
+--- a/src/crypto/internal/sysrand/rand_test.go
++++ b/src/crypto/internal/sysrand/rand_test.go
+@@ -73,8 +73,8 @@ func TestConcurrentRead(t *testing.T) {
+ // normal operations.
+ func TestNoUrandomFallback(t *testing.T) {
+ 	expectFallback := false
+-	if runtime.GOOS == "aix" {
+-		// AIX always uses the urandom fallback.
++	if runtime.GOOS == "aix" || runtime.GOOS == "qnx" {
++		// AIX and QNX always use the urandom fallback.
+ 		expectFallback = true
+ 	}
+ 	if os.Getenv("GO_GETRANDOM_DISABLED") == "1" {
+diff --git a/src/os/signal/signal_test.go b/src/os/signal/signal_test.go
+index 693e40c9..7d5d3ac0 100644
+--- a/src/os/signal/signal_test.go
++++ b/src/os/signal/signal_test.go
+@@ -880,6 +880,11 @@ func TestNotifyContextStringer(t *testing.T) {
+ 	defer stop()
+ 
+ 	want := `signal.NotifyContext(context.Background.WithCancel, [hangup interrupt terminated])`
++	if runtime.GOOS == "qnx" {
++		// Signal names come from the system's strsignal (mkerrors.sh);
++		// QNX calls SIGTERM "software termination signal".
++		want = `signal.NotifyContext(context.Background.WithCancel, [hangup interrupt software termination signal])`
++	}
+ 	if got := fmt.Sprint(c); got != want {
+ 		t.Errorf("c.String() = %q, want %q", got, want)
+ 	}
+diff --git a/src/runtime/pprof/pprof_rusage.go b/src/runtime/pprof/pprof_rusage.go
+index aa429fb0..a071bbca 100644
+--- a/src/runtime/pprof/pprof_rusage.go
++++ b/src/runtime/pprof/pprof_rusage.go
+@@ -23,6 +23,9 @@ func addMaxRSS(w io.Writer) {
+ 		rssToBytes = 1
+ 	case "illumos", "solaris":
+ 		rssToBytes = uintptr(syscall.Getpagesize())
++	case "qnx":
++		// QNX 8.0 does not fill in ru_maxrss (it is always 0).
++		return
+ 	default:
+ 		panic("unsupported OS")
+ 	}

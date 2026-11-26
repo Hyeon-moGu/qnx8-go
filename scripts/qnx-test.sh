@@ -6,10 +6,13 @@
 # directory to a scratch directory on the target, run it there with
 # -test.short, and save the full output to a log file.
 #
-# Usage: scripts/qnx-test.sh [-out DIR] [-run REGEXP] [-v] PACKAGE...
+# Usage: scripts/qnx-test.sh [-out DIR] [-run REGEXP] [-v] [-goroot] PACKAGE...
 #   -out DIR     where logs go (default: evidence/tests/YYYY-MM-DD)
 #   -run REGEXP  passed as -test.run
 #   -v           passed as -test.v
+#   -goroot      ship the whole GOROOT/src tree to the target first (about
+#                40 MB compressed): needed when tests read files of other
+#                packages, as many std tests do; used for std-wide runs
 # Environment:
 #   QNX8GO_TEST_TIMEOUT  -test.timeout value (default 10m)
 #   QNX8GO_TEST_ARGS     extra arguments for the test binary
@@ -23,11 +26,13 @@ here=$(cd "$(dirname "$0")" && pwd)
 out=$QNX8GO_ROOT/evidence/tests/$(date -u +%Y-%m-%d)
 run=""
 verbose=""
+fullsrc=""
 while [ $# -gt 0 ]; do
 	case "$1" in
 	-out) out=$2; shift 2 ;;
 	-run) run=$2; shift 2 ;;
 	-v) verbose=1; shift ;;
+	-goroot) fullsrc=1; shift ;;
 	-*) echo "unknown flag $1" >&2; exit 2 ;;
 	*) break ;;
 	esac
@@ -62,6 +67,21 @@ rroot=$QNX8GO_GOROOT
 trap 'rm -rf "$tmp"; qnx_ssh "rm -f $rroot; rm -rf $rbase" >/dev/null 2>&1' EXIT
 qnx_ssh "mkdir -p $rbase/goroot/lib/time && rm -f $rroot && ln -sP $rbase/goroot $rroot" || exit 1
 qnx_ssh "cat > $rroot/lib/time/zoneinfo.zip" < "$QNX8GO_GOROOT/lib/time/zoneinfo.zip"
+if [ -n "$fullsrc" ]; then
+	# The whole source tree (no binaries or build output).
+	tar -C "$QNX8GO_GOROOT" --exclude=.git -czf - src |
+		qnx_ssh "gzip -dc | tar -C $rroot -xf -"
+else
+	# Shared test data used by several packages (net reads ../testdata).
+	tar -C "$QNX8GO_GOROOT/src" -cf - testdata | qnx_ssh "mkdir -p $rroot/src && tar -C $rroot/src -xf -"
+fi
+
+# Temporary files go to the real path behind /tmp (a symlink to
+# /data/var/tmp on the target): QNX reports AF_UNIX socket names with
+# symlinks resolved, so net tests that compare a bound socket's name with
+# the path they bound would otherwise see /data/var/tmp/... instead of
+# /tmp/... (documented in docs/TEST_STATUS.md).
+tmpdir=$(qnx_ssh "cd /tmp && pwd -P")
 
 failed=0
 for pkg in "$@"; do
@@ -103,14 +123,19 @@ for pkg in "$@"; do
 	# created empty: some tests list the package directory (os's
 	# TestReadDir expects to see "exec").
 	src=$QNX8GO_GOROOT/src/$pkg
-	(cd "$src" && find . -maxdepth 1 -type f -print0 | xargs -0 tar -cf - $( [ -d testdata ] && echo testdata )) |
+	[ -n "$fullsrc" ] || (cd "$src" && find . -maxdepth 1 -type f -print0 | xargs -0 tar -cf - $( [ -d testdata ] && echo testdata )) |
 		qnx_ssh "tar -C $rdir -xf -"
 	subdirs=$(cd "$src" && find . -mindepth 1 -maxdepth 1 -type d ! -name testdata -printf '%f ')
-	[ -n "$subdirs" ] && qnx_ssh "cd $rdir && mkdir -p $subdirs"
+	[ -n "$subdirs" ] && [ -z "$fullsrc" ] && qnx_ssh "cd $rdir && mkdir -p $subdirs"
 
-	qnx_ssh "cd $rdir && GOROOT=$rroot ZONEINFO=$rroot/lib/time/zoneinfo.zip ./test $args" >> "$log" 2>&1
+	qnx_ssh "cd $rdir && TMPDIR=$tmpdir GOROOT=$rroot ZONEINFO=$rroot/lib/time/zoneinfo.zip ./test $args" >> "$log" 2>&1
 	rc=$?
-	qnx_ssh "rm -rf $rdir; rm -f /data/var/dumper/test.core" >/dev/null 2>&1 || true
+	# Remove the test binary (and, without -goroot, the package files).
+	if [ -n "$fullsrc" ]; then
+		qnx_ssh "rm -f $rdir/test /data/var/dumper/test.core" >/dev/null 2>&1 || true
+	else
+		qnx_ssh "rm -rf $rdir; rm -f /data/var/dumper/test.core" >/dev/null 2>&1 || true
+	fi
 	echo "exit status: $rc" >> "$log"
 
 	dur=$((SECONDS - start))

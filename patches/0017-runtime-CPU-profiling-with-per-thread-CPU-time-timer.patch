@@ -1,0 +1,283 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Thu, 26 Nov 2026 10:57:02 +0900
+Subject: [PATCH 17/18] runtime: CPU profiling with per-thread CPU-time timers
+ on qnx
+
+QNX 8.0's setitimer supports only ITIMER_REAL; ITIMER_PROF and
+ITIMER_VIRTUAL fail with EINVAL, so the generic itimer-based profiler
+got no SIGPROF and runtime/pprof recorded zero samples. A process-wide
+CPU-time timer fires, but QNX delivers its signal to an arbitrary thread
+that does not block it (in practice idle Ms in sem_wait), so samples
+showed only idle stacks.
+
+As on Linux, each M arms its own timer on CLOCK_THREAD_CPUTIME_ID with
+SIGEV_SIGNAL_THREAD, which QNX delivers to the creating thread; the
+timer is deleted in mdestroy. Verified with C programs on a QNX 8.0
+target (99 SIGPROF per CPU-second of the busy thread at 100 Hz, none
+elsewhere) and by runtime/pprof's tests, which now pass. Note that
+QNX's struct itimerspec has it_value before it_interval.
+
+diff --git a/src/runtime/defs_qnx.go b/src/runtime/defs_qnx.go
+index 27cb539f..b93801c5 100644
+--- a/src/runtime/defs_qnx.go
++++ b/src/runtime/defs_qnx.go
+@@ -42,6 +42,8 @@ package runtime
+ enum {
+ 	siginfo_addr_off = offsetof(siginfo_t, si_addr),
+ 	siginfo_pid_off  = offsetof(siginfo_t, si_pid),
++	sigev_notify_off = offsetof(struct sigevent, sigev_notify),
++	sigev_signo_off  = offsetof(struct sigevent, sigev_signo),
+ 	sizeof_pthread_attr = sizeof(pthread_attr_t),
+ };
+ 
+@@ -173,6 +175,12 @@ const (
+ 
+ 	SiginfoAddrOff = C.siginfo_addr_off
+ 	SiginfoPidOff  = C.siginfo_pid_off
++
++	SIGEV_SIGNAL_THREAD     = C.SIGEV_SIGNAL_THREAD
++	CLOCK_THREAD_CPUTIME_ID = C.CLOCK_THREAD_CPUTIME_ID
++	SigevNotifyOff           = C.sigev_notify_off
++	SigevSignoOff            = C.sigev_signo_off
++	SizeofSigevent           = C.sizeof_struct_sigevent
+ )
+ 
+ type Sigset C.sigset_t
+@@ -183,6 +191,8 @@ type StackT C.stack_t
+ type Timespec C.struct_timespec
+ type Timeval C.struct_timeval
+ type Itimerval C.struct_itimerval
++type Itimerspec C.struct_itimerspec
++type TimerT C.timer_t
+ 
+ type Ucontext C.ucontext_t
+ type Mcontext C.mcontext_t
+diff --git a/src/runtime/defs_qnx_amd64.go b/src/runtime/defs_qnx_amd64.go
+index 8b550832..2dd354bc 100644
+--- a/src/runtime/defs_qnx_amd64.go
++++ b/src/runtime/defs_qnx_amd64.go
+@@ -55,8 +55,11 @@ const (
+ 
+ 	_PTHREAD_CREATE_DETACHED = 0x1
+ 
+-	_CLOCK_REALTIME  = 0x0
+-	_CLOCK_MONOTONIC = 0x2
++	_CLOCK_REALTIME          = 0x0
++	_CLOCK_MONOTONIC         = 0x2
++	_CLOCK_THREAD_CPUTIME_ID = 0x4
++
++	_SIGEV_SIGNAL_THREAD = 0x3 // QNX: deliver to the thread that created the timer
+ 
+ 	_SC_NPROCESSORS_ONLN = 0x5b
+ 	_SC_PAGESIZE         = 0xb
+@@ -186,6 +189,26 @@ type itimerval struct {
+ 	it_value    timeval
+ }
+ 
++// itimerspec mirrors struct itimerspec. Note the QNX order: it_value comes
++// first, then it_interval (the reverse of Linux).
++type itimerspec struct {
++	it_value    timespec
++	it_interval timespec
++}
++
++// sigevent mirrors struct sigevent (32 bytes): sigev_notify at offset 0,
++// sigev_signo (in a union) at offset 8. Only SIGEV_SIGNAL_THREAD is used,
++// with the value and code members left zero.
++type sigevent struct {
++	sigev_notify int32
++	_            [4]byte
++	sigev_signo  int32
++	_            [20]byte
++}
++
++// timert is timer_t.
++type timert int32
++
+ // cpuregs mirrors X86_64_CPU_REGISTERS from <x86_64/context.h>. The order
+ // follows the QNX kernel call convention, not the Linux ucontext order.
+ type cpuregs struct {
+@@ -255,4 +278,6 @@ const (
+ 	_ = -(unsafe.Sizeof(ucontext{}) - 1224)
+ 	_ = -(unsafe.Sizeof(pthreadattr{}) - 104)
+ 	_ = -(unsafe.Sizeof(semt{}) - 8)
++	_ = -(unsafe.Sizeof(sigevent{}) - 32)
++	_ = -(unsafe.Sizeof(itimerspec{}) - 32)
+ )
+diff --git a/src/runtime/os_qnx.go b/src/runtime/os_qnx.go
+index e0c10f0a..1549f771 100644
+--- a/src/runtime/os_qnx.go
++++ b/src/runtime/os_qnx.go
+@@ -22,6 +22,11 @@ type mOS struct {
+ 	// owns a POSIX unnamed semaphore, initialized lazily by semacreate.
+ 	sem     semt
+ 	seminit bool
++
++	// profTimer is this thread's CPU-time profiling timer (see
++	// setThreadCPUProfiler); valid if profTimerSet.
++	profTimer    timert
++	profTimerSet bool
+ }
+ 
+ var sigset_all = ^sigset(0)
+@@ -228,6 +233,10 @@ func unminit() {
+ //
+ //go:nowritebarrierrec
+ func mdestroy(mp *m) {
++	if mp.profTimerSet {
++		timer_delete(mp.profTimer)
++		mp.profTimerSet = false
++	}
+ 	if mp.seminit {
+ 		sem_destroy(&mp.sem)
+ 		mp.seminit = false
+@@ -295,14 +304,53 @@ func sigdelset(mask *sigset, i int) {
+ func (c *sigctxt) fixsigcode(sig uint32) {
+ }
+ 
++// CPU profiling.
++//
++// QNX 8.0's setitimer supports only ITIMER_REAL: ITIMER_PROF and
++// ITIMER_VIRTUAL fail with EINVAL, so the generic itimer-based profiler
++// receives no SIGPROF at all. A process-wide CPU-time timer does fire, but
++// QNX delivers its SIGPROF to an arbitrary thread that does not block it,
++// typically an idle M sleeping in sem_wait, so samples showed idle stacks
++// only. As on Linux, each M therefore arms its own timer on its own CPU-time
++// clock (CLOCK_THREAD_CPUTIME_ID) with SIGEV_SIGNAL_THREAD, which QNX
++// delivers to the thread that created the timer. All verified with C
++// programs on a QNX 8.0 target (99 signals per CPU-second of the busy
++// thread at 100 Hz, none elsewhere).
++
++// setProcessCPUProfiler only installs or removes the Go SIGPROF handler;
++// the generic code's setitimer(ITIMER_PROF) fails harmlessly on QNX.
+ func setProcessCPUProfiler(hz int32) {
+ 	setProcessCPUProfilerTimer(hz)
+ }
+ 
++// setThreadCPUProfiler starts or stops SIGPROF delivery to the calling
++// thread at hz per second of its CPU time. The scheduler calls it on each
++// M when the M starts running goroutines with a new profiling rate.
+ func setThreadCPUProfiler(hz int32) {
+ 	setThreadCPUProfilerHz(hz)
++	mp := getg().m
++	if !mp.profTimerSet {
++		if hz == 0 {
++			return
++		}
++		var sev sigevent
++		sev.sigev_notify = _SIGEV_SIGNAL_THREAD
++		sev.sigev_signo = _SIGPROF
++		if ret := timer_create(_CLOCK_THREAD_CPUTIME_ID, &sev, &mp.profTimer); ret != 0 {
++			print("runtime: timer_create for CPU profiling failed with ", -ret, "\n")
++			return
++		}
++		mp.profTimerSet = true
++	}
++	var its itimerspec // zero: disarm
++	if hz != 0 {
++		its.it_interval.setNsec(1e9 / int64(hz))
++		its.it_value = its.it_interval
++	}
++	timer_settime(mp.profTimer, 0, &its, nil)
+ }
+ 
++
+ //go:nosplit
+ func validSIGPROF(mp *m, c *sigctxt) bool {
+ 	return true
+diff --git a/src/runtime/sys_qnx.go b/src/runtime/sys_qnx.go
+index 2b8e4dae..86f7f89e 100644
+--- a/src/runtime/sys_qnx.go
++++ b/src/runtime/sys_qnx.go
+@@ -371,6 +371,37 @@ func walltime() (int64, int32) {
+ 	return ts.tv_sec, int32(ts.tv_nsec)
+ }
+ 
++// timer_create returns 0 or a negative errno.
++//
++//go:nosplit
++//go:cgo_unsafe_args
++func timer_create(clock int32, sevp *sigevent, timerid *timert) int32 {
++	ret := libcCall(unsafe.Pointer(abi.FuncPCABI0(timer_create_trampoline)), unsafe.Pointer(&clock))
++	KeepAlive(sevp)
++	KeepAlive(timerid)
++	return ret
++}
++func timer_create_trampoline()
++
++// timer_settime returns 0 or a negative errno.
++//
++//go:nosplit
++//go:cgo_unsafe_args
++func timer_settime(timerid timert, flags int32, new, old *itimerspec) int32 {
++	ret := libcCall(unsafe.Pointer(abi.FuncPCABI0(timer_settime_trampoline)), unsafe.Pointer(&timerid))
++	KeepAlive(new)
++	KeepAlive(old)
++	return ret
++}
++func timer_settime_trampoline()
++
++//go:nosplit
++//go:cgo_unsafe_args
++func timer_delete(timerid timert) int32 {
++	return libcCall(unsafe.Pointer(abi.FuncPCABI0(timer_delete_trampoline)), unsafe.Pointer(&timerid))
++}
++func timer_delete_trampoline()
++
+ // ---- Signals ---------------------------------------------------------------
+ 
+ //go:nosplit
+@@ -559,6 +590,9 @@ func syscall_rawSyscall10X(fn, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10 uintptr)
+ 
+ //go:cgo_import_dynamic libc_clock_gettime clock_gettime "libc.so.6"
+ //go:cgo_import_dynamic libc_setitimer setitimer "libc.so.6"
++//go:cgo_import_dynamic libc_timer_create timer_create "libc.so.6"
++//go:cgo_import_dynamic libc_timer_settime timer_settime "libc.so.6"
++//go:cgo_import_dynamic libc_timer_delete timer_delete "libc.so.6"
+ //go:cgo_import_dynamic libc_usleep usleep "libc.so.6"
+ 
+ //go:cgo_import_dynamic libc_sigaction sigaction "libc.so.6"
+diff --git a/src/runtime/sys_qnx_amd64.s b/src/runtime/sys_qnx_amd64.s
+index c044f8bc..87134d2c 100644
+--- a/src/runtime/sys_qnx_amd64.s
++++ b/src/runtime/sys_qnx_amd64.s
+@@ -373,6 +373,38 @@ TEXT runtime·setitimer_trampoline(SB),NOSPLIT,$0
+ 	CALL	libc_setitimer(SB)
+ 	RET
+ 
++TEXT runtime·timer_create_trampoline(SB),NOSPLIT,$0
++	MOVQ	8(DI), SI		// arg 2 sevp
++	MOVQ	16(DI), DX		// arg 3 timerid
++	MOVL	0(DI), DI		// arg 1 clock id
++	CALL	libc_timer_create(SB)
++	CMPL	AX, $-1
++	JNE	ok
++	CALL	libc_errno(SB)
++	MOVL	(AX), AX		// errno
++	NEGL	AX			// caller expects negative errno value
++ok:
++	RET
++
++TEXT runtime·timer_settime_trampoline(SB),NOSPLIT,$0
++	MOVL	4(DI), SI		// arg 2 flags
++	MOVQ	8(DI), DX		// arg 3 new
++	MOVQ	16(DI), CX		// arg 4 old
++	MOVL	0(DI), DI		// arg 1 timer id
++	CALL	libc_timer_settime(SB)
++	CMPL	AX, $-1
++	JNE	ok
++	CALL	libc_errno(SB)
++	MOVL	(AX), AX		// errno
++	NEGL	AX			// caller expects negative errno value
++ok:
++	RET
++
++TEXT runtime·timer_delete_trampoline(SB),NOSPLIT,$0
++	MOVL	0(DI), DI		// arg 1 timer id
++	CALL	libc_timer_delete(SB)
++	RET
++
+ TEXT runtime·usleep_trampoline(SB),NOSPLIT,$0
+ 	MOVL	0(DI), DI		// arg 1 usec
+ 	CALL	libc_usleep(SB)
