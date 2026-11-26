@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Thu, 26 Nov 2026 10:57:02 +0900
-Subject: [PATCH 17/18] runtime: CPU profiling with per-thread CPU-time timers
+Subject: [PATCH 17/26] runtime: CPU profiling with per-thread CPU-time timers
  on qnx
 
 QNX 8.0's setitimer supports only ITIMER_REAL; ITIMER_PROF and

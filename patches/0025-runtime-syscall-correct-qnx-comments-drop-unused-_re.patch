@@ -1,0 +1,175 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Thu, 26 Nov 2026 12:39:46 +0900
+Subject: [PATCH 25/26] runtime, syscall: correct qnx comments; drop unused
+ _readx wrapper
+
+Describe the runtime libc wrappers' actual error conventions, the
+reason for the larger stack guard, and why syscall keeps the x/sys
+linknames. ReadDirent no longer uses _readx; remove the wrapper and
+_IO_XTYPE_READDIR (z-files regenerated with scripts/gen-syscall.sh).
+
+diff --git a/src/cmd/internal/objabi/stack.go b/src/cmd/internal/objabi/stack.go
+index f4186d03..23110118 100644
+--- a/src/cmd/internal/objabi/stack.go
++++ b/src/cmd/internal/objabi/stack.go
+@@ -20,7 +20,8 @@ func StackNosplit(race bool) int {
+ func stackGuardMultiplier(race bool) int {
+ 	// This arithmetic must match that in internal/runtime/sys/consts.go:StackGuardMultiplier.
+ 	n := 1
+-	// On AIX, OpenBSD and QNX, a larger stack is needed for syscalls.
++	// On AIX, OpenBSD and QNX, a larger stack is needed for syscalls
++	// (see internal/runtime/sys/consts.go).
+ 	if buildcfg.GOOS == "aix" || buildcfg.GOOS == "openbsd" || buildcfg.GOOS == "qnx" {
+ 		n += 1
+ 	}
+diff --git a/src/internal/runtime/sys/consts.go b/src/internal/runtime/sys/consts.go
+index 8ba8ef7a..91bae6e0 100644
+--- a/src/internal/runtime/sys/consts.go
++++ b/src/internal/runtime/sys/consts.go
+@@ -9,7 +9,10 @@ import (
+ 	"internal/goos"
+ )
+ 
+-// AIX and OpenBSD require a larger stack for syscalls.
++// AIX, OpenBSD and QNX require a larger stack for syscalls. (QNX: as on
++// OpenBSD, package syscall's libc wrappers are nosplit chains through
++// entersyscall and libcCall; whether QNX needs the full doubling was not
++// measured.)
+ // The race build also needs more stack. See issue 54291.
+ // This arithmetic must match that in cmd/internal/objabi/stack.go:stackGuardMultiplier.
+ const StackGuardMultiplier = 1 + goos.IsAix + goos.IsOpenbsd + goos.IsQnx + isRace
+diff --git a/src/runtime/sys_qnx.go b/src/runtime/sys_qnx.go
+index f6f44d83..7762af34 100644
+--- a/src/runtime/sys_qnx.go
++++ b/src/runtime/sys_qnx.go
+@@ -15,8 +15,14 @@
+ // Conventions shared with the trampolines:
+ //   - "//go:cgo_unsafe_args" lets a wrapper pass &firstArg as a pointer to
+ //     all of its arguments laid out in memory.
+-//   - Functions that report errors return a negative errno (computed by the
+-//     trampoline from __get_errno_ptr()), unless noted otherwise.
++//   - Error results differ by function, following what the callers need:
++//     read, write1, poll, sem_*, timer_create and timer_settime return a
++//     negative errno (the trampoline reads errno through
++//     __get_errno_ptr()); mmap, pipe2 and fcntl return errno as a separate
++//     result; pthread_* return libc's result (0 or a positive error
++//     number); open and closefd return -1 without errno (callers only test
++//     for failure); exit, munmap, sigaction, sigprocmask and sigaltstack
++//     crash on failure, as on OpenBSD.
+ 
+ package runtime
+ 
+diff --git a/src/syscall/dirfd_qnx.go b/src/syscall/dirfd_qnx.go
+index 69bf2ad0..81f762bb 100644
+--- a/src/syscall/dirfd_qnx.go
++++ b/src/syscall/dirfd_qnx.go
+@@ -206,7 +206,6 @@ func Seek(fd int, offset int64, whence int) (newoffset int64, err error) {
+ 	return newoffset, err
+ }
+ 
+-//sys	readx(fd int, buf []byte, xtype uint32, xdata *byte, xdatalen uintptr) (n int, err error) = SYS__readx
+ //sys	rawOpen(path string, mode int, perm uint32) (fd int, err error) = SYS_open
+ //sys	rawOpenat(fd int, path string, flags int, perm uint32) (fdret int, err error) = SYS_openat
+ //sys	rawClose(fd int) (err error) = SYS_close
+diff --git a/src/syscall/linkname_qnx.go b/src/syscall/linkname_qnx.go
+index 9b5c01c3..7d5c236a 100644
+--- a/src/syscall/linkname_qnx.go
++++ b/src/syscall/linkname_qnx.go
+@@ -17,7 +17,9 @@ import _ "unsafe"
+ //go:linkname closedir
+ //go:linkname readdirR
+ 
+-// golang.org/x/sys accesses these in assembly.
++// golang.org/x/sys/unix accesses these in assembly on the other libc
++// ports (darwin, openbsd). It has no qnx port yet; they are kept for the
++// same API.
+ //
+ //go:linkname Syscall
+ //go:linkname Syscall6
+diff --git a/src/syscall/syscall_qnx.go b/src/syscall/syscall_qnx.go
+index dda61595..b98845a0 100644
+--- a/src/syscall/syscall_qnx.go
++++ b/src/syscall/syscall_qnx.go
+@@ -139,7 +139,7 @@ func Gethostname() (name string, err error) {
+ //
+ // QNX directories can be unions of several resource managers (for example
+ // "/" and "/proc"). libc's opendir/readdir merge their entries; reading the
+-// descriptor directly (_readx, ReadDirent) returns only one manager's
++// descriptor directly (_readx) returns only one manager's
+ // entries. Package os therefore reads directories with libc, as on darwin.
+ 
+ func fdopendir(fd int) (dir uintptr, err error) {
+diff --git a/src/syscall/types_qnx.go b/src/syscall/types_qnx.go
+index 86e76e73..ef6d8c6d 100644
+--- a/src/syscall/types_qnx.go
++++ b/src/syscall/types_qnx.go
+@@ -199,10 +199,6 @@ type FdSet C.fd_set
+ // Misc
+ 
+ const (
+-	// _readx(2) extended read type that returns directory entries
+-	// (enum _io_msg_xtypes in <sys/iomsg.h>).
+-	_IO_XTYPE_READDIR = C._IO_XTYPE_READDIR
+-
+ 	// posix_spawn flags (<spawn.h>); SETSID and SETCWD are QNX extensions.
+ 	_POSIX_SPAWN_SETPGROUP  = C.POSIX_SPAWN_SETPGROUP
+ 	_POSIX_SPAWN_SETSIGMASK = C.POSIX_SPAWN_SETSIGMASK
+diff --git a/src/syscall/zsyscall_qnx_amd64.go b/src/syscall/zsyscall_qnx_amd64.go
+index 99f4b1e9..cae55b49 100644
+--- a/src/syscall/zsyscall_qnx_amd64.go
++++ b/src/syscall/zsyscall_qnx_amd64.go
+@@ -1659,27 +1659,6 @@ func libc_unlinkat_trampoline()
+ 
+ // THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
+ 
+-func readx(fd int, buf []byte, xtype uint32, xdata *byte, xdatalen uintptr) (n int, err error) {
+-	var _p0 unsafe.Pointer
+-	if len(buf) > 0 {
+-		_p0 = unsafe.Pointer(&buf[0])
+-	} else {
+-		_p0 = unsafe.Pointer(&_zero)
+-	}
+-	r0, _, e1 := syscall6(abi.FuncPCABI0(libc__readx_trampoline), uintptr(fd), uintptr(_p0), uintptr(len(buf)), uintptr(xtype), uintptr(unsafe.Pointer(xdata)), uintptr(xdatalen))
+-	n = int(r0)
+-	if e1 != 0 {
+-		err = errnoErr(e1)
+-	}
+-	return
+-}
+-
+-func libc__readx_trampoline()
+-
+-//go:cgo_import_dynamic libc__readx _readx "libc.so.6"
+-
+-// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
+-
+ func rawOpen(path string, mode int, perm uint32) (fd int, err error) {
+ 	var _p0 *byte
+ 	_p0, err = BytePtrFromString(path)
+diff --git a/src/syscall/zsyscall_qnx_amd64.s b/src/syscall/zsyscall_qnx_amd64.s
+index 6d211b23..d3dc70b5 100644
+--- a/src/syscall/zsyscall_qnx_amd64.s
++++ b/src/syscall/zsyscall_qnx_amd64.s
+@@ -211,8 +211,6 @@ TEXT ·libc_fstatat_trampoline(SB),NOSPLIT,$0-0
+ 	JMP	libc_fstatat(SB)
+ TEXT ·libc_unlinkat_trampoline(SB),NOSPLIT,$0-0
+ 	JMP	libc_unlinkat(SB)
+-TEXT ·libc__readx_trampoline(SB),NOSPLIT,$0-0
+-	JMP	libc__readx(SB)
+ TEXT ·libc_open_trampoline(SB),NOSPLIT,$0-0
+ 	JMP	libc_open(SB)
+ TEXT ·libc_openat_trampoline(SB),NOSPLIT,$0-0
+diff --git a/src/syscall/ztypes_qnx_amd64.go b/src/syscall/ztypes_qnx_amd64.go
+index c64f9219..717f3dfc 100644
+--- a/src/syscall/ztypes_qnx_amd64.go
++++ b/src/syscall/ztypes_qnx_amd64.go
+@@ -337,8 +337,6 @@ type FdSet struct {
+ }
+ 
+ const (
+-	_IO_XTYPE_READDIR = 0x9
+-
+ 	_POSIX_SPAWN_SETPGROUP  = 0x1
+ 	_POSIX_SPAWN_SETSIGMASK = 0x2
+ 	_POSIX_SPAWN_SETSID     = 0x200

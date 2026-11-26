@@ -35,5 +35,8 @@ echo "\$ uname -a"
 qnx_ssh uname -a
 echo
 echo "\$ scripts/qnx-run.sh hello"
-"$here/qnx-run.sh" "$tmp/hello"
-echo "exit status: $?"
+# set -e would stop the script before a failure's status is printed.
+rc=0
+"$here/qnx-run.sh" "$tmp/hello" || rc=$?
+echo "exit status: $rc"
+exit $rc

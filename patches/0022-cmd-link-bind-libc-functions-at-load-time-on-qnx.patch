@@ -1,0 +1,27 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Thu, 26 Nov 2026 12:35:33 +0900
+Subject: [PATCH 22/26] cmd/link: bind libc functions at load time on qnx
+
+qcc output has DF_BIND_NOW and DF_1_NOW. With lazy binding the first
+call of a libc function from a signal handler would run the dynamic
+resolver on the signal stack.
+
+diff --git a/src/cmd/link/internal/ld/main.go b/src/cmd/link/internal/ld/main.go
+index 19ed197a..c1d605a8 100644
+--- a/src/cmd/link/internal/ld/main.go
++++ b/src/cmd/link/internal/ld/main.go
+@@ -243,6 +243,13 @@ func Main(arch *sys.Arch, theArch Arch) {
+ 	if ctxt.HeadType == objabi.Hunknown {
+ 		ctxt.HeadType.Set(buildcfg.GOOS)
+ 	}
++	if ctxt.HeadType == objabi.Hqnx {
++		// Bind all libc functions at load time, as qcc does (its output
++		// has DF_BIND_NOW and DF_1_NOW). With lazy binding the first call
++		// of a libc function from a signal handler would run the dynamic
++		// resolver on the signal stack.
++		*flagBindNow = true
++	}
+ 
+ 	if !*flagAslr && ctxt.BuildMode != BuildModeCShared {
+ 		Errorf("-aslr=false is only allowed for -buildmode=c-shared")

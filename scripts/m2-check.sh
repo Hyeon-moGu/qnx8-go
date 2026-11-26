@@ -22,6 +22,7 @@ echo
 echo "# on the target:"
 echo "\$ uname -a"
 qnx_ssh uname -a
+rc=0
 for p in println fmt; do
 	echo
 	echo "\$ cd qnx/hello/$p && GOOS=qnx GOARCH=amd64 CGO_ENABLED=0 go build -o hello-$p ."
@@ -29,6 +30,10 @@ for p in println fmt; do
 	echo "\$ file hello-$p"
 	file "$tmp/hello-$p" | sed "s|$tmp/||"
 	echo "\$ scripts/qnx-run.sh hello-$p"
-	"$here/qnx-run.sh" "$tmp/hello-$p" 2>&1 # println writes to stderr
-	echo "exit status: $?"
+	# set -e would stop the script before a failure's status is printed.
+	prc=0
+	"$here/qnx-run.sh" "$tmp/hello-$p" 2>&1 || prc=$? # println writes to stderr
+	echo "exit status: $prc"
+	[ $prc -eq 0 ] || rc=1
 done
+exit $rc

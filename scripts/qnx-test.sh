@@ -9,16 +9,24 @@
 # Usage: scripts/qnx-test.sh [-out DIR] [-run REGEXP] [-v] [-goroot] PACKAGE...
 #   -out DIR     where logs go (default: evidence/tests/YYYY-MM-DD)
 #   -run REGEXP  passed as -test.run
-#   -v           passed as -test.v
+#   -v           passed as -test.v; the summary line then also counts the
+#                top-level tests (and examples) that passed, skipped, failed
 #   -goroot      ship the whole GOROOT/src tree to the target first (about
 #                40 MB compressed): needed when tests read files of other
 #                packages, as many std tests do; used for std-wide runs
 # Environment:
 #   QNX8GO_TEST_TIMEOUT  -test.timeout value (default 10m)
 #   QNX8GO_TEST_ARGS     extra arguments for the test binary
+#   QNX8GO_TMPDIR        TMPDIR for the tests (default: the real path behind
+#                        /tmp, see below)
 #
-# Prints one summary line per package: ok, FAIL (exit N) or BUILD-FAIL,
-# and exits non-zero if any package did not pass.
+# Prints one summary line per package: ok, FAIL (exit N), BUILD-FAIL or
+# no-tests, and exits non-zero if any package did not pass. A package is ok
+# only if the binary exited 0 and printed its final PASS line; tests run
+# with -test.paniconexit0, so a test calling os.Exit(0) fails. no-tests
+# means the package has no test files, or (without -run) its binary ran no
+# test, example or benchmark. The host kills a run that outlives the test
+# timeout by more than two minutes (exit 124).
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
@@ -38,7 +46,7 @@ while [ $# -gt 0 ]; do
 	esac
 done
 if [ $# -eq 0 ]; then
-	echo "usage: $0 [-out DIR] [-run REGEXP] [-v] PACKAGE..." >&2
+	echo "usage: $0 [-out DIR] [-run REGEXP] [-v] [-goroot] PACKAGE..." >&2
 	exit 2
 fi
 mkdir -p "$out"
@@ -49,6 +57,15 @@ case "$QNX_ARCH" in
 esac
 go=$QNX8GO_GOROOT/bin/go
 timeout=${QNX8GO_TEST_TIMEOUT:-10m}
+# Host-side limit in seconds: the test timeout plus two minutes for the
+# test binary's own timeout panic to be printed.
+case "$timeout" in
+	*h) hostlimit=$(( ${timeout%h} * 3600 )) ;;
+	*m) hostlimit=$(( ${timeout%m} * 60 )) ;;
+	*s) hostlimit=${timeout%s} ;;
+	*) echo "QNX8GO_TEST_TIMEOUT must be an integer with h, m or s" >&2; exit 2 ;;
+esac
+hostlimit=$((hostlimit + 120))
 rbase=/data/tmp/qnx8go-test.$$
 tmp=$(mktemp -d)
 
@@ -81,7 +98,7 @@ fi
 # symlinks resolved, so net tests that compare a bound socket's name with
 # the path they bound would otherwise see /data/var/tmp/... instead of
 # /tmp/... (documented in docs/TEST_STATUS.md).
-tmpdir=$(qnx_ssh "cd /tmp && pwd -P")
+tmpdir=${QNX8GO_TMPDIR:-$(qnx_ssh "cd /tmp && pwd -P")}
 
 failed=0
 for pkg in "$@"; do
@@ -90,7 +107,7 @@ for pkg in "$@"; do
 	bin=$tmp/$name.test
 	start=$SECONDS
 
-	args="-test.short -test.timeout=$timeout"
+	args="-test.short -test.timeout=$timeout -test.paniconexit0"
 	[ -n "$run" ] && args+=" -test.run=$(printf '%q' "$run")"
 	[ -n "$verbose" ] && args+=" -test.v"
 	[ -n "${QNX8GO_TEST_ARGS:-}" ] && args+=" $QNX8GO_TEST_ARGS"
@@ -128,8 +145,13 @@ for pkg in "$@"; do
 	subdirs=$(cd "$src" && find . -mindepth 1 -maxdepth 1 -type d ! -name testdata -printf '%f ')
 	[ -n "$subdirs" ] && [ -z "$fullsrc" ] && qnx_ssh "cd $rdir && mkdir -p $subdirs"
 
-	qnx_ssh "cd $rdir && TMPDIR=$tmpdir GOROOT=$rroot ZONEINFO=$rroot/lib/time/zoneinfo.zip ./test $args" >> "$log" 2>&1
+	runstart=$(wc -l < "$log")
+	timeout -k 30 "$hostlimit" \
+		bash -c '. "$1/lib.sh"; qnx_ssh "$2"' _ "$here" \
+		"cd $rdir && TMPDIR=$tmpdir GOROOT=$rroot ZONEINFO=$rroot/lib/time/zoneinfo.zip ./test $args" >> "$log" 2>&1
 	rc=$?
+	[ $rc -eq 124 ] && echo "host timeout after ${hostlimit}s" >> "$log"
+	output=$(tail -n +$((runstart + 1)) "$log")
 	# Remove the test binary (and, without -goroot, the package files).
 	if [ -n "$fullsrc" ]; then
 		qnx_ssh "rm -f $rdir/test /data/var/dumper/test.core" >/dev/null 2>&1 || true
@@ -139,10 +161,23 @@ for pkg in "$@"; do
 	echo "exit status: $rc" >> "$log"
 
 	dur=$((SECONDS - start))
-	if [ $rc -eq 0 ]; then
-		echo "ok         $pkg (${dur}s)"
+	counts=""
+	if [ -n "$verbose" ]; then
+		# Top-level results only (subtests are indented).
+		np=$(grep -c '^--- PASS' <<<"$output")
+		ns=$(grep -c '^--- SKIP' <<<"$output")
+		nf=$(grep -c '^--- FAIL' <<<"$output")
+		counts=" [pass $np skip $ns fail $nf]"
+	fi
+	if [ $rc -eq 0 ] && ! grep -qx PASS <<<"$output"; then
+		echo "FAIL       $pkg (exit 0 without a PASS line, ${dur}s, see $log)"
+		failed=1
+	elif [ $rc -eq 0 ] && [ -z "$run" ] && grep -q '^testing: warning: no tests to run' <<<"$output"; then
+		echo "no-tests   $pkg (${dur}s, binary ran no tests)"
+	elif [ $rc -eq 0 ]; then
+		echo "ok         $pkg (${dur}s)$counts"
 	else
-		echo "FAIL       $pkg (exit $rc, ${dur}s, see $log)"
+		echo "FAIL       $pkg (exit $rc, ${dur}s, see $log)$counts"
 		failed=1
 	fi
 done

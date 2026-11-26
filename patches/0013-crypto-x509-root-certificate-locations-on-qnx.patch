@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Thu, 26 Nov 2026 09:40:01 +0900
-Subject: [PATCH 13/18] crypto/x509: root certificate locations on qnx
+Subject: [PATCH 13/26] crypto/x509: root certificate locations on qnx
 
 The QNX SDP 8.0 OpenSSL is configured with OPENSSLDIR "/usr/ssl"; look
 there first, then in /etc/ssl.

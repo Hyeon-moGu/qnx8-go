@@ -1,0 +1,88 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Thu, 26 Nov 2026 12:35:33 +0900
+Subject: [PATCH 24/26] runtime, syscall, cmd/link: gofmt qnx files
+
+
+diff --git a/src/cmd/link/internal/amd64/obj.go b/src/cmd/link/internal/amd64/obj.go
+index 3aba14ee..1afa5395 100644
+--- a/src/cmd/link/internal/amd64/obj.go
++++ b/src/cmd/link/internal/amd64/obj.go
+@@ -68,7 +68,7 @@ func Init() (*sys.Arch, ld.Arch) {
+ 			Openbsddynld:   "/usr/libexec/ld.so",
+ 			// Program interpreter of QNX 8.0 x86_64 executables, as found
+ 			// in the PT_INTERP of qcc output (readelf -l).
+-			Qnxdynld: "/usr/lib/ldqnx-64.so.2",
++			Qnxdynld:       "/usr/lib/ldqnx-64.so.2",
+ 			Netbsddynld:    "/libexec/ld.elf_so",
+ 			Dragonflydynld: "/usr/libexec/ld-elf.so.2",
+ 			Solarisdynld:   "/lib/amd64/ld.so.1",
+diff --git a/src/runtime/defs_qnx.go b/src/runtime/defs_qnx.go
+index b93801c5..a4bec33c 100644
+--- a/src/runtime/defs_qnx.go
++++ b/src/runtime/defs_qnx.go
+@@ -178,9 +178,9 @@ const (
+ 
+ 	SIGEV_SIGNAL_THREAD     = C.SIGEV_SIGNAL_THREAD
+ 	CLOCK_THREAD_CPUTIME_ID = C.CLOCK_THREAD_CPUTIME_ID
+-	SigevNotifyOff           = C.sigev_notify_off
+-	SigevSignoOff            = C.sigev_signo_off
+-	SizeofSigevent           = C.sizeof_struct_sigevent
++	SigevNotifyOff          = C.sigev_notify_off
++	SigevSignoOff           = C.sigev_signo_off
++	SizeofSigevent          = C.sizeof_struct_sigevent
+ )
+ 
+ type Sigset C.sigset_t
+diff --git a/src/runtime/os_qnx.go b/src/runtime/os_qnx.go
+index f3c6f1f3..86115c0f 100644
+--- a/src/runtime/os_qnx.go
++++ b/src/runtime/os_qnx.go
+@@ -290,8 +290,6 @@ func setSignalstackSP(s *stackt, sp uintptr) {
+ 	s.ss_sp = sp
+ }
+ 
+-//go:nosplit
+-//go:nowritebarrierrec
+ // syscall_runtime_spawnSigmask returns the current M's signal mask, the
+ // mask syscall_runtime_AfterForkInChild restores in a forked child.
+ // syscall's posix_spawn path (spawn_qnx.go) gives it to the new process.
+@@ -301,6 +299,8 @@ func syscall_runtime_spawnSigmask() uint64 {
+ 	return uint64(getg().m.sigmask)
+ }
+ 
++//go:nosplit
++//go:nowritebarrierrec
+ func sigaddset(mask *sigset, i int) {
+ 	*mask |= 1 << (uint32(i) - 1)
+ }
+@@ -359,7 +359,6 @@ func setThreadCPUProfiler(hz int32) {
+ 	timer_settime(mp.profTimer, 0, &its, nil)
+ }
+ 
+-
+ //go:nosplit
+ func validSIGPROF(mp *m, c *sigctxt) bool {
+ 	return true
+diff --git a/src/syscall/types_qnx.go b/src/syscall/types_qnx.go
+index 4b88f7d8..86e76e73 100644
+--- a/src/syscall/types_qnx.go
++++ b/src/syscall/types_qnx.go
+@@ -172,12 +172,12 @@ const (
+ // Routing and interface messages (io-sock uses FreeBSD's formats)
+ 
+ const (
+-	SizeofIfMsghdr  = C.sizeof_struct_if_msghdr
+-	SizeofIfData    = C.sizeof_struct_if_data
+-	SizeofIfaMsghdr = C.sizeof_struct_ifa_msghdr
++	SizeofIfMsghdr   = C.sizeof_struct_if_msghdr
++	SizeofIfData     = C.sizeof_struct_if_data
++	SizeofIfaMsghdr  = C.sizeof_struct_ifa_msghdr
+ 	SizeofIfmaMsghdr = C.sizeof_struct_ifma_msghdr
+-	SizeofRtMsghdr  = C.sizeof_struct_rt_msghdr
+-	SizeofRtMetrics = C.sizeof_struct_rt_metrics
++	SizeofRtMsghdr   = C.sizeof_struct_rt_msghdr
++	SizeofRtMetrics  = C.sizeof_struct_rt_metrics
+ )
+ 
+ type IfMsghdr C.struct_if_msghdr
