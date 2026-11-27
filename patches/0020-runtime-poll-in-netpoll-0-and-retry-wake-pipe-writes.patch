@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Thu, 26 Nov 2026 12:31:26 +0900
-Subject: [PATCH 20/31] runtime: poll in netpoll(0) and retry wake-pipe writes
+Subject: [PATCH 20/34] runtime: poll in netpoll(0) and retry wake-pipe writes
  on qnx
 
 netpoll(0) returned nothing (inherited from aix), so with every P

@@ -9,14 +9,16 @@
 #   - go test -short -v for runtime, sync, time, os, syscall, os/exec
 #     (scripts/qnx-test.sh; SUMMARY.txt has one line per package with
 #     pass/skip/fail counts);
-#   - two more full os runs (os-run2.txt, os-run3.txt): os once failed
-#     intermittently, so one passing run is not enough;
+#   - two more full os runs (their result lines are appended to
+#     SUMMARY.txt as "run 2:" and "run 3:"): os once failed intermittently,
+#     so one passing run is not enough;
 #   - qnx/tests/dirstress for 30 s (dirstress.txt): directory listings
 #     under descriptor churn and SIGCHLD.
 #
 # The toolchain must be built first (scripts/build-go.sh). The gate's own
-# old logs are removed before the run (other files are kept), never after
-# it.
+# old logs are removed before the run (other files are kept). After the
+# run scripts/evidence-slim.sh keeps SUMMARY.txt, SKIPS.txt and the full
+# logs of the packages that did not pass.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
@@ -27,7 +29,7 @@ pkgs="runtime sync time os syscall os/exec"
 # single-test reruns, probes) are kept as evidence.
 mkdir -p "$ev"
 for p in $pkgs; do rm -f "$ev/${p//\//_}.txt"; done
-rm -f "$ev/SUMMARY.txt" "$ev/os-run2.txt" "$ev/os-run3.txt" "$ev/dirstress.txt"
+rm -f "$ev/SUMMARY.txt" "$ev/SKIPS.txt" "$ev/os-run2.txt" "$ev/os-run3.txt" "$ev/dirstress.txt"
 qnx_ssh 'rm -rf /data/tmp/qnx8go-test.* /data/var/dumper/*.core' || true
 
 QNX8GO_TEST_TIMEOUT=${QNX8GO_TEST_TIMEOUT:-10m} "$here/qnx-test.sh" -v -out "$ev" $pkgs | tee "$ev/SUMMARY.txt"
@@ -36,9 +38,11 @@ rc=${PIPESTATUS[0]}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 for n in 2 3; do
-	"$here/qnx-test.sh" -out "$tmp" os | sed "s/^/run $n: /"
-	[ "${PIPESTATUS[0]}" -eq 0 ] || rc=1
-	cp "$tmp/os.txt" "$ev/os-run$n.txt"
+	"$here/qnx-test.sh" -out "$tmp" os | sed "s/^/run $n: /" | tee -a "$ev/SUMMARY.txt"
+	if [ "${PIPESTATUS[0]}" -ne 0 ]; then
+		rc=1
+		cp "$tmp/os.txt" "$ev/os-run$n.txt"
+	fi
 done
 
 case "$QNX_ARCH" in
@@ -60,5 +64,6 @@ qnx8go_scrub "$ev/dirstress.txt"
 tail -2 "$ev/dirstress.txt"
 grep -q '^exit status: 0$' "$ev/dirstress.txt" || rc=1
 
+"$here/evidence-slim.sh" "$ev"
 echo "gate-m3 exit: $rc"
 exit $rc

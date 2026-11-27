@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Fri, 27 Nov 2026 09:40:38 +0900
+Subject: [PATCH 33/34] runtime: do not signal an M that has no thread ID on
+ qnx
+
+unminit clears m.procid when a thread is about to exit. On QNX
+pthread_kill with thread ID 0 does not fail with ESRCH: it signals the
+process, and an arbitrary thread takes the signal. A preemption request
+for an exiting M therefore interrupted some unrelated thread. Skip the
+call when the ID is 0.
+
+diff --git a/src/runtime/os_qnx.go b/src/runtime/os_qnx.go
+index 86115c0f..f01b6621 100644
+--- a/src/runtime/os_qnx.go
++++ b/src/runtime/os_qnx.go
+@@ -374,7 +374,13 @@ func raise(sig uint32) {
+ // signalM sends sig to the thread running mp. m.procid holds the
+ // thread's pthread_t (see minit).
+ func signalM(mp *m, sig int) {
+-	pthread_kill(pthread(mp.procid), uint32(sig))
++	// unminit clears procid when the thread is about to exit. On QNX
++	// pthread_kill with thread ID 0 does not fail: it signals the process,
++	// and some other thread takes the signal. Signal only a real thread; a
++	// thread that exits in between gives ESRCH, which is ignored.
++	if id := mp.procid; id != 0 {
++		pthread_kill(pthread(id), uint32(sig))
++	}
+ }
+ 
+ // sigPerThreadSyscall is only used on linux, so we assign a bogus signal

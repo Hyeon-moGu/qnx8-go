@@ -5,8 +5,9 @@
 # more facts about QNX 8.0 the port relies on (its leading comment states
 # them). It is built with qcc, run on the target with scripts/qnx-run.sh,
 # and its output saved to evidence/$QNX_ARCH/facts/NAME.txt. The Go
-# reproducer qnx/tests/spawnsem (posix_spawn child state, needs the built
-# toolchain) is run the same way. With no NAME, all of them are run.
+# reproducers qnx/tests/spawnsem (posix_spawn child state) and
+# qnx/tests/memreturn (heap memory returned to the system) need the built
+# toolchain and are run the same way. With no NAME, all of them are run.
 # Usage: scripts/facts-check.sh [NAME...]
 # Environment: QNX_ARCH, QNX_SDP, QNX8GO_WORK (see lib.sh)
 set -uo pipefail
@@ -25,7 +26,7 @@ case "$QNX_ARCH" in
 esac
 
 if [ $# -eq 0 ]; then
-	set -- $(cd "$src" && ls *.c | sed 's/\.c$//') spawnsem
+	set -- $(cd "$src" && ls *.c | sed 's/\.c$//') spawnsem memreturn
 fi
 
 header() {
@@ -55,8 +56,19 @@ for name in "$@"; do
 			echo "exit status: $?"
 		} > "$log"
 		qnx_ssh "rm -rf $rdir" || true
+	elif [ "$name" = memreturn ]; then
+		d=$QNX8GO_ROOT/qnx/tests/memreturn
+		(cd "$d" && GOOS=qnx GOARCH=$goarch CGO_ENABLED=0 GO111MODULE=off \
+			"$QNX8GO_GOROOT/bin/go" build -o "$tmp/memreturn" main.go) || { rc=1; continue; }
+		{
+			header "$name" "qnx/tests/memreturn/main.go"
+			echo "# checkout: $(cd "$QNX8GO_GOROOT" && git rev-parse --short HEAD)"
+			echo "\$ ./memreturn"
+			"$here/qnx-run.sh" "$tmp/memreturn" 2>&1
+			echo "exit status: $?"
+		} > "$log"
 	else
-		qcc -V"$variant" -o "$tmp/$name" "$src/$name.c" || { rc=1; continue; }
+		qcc -V"$variant" -o "$tmp/$name" "$src/$name.c" -lsocket || { rc=1; continue; }
 		{
 			header "$name" "qnx/tests/facts/$name.c"
 			echo "\$ ./$name"

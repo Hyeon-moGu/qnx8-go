@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Thu, 26 Nov 2026 13:26:07 +0900
-Subject: [PATCH 29/31] syscall: add qnx/arm64
+Subject: [PATCH 29/34] syscall: add qnx/arm64
 
 ztypes and zsyscall generated with scripts/gen-syscall.sh (types with
 -fsigned-char, as for linux/arm64). zerrors_qnx_arm64.go is a

@@ -1,6 +1,14 @@
-ok         runtime (23s) [pass 384 skip 122 fail 0]
-ok         sync (5s) [pass 53 skip 0 fail 0]
-ok         time (9s) [pass 181 skip 3 fail 0]
-ok         os (36s) [pass 241 skip 27 fail 0]
-ok         syscall (8s) [pass 21 skip 3 fail 0]
+# go test -short on QNX, one line per package (scripts/qnx-test.sh); [pass skip fail] count top-level tests
+# first log: 2026-11-27T02:19:44Z, last log: 2026-11-27T02:20:42Z
+# upstream: go1.27.4, checkout 0e0de1c2
+# target: QNX qnx8go 8.0.0 2026/10/30-09:10:05EDT x86pc x86_64
+# test binary args: -test.short -test.timeout=10m -test.paniconexit0 -test.v
+# full logs are kept for packages that did not pass; skipped tests are listed in SKIPS.txt
+ok         runtime (16s) [pass 384 skip 122 fail 0]
+ok         sync (4s) [pass 53 skip 0 fail 0]
+ok         time (10s) [pass 181 skip 3 fail 0]
+ok         os (25s) [pass 241 skip 27 fail 0]
+ok         syscall (3s) [pass 21 skip 3 fail 0]
 ok         os/exec (7s) [pass 39 skip 3 fail 0]
+run 2: ok         os (25s)
+run 3: ok         os (28s)
