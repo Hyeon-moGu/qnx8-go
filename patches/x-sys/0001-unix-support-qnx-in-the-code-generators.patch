@@ -1,0 +1,552 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Mon, 30 Nov 2026 08:28:44 +0900
+Subject: [PATCH 1/4] unix: support qnx in the code generators
+
+QNX OS 8.0 (GOOS=qnx) offers no system call table to programs: the C
+library is its programming interface, as on darwin and openbsd. Teach
+the generators to produce the qnx files from the QNX SDP 8.0 headers:
+
+- mkall.sh: qnx/amd64 and qnx/arm64 entries. QNX is always
+  cross-compiled: CC is the SDP compiler, GORUN runs the mkerrors.sh
+  helper on a QNX target, and the Go generators run on the host with
+  the target in GOOS_TARGET and GOARCH_TARGET (the mkpost command is
+  now a variable for that). arm64 types are generated with
+  -fsigned-char, as for the other arm64 systems: char is unsigned on
+  QNX aarch64.
+- mkerrors.sh: includes_QNX. QNX has no <sys/signal.h>. Its <errno.h>
+  defines ENOERROR (-1) and EKCALLRESTART (-2) for internal use; they
+  are not errors and are left out. Its <sys/ioctl.h> still names sgtty
+  and termio ioctls whose argument structures it does not declare.
+  Its ioctl macros have type int, so request codes with the high bit
+  set are printed as unsigned 32-bit values, as on the other systems
+  and in package syscall.
+- mksyscall.go: -qnx binds the BSD socket functions and sysctl,
+  sysctlbyname and sysctlnametomib to libsocket.so.4, where QNX has
+  them, and everything else to libc.so.6 (nm -D of the SDP libraries).
+  It uses the runtime's X variants, which test all 64 bits of the
+  result for -1, for functions with an int64 or uintptr result
+  (lseek, mmap); package syscall does the same on qnx.
+- mkpost.go: st_mtim, st_atim and st_ctim of QNX's struct stat are
+  struct timespec members of unions, which cgo flattens to an int64
+  and padding; restore them as Timespec.
+- types_qnx.go: the cgo -godefs input.
+
+diff --git a/unix/mkall.sh b/unix/mkall.sh
+index f6ddee1..3d7ba76 100755
+--- a/unix/mkall.sh
++++ b/unix/mkall.sh
+@@ -18,6 +18,7 @@ zsysctl="zsysctl_$GOOSARCH.go"
+ mksysnum=
+ mktypes=
+ mkasm=
++mkpost="go run mkpost.go"
+ run="sh"
+ cmd=""
+ 
+@@ -201,6 +202,26 @@ openbsd_riscv64)
+ 	# API consistent across platforms.
+ 	mktypes="GOARCH=$GOARCH go tool cgo -godefs -- -fsigned-char"
+ 	;;
++qnx_amd64 | qnx_arm64)
++	# QNX is always cross-compiled. CC must be the QNX SDP compiler
++	# (ntox86_64-gcc, ntoaarch64-gcc), and GORUN a command that runs a
++	# program on a QNX target (mkerrors.sh gets the error and signal
++	# texts from QNX's own strerror and strsignal). The generators run
++	# on the host, so they are given the target in GOOS_TARGET and
++	# GOARCH_TARGET.
++	host="GOOS= GOARCH= GOOS_TARGET=$GOOS GOARCH_TARGET=$GOARCH"
++	mkasm="$host go run mkasm.go"
++	mkpost="$host go run mkpost.go"
++	mksyscall="$host go run mksyscall.go -qnx -libc"
++	if [ "$GOARCH" = arm64 ]; then
++		# Let the type of C char be signed for making the bare syscall
++		# API consistent across platforms.
++		mktypes="GOARCH=$GOARCH go tool cgo -godefs -- -fsigned-char"
++	else
++		mkerrors="$mkerrors -m64"
++		mktypes="GOARCH=$GOARCH go tool cgo -godefs"
++	fi
++	;;
+ solaris_amd64)
+ 	mksyscall="go run mksyscall_solaris.go"
+ 	mkerrors="$mkerrors -m64"
+@@ -245,6 +266,6 @@ esac
+ 	esac
+ 	if [ -n "$mksysctl" ]; then echo "$mksysctl |gofmt >$zsysctl"; fi
+ 	if [ -n "$mksysnum" ]; then echo "$mksysnum |gofmt >zsysnum_$GOOSARCH.go"; fi
+-	if [ -n "$mktypes" ]; then echo "$mktypes types_$GOOS.go | go run mkpost.go > ztypes_$GOOSARCH.go"; fi
++	if [ -n "$mktypes" ]; then echo "$mktypes types_$GOOS.go | $mkpost > ztypes_$GOOSARCH.go"; fi
+ 	if [ -n "$mkasm" ]; then echo "$mkasm $GOOS $GOARCH"; fi
+ ) | $run
+diff --git a/unix/mkerrors.sh b/unix/mkerrors.sh
+index fa74cfe..de42df7 100755
+--- a/unix/mkerrors.sh
++++ b/unix/mkerrors.sh
+@@ -35,6 +35,12 @@ if [[ "$GOOS" = "solaris" ]]; then
+ fi
+ 
+ uname=$(uname)
++if [[ "$GOOS" = "qnx" ]]; then
++	# QNX is always cross-compiled: CC is the QNX SDP compiler (for example
++	# ntox86_64-gcc), which uses the SDP headers, and GORUN runs the
++	# generated program on a QNX target.
++	uname=QNX
++fi
+ 
+ includes_AIX='
+ #include <net/if.h>
+@@ -429,6 +435,34 @@ includes_OpenBSD='
+ #define WALTSIG			0x4
+ '
+ 
++includes_QNX='
++#include <sys/types.h>
++#include <sys/param.h>
++#include <sys/file.h>
++#include <sys/ioctl.h>
++#include <sys/mman.h>
++#include <sys/resource.h>
++#include <sys/select.h>
++#include <sys/socket.h>
++#include <sys/sockio.h>
++#include <sys/stat.h>
++#include <sys/sysctl.h>
++#include <sys/un.h>
++#include <sys/wait.h>
++#include <dirent.h>
++#include <fcntl.h>
++#include <termios.h>
++#include <unistd.h>
++#include <net/bpf.h>
++#include <net/if.h>
++#include <net/if_types.h>
++#include <net/route.h>
++#include <netinet/in.h>
++#include <netinet/icmp6.h>
++#include <netinet/ip.h>
++#include <netinet/tcp.h>
++'
++
+ includes_SunOS='
+ #include <limits.h>
+ #include <sys/types.h>
+@@ -470,6 +504,16 @@ includes='
+ #include <sys/resource.h>
+ #include <time.h>
+ '
++
++if [[ "$uname" = "QNX" ]]; then
++	# QNX has no <sys/signal.h>; <signal.h> is enough.
++	includes=${includes//'#include <sys/signal.h>'/}
++fi
++
++# Error names that are not errors returned to programs: QNX's <errno.h>
++# defines ENOERROR (-1) and EKCALLRESTART (-2) for internal use.
++internal_errors='^(ENOERROR|EKCALLRESTART)$'
++
+ ccflags="$@"
+ 
+ # Write go tool cgo -godefs input.
+@@ -477,7 +521,7 @@ ccflags="$@"
+ 	echo package unix
+ 	echo
+ 	echo '/*'
+-	indirect="includes_$(uname)"
++	indirect="includes_$uname"
+ 	echo "${!indirect} $includes"
+ 	echo '*/'
+ 	echo 'import "C"'
+@@ -495,6 +539,10 @@ ccflags="$@"
+ 		$2 ~ /^(SIGEV_|SIGSTKSZ|SIGRT(MIN|MAX))/ {next}
+ 		$2 ~ /^(SCM_SRCRT)$/ {next}
+ 		$2 ~ /^(MAP_FAILED)$/ {next}
++		$2 ~ /^(ENOERROR|EKCALLRESTART)$/ {next}
++		# QNX <sys/ioctl.h> still names old ioctls (sgtty, termio) whose argument structures
++		# it no longer declares; cgo cannot evaluate them.
++		$2 ~ /^(SIOCGETSGCNT|SIOCGETVIFCNT|TIOC(GETC|GETP|GLTC|SETC|SETN|SETP|SLTC)|TC(GETA|SETA|SETAF|SETAW))$/ {next}
+ 		$2 ~ /^ELF_.*$/ {next}# <asm/elf.h> contains ELF_ARCH, etc.
+ 
+ 		$2 ~ /^EXTATTR_NAMESPACE_NAMES/ ||
+@@ -670,6 +718,7 @@ ccflags="$@"
+ errors=$(
+ 	echo '#include <errno.h>' | $CC -x c - -E -dM $ccflags |
+ 	awk '$1=="#define" && $2 ~ /^E[A-Z0-9_]+$/ { print $2 }' |
++	grep -E -v "$internal_errors" |
+ 	sort
+ )
+ 
+@@ -683,7 +732,9 @@ signals=$(
+ 
+ # Again, writing regexps to a file.
+ echo '#include <errno.h>' | $CC -x c - -E -dM $ccflags |
+-	awk '$1=="#define" && $2 ~ /^E[A-Z0-9_]+$/ { print "^\t" $2 "[ \t]*=" }' |
++	awk '$1=="#define" && $2 ~ /^E[A-Z0-9_]+$/ { print $2 }' |
++	grep -E -v "$internal_errors" |
++	awk '{ print "^\t" $1 "[ \t]*=" }' |
+ 	sort >_error.grep
+ echo '#include <signal.h>' | $CC -x c - -E -dM $ccflags |
+ 	awk '$1=="#define" && $2 ~ /^SIG[A-Z0-9]+$/ { print "^\t" $2 "[ \t]*=" }' |
+@@ -696,6 +747,12 @@ echo
+ echo "//go:build ${GOARCH} && ${GOOS}"
+ echo
+ go tool cgo -godefs -- "$@" _const.go >_error.out
++if [[ "$uname" = "QNX" ]]; then
++	# QNX's ioctl macros yield (signed) int: print request codes with the
++	# high bit set as unsigned 32-bit values, as on the other systems and
++	# in package syscall.
++	perl -pi -e 's/^(\t(?:TIOC|SIOC|FIO|BIOC|DIOC|TC(?:GET|SET|FLSH|SBRK|XONC))\w*\s*=\s*)-0x([0-9a-f]+)$/$1 . sprintf("0x%x", 2**32 - hex($2))/e' _error.out
++fi
+ cat _error.out | grep -vf _error.grep | grep -vf _signal.grep
+ echo
+ echo '// Errors'
+diff --git a/unix/mkpost.go b/unix/mkpost.go
+index 5aa20c6..8a53106 100644
+--- a/unix/mkpost.go
++++ b/unix/mkpost.go
+@@ -100,6 +100,14 @@ func main() {
+ 		})
+ 	}
+ 
++	if goos == "qnx" {
++		// In struct stat, st_mtim, st_atim and st_ctim are struct
++		// timespec members of unions, which cgo flattens to an int64
++		// and padding. Restore them as Timespec.
++		statTimeUnion := regexp.MustCompile(`(?m)^([\t ]+)(M|A|C)time([\t ]+)int64\n[\t ]+Pad_cgo_\d+[\t ]+\[8\]byte\n`)
++		b = statTimeUnion.ReplaceAll(b, []byte("${1}${2}tim${3}Timespec\n"))
++	}
++
+ 	if goos == "solaris" {
+ 		// Convert *int8 to *byte in Iovec.Base like on every other platform.
+ 		convertIovecBase := regexp.MustCompile(`Base\s+\*int8`)
+diff --git a/unix/mksyscall.go b/unix/mksyscall.go
+index 53d2c66..2c2808e 100644
+--- a/unix/mksyscall.go
++++ b/unix/mksyscall.go
+@@ -40,6 +40,7 @@ var (
+ 	openbsd   = flag.Bool("openbsd", false, "openbsd")
+ 	netbsd    = flag.Bool("netbsd", false, "netbsd")
+ 	dragonfly = flag.Bool("dragonfly", false, "dragonfly")
++	qnx       = flag.Bool("qnx", false, "qnx")
+ 	arm       = flag.Bool("arm", false, "arm") // 64-bit value should use (even, odd)-pair
+ 	tags      = flag.String("tags", "", "build tags")
+ 	filename  = flag.String("output", "", "output file name (standard output if omitted)")
+@@ -47,6 +48,35 @@ var (
+ 	libcPath = "libc.so"
+ )
+ 
++// On QNX the C library is libc.so.6, and the BSD socket API (and sysctl,
++// which belongs to the io-sock network stack) is in libsocket.so.4.
++const (
++	qnxLibcPath   = "libc.so.6"
++	qnxSocketPath = "libsocket.so.4"
++)
++
++var qnxSocketFuncs = map[string]bool{
++	"accept":          true,
++	"accept4":         true,
++	"bind":            true,
++	"connect":         true,
++	"getpeername":     true,
++	"getsockname":     true,
++	"getsockopt":      true,
++	"listen":          true,
++	"recvfrom":        true,
++	"recvmsg":         true,
++	"sendmsg":         true,
++	"sendto":          true,
++	"setsockopt":      true,
++	"shutdown":        true,
++	"socket":          true,
++	"socketpair":      true,
++	"sysctl":          true,
++	"sysctlbyname":    true,
++	"sysctlnametomib": true,
++}
++
+ var (
+ 	regexpComma          = regexp.MustCompile(`\s*,\s*`)
+ 	regexpParamKV        = regexp.MustCompile(`^(\S*) (\S*)$`)
+@@ -307,6 +337,25 @@ func main() {
+ 						sysname = "sysctl"
+ 					}
+ 				}
++				if *qnx && len(out) > 0 {
++					// The runtime's X variants test the whole 64-bit
++					// result for -1; the others only its low 32 bits.
++					// Use them for functions with a 64-bit result
++					// (lseek, mmap), as package syscall does on qnx.
++					if p := parseParam(out[0]); p.Type == "int64" || p.Type == "uintptr" {
++						switch asm {
++						case "syscall_syscall", "syscall_syscall6", "syscall_rawSyscall6":
++							asm += "X"
++						case "syscall_rawSyscall":
++							// There is no 3-argument raw X variant.
++							asm = "syscall_rawSyscall6X"
++							args = append(args, "0", "0", "0")
++						default:
++							fmt.Fprintf(os.Stderr, "%s:%s: no %sX on qnx\n", path, funct, asm)
++							os.Exit(1)
++						}
++					}
++				}
+ 				libcFn = sysname
+ 				sysname = "libc_" + sysname + "_trampoline_addr"
+ 			}
+@@ -385,7 +434,14 @@ func main() {
+ 				text += fmt.Sprintf("var libc_%s_trampoline_addr uintptr\n\n", libcFn)
+ 				// Assembly trampoline calls the libc_* function, which this magic
+ 				// redirects to use the function from libSystem.
+-				text += fmt.Sprintf("//go:cgo_import_dynamic libc_%s %s %q\n", libcFn, libcFn, libcPath)
++				lib := libcPath
++				if *qnx {
++					lib = qnxLibcPath
++					if qnxSocketFuncs[libcFn] {
++						lib = qnxSocketPath
++					}
++				}
++				text += fmt.Sprintf("//go:cgo_import_dynamic libc_%s %s %q\n", libcFn, libcFn, lib)
+ 				text += "\n"
+ 			}
+ 		}
+diff --git a/unix/types_qnx.go b/unix/types_qnx.go
+new file mode 100644
+index 0000000..2102643
+--- /dev/null
++++ b/unix/types_qnx.go
+@@ -0,0 +1,235 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++//go:build ignore
++
++/*
++Input to cgo -godefs.  See README.md
++
++The headers are those of the QNX Software Development Platform 8.0, and the
++compiler is the SDP's gcc (for example ntox86_64-gcc). QNX's socket layer
++(io-sock) is derived from FreeBSD, so the socket structures are BSD-style
++(sockaddr has sa_len); everything else is QNX's own.
++*/
++
++// +godefs map struct_in_addr [4]byte /* in_addr */
++// +godefs map struct_in6_addr [16]byte /* in6_addr */
++
++package unix
++
++/*
++#include <dirent.h>
++#include <fcntl.h>
++#include <poll.h>
++#include <signal.h>
++#include <termios.h>
++#include <stdio.h>
++#include <unistd.h>
++#include <sys/types.h>
++#include <sys/ioctl.h>
++#include <sys/mman.h>
++#include <sys/resource.h>
++#include <sys/select.h>
++#include <sys/socket.h>
++#include <sys/stat.h>
++#include <sys/statvfs.h>
++#include <sys/time.h>
++#include <sys/uio.h>
++#include <sys/un.h>
++#include <sys/utsname.h>
++#include <sys/wait.h>
++#include <net/if.h>
++#include <net/if_dl.h>
++#include <net/route.h>
++#include <netinet/in.h>
++#include <netinet/icmp6.h>
++#include <netinet/tcp.h>
++
++enum {
++	sizeofPtr = sizeof(void*),
++};
++
++union sockaddr_all {
++	struct sockaddr s1;	// this one gets used for fields
++	struct sockaddr_in s2;	// these pad it out
++	struct sockaddr_in6 s3;
++	struct sockaddr_un s4;
++	struct sockaddr_dl s5;
++};
++
++struct sockaddr_any {
++	struct sockaddr addr;
++	char pad[sizeof(union sockaddr_all) - sizeof(struct sockaddr)];
++};
++
++*/
++import "C"
++
++// Machine characteristics
++
++const (
++	SizeofPtr      = C.sizeofPtr
++	SizeofShort    = C.sizeof_short
++	SizeofInt      = C.sizeof_int
++	SizeofLong     = C.sizeof_long
++	SizeofLongLong = C.sizeof_longlong
++)
++
++// Basic types
++
++type (
++	_C_short     C.short
++	_C_int       C.int
++	_C_long      C.long
++	_C_long_long C.longlong
++)
++
++// Time
++
++type Timespec C.struct_timespec
++
++type Timeval C.struct_timeval
++
++// Processes
++
++type Rusage C.struct_rusage
++
++type Rlimit C.struct_rlimit
++
++type _Gid_t C.gid_t
++
++// Files
++
++type Stat_t C.struct_stat
++
++type Statvfs_t C.struct_statvfs
++
++type Flock_t C.struct_flock
++
++type Dirent C.struct_dirent
++
++// File system limits
++
++const (
++	PathMax = C.PATH_MAX
++)
++
++// Sockets
++
++type RawSockaddrInet4 C.struct_sockaddr_in
++
++type RawSockaddrInet6 C.struct_sockaddr_in6
++
++type RawSockaddrUnix C.struct_sockaddr_un
++
++type RawSockaddrDatalink C.struct_sockaddr_dl
++
++type RawSockaddr C.struct_sockaddr
++
++type RawSockaddrAny C.struct_sockaddr_any
++
++type _Socklen C.socklen_t
++
++type Linger C.struct_linger
++
++type Iovec C.struct_iovec
++
++type IPMreq C.struct_ip_mreq
++
++type IPv6Mreq C.struct_ipv6_mreq
++
++type Msghdr C.struct_msghdr
++
++type Cmsghdr C.struct_cmsghdr
++
++type Inet6Pktinfo C.struct_in6_pktinfo
++
++type IPv6MTUInfo C.struct_ip6_mtuinfo
++
++type ICMPv6Filter C.struct_icmp6_filter
++
++const (
++	SizeofSockaddrInet4    = C.sizeof_struct_sockaddr_in
++	SizeofSockaddrInet6    = C.sizeof_struct_sockaddr_in6
++	SizeofSockaddrAny      = C.sizeof_struct_sockaddr_any
++	SizeofSockaddrUnix     = C.sizeof_struct_sockaddr_un
++	SizeofSockaddrDatalink = C.sizeof_struct_sockaddr_dl
++	SizeofLinger           = C.sizeof_struct_linger
++	SizeofIovec            = C.sizeof_struct_iovec
++	SizeofIPMreq           = C.sizeof_struct_ip_mreq
++	SizeofIPv6Mreq         = C.sizeof_struct_ipv6_mreq
++	SizeofMsghdr           = C.sizeof_struct_msghdr
++	SizeofCmsghdr          = C.sizeof_struct_cmsghdr
++	SizeofInet6Pktinfo     = C.sizeof_struct_in6_pktinfo
++	SizeofIPv6MTUInfo      = C.sizeof_struct_ip6_mtuinfo
++	SizeofICMPv6Filter     = C.sizeof_struct_icmp6_filter
++)
++
++// Select
++
++type FdSet C.fd_set
++
++// Routing and interface messages (io-sock uses FreeBSD's formats)
++
++const (
++	SizeofIfMsghdr   = C.sizeof_struct_if_msghdr
++	SizeofIfData     = C.sizeof_struct_if_data
++	SizeofIfaMsghdr  = C.sizeof_struct_ifa_msghdr
++	SizeofIfmaMsghdr = C.sizeof_struct_ifma_msghdr
++	SizeofRtMsghdr   = C.sizeof_struct_rt_msghdr
++	SizeofRtMetrics  = C.sizeof_struct_rt_metrics
++)
++
++type IfMsghdr C.struct_if_msghdr
++
++type IfData C.struct_if_data
++
++type IfaMsghdr C.struct_ifa_msghdr
++
++type IfmaMsghdr C.struct_ifma_msghdr
++
++type RtMsghdr C.struct_rt_msghdr
++
++type RtMetrics C.struct_rt_metrics
++
++// Terminal handling
++
++type Termios C.struct_termios
++
++type Winsize C.struct_winsize
++
++// fchmodat-like syscalls.
++
++const (
++	AT_FDCWD            = C.AT_FDCWD
++	AT_EACCESS          = C.AT_EACCESS
++	AT_SYMLINK_NOFOLLOW = C.AT_SYMLINK_NOFOLLOW
++	AT_SYMLINK_FOLLOW   = C.AT_SYMLINK_FOLLOW
++	AT_REMOVEDIR        = C.AT_REMOVEDIR
++)
++
++// poll
++
++type PollFd C.struct_pollfd
++
++const (
++	POLLERR    = C.POLLERR
++	POLLHUP    = C.POLLHUP
++	POLLIN     = C.POLLIN
++	POLLNVAL   = C.POLLNVAL
++	POLLOUT    = C.POLLOUT
++	POLLPRI    = C.POLLPRI
++	POLLRDBAND = C.POLLRDBAND
++	POLLRDNORM = C.POLLRDNORM
++	POLLWRBAND = C.POLLWRBAND
++	POLLWRNORM = C.POLLWRNORM
++)
++
++// Signal Sets
++
++type Sigset_t C.sigset_t
++
++// Uname
++
++type Utsname C.struct_utsname

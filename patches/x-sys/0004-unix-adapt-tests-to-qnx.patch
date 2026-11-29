@@ -1,0 +1,597 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Mon, 30 Nov 2026 08:28:47 +0900
+Subject: [PATCH 4/4] unix: adapt tests to qnx
+
+Run the portable tests on qnx: dirent_test.go, example_exec_test.go,
+example_flock_test.go, fdset_test.go, mmap_unix_test.go, pipe2_test.go,
+syscall_test.go, syscall_unix_test.go, timestruct_test.go and
+syscall_internal_bsd_test.go (QNX's sockaddrs follow the BSD layout).
+
+TestMmap called Madvise, which QNX does not have (no madvise in libc,
+no MADV_* in <sys/mman.h>); the call moves to a helper that is a no-op
+on qnx, so the rest of the test still runs there.
+
+Not run on qnx, because they test functions QNX does not have:
+dup3_test.go (Dup3), getdirentries_test.go (Getdirentries),
+getfsstat_test.go (Getfsstat), readv_unix_test.go (Preadv and Pwritev;
+Readv and Writev are tested in syscall_qnx_test.go), sendfile_test.go
+(Sendfile), syscall_bsd_test.go (kern.proc and kern.maxproc, which
+io-sock's sysctl tree does not have, SysctlClockinfo, SysctlTimeval),
+sysvshm_unix_test.go (System V shared memory), xattr_test.go
+(extended attributes).
+
+syscall_qnx_test.go tests what is QNX-specific: Sysctl through
+sysctlnametomib, Readv and Writev, termios through both TIOCGETA and
+TCGETS on a pseudo terminal, Statvfs and Fstatvfs, the O_DIRECTORY
+upgrade of Open and Openat, Getcwd, the System V WaitStatus, Accept4,
+Flock, Futimes, ClockGettime and Ppoll.
+
+diff --git a/unix/dirent_test.go b/unix/dirent_test.go
+index ce80488..a385923 100644
+--- a/unix/dirent_test.go
++++ b/unix/dirent_test.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris || zos
++//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris || zos
+ 
+ package unix_test
+ 
+diff --git a/unix/example_exec_test.go b/unix/example_exec_test.go
+index 660e0f2..f043230 100644
+--- a/unix/example_exec_test.go
++++ b/unix/example_exec_test.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris
++//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris
+ 
+ package unix_test
+ 
+diff --git a/unix/example_flock_test.go b/unix/example_flock_test.go
+index 20cbe6d..2226ea5 100644
+--- a/unix/example_flock_test.go
++++ b/unix/example_flock_test.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris
++//go:build darwin || dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris
+ 
+ package unix_test
+ 
+diff --git a/unix/fdset_test.go b/unix/fdset_test.go
+index 7d08f69..5f4679b 100644
+--- a/unix/fdset_test.go
++++ b/unix/fdset_test.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris
++//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris
+ 
+ package unix_test
+ 
+diff --git a/unix/mmap_madvise_test.go b/unix/mmap_madvise_test.go
+new file mode 100644
+index 0000000..e3993b8
+--- /dev/null
++++ b/unix/mmap_madvise_test.go
+@@ -0,0 +1,15 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris
++
++package unix_test
++
++import "golang.org/x/sys/unix"
++
++// madviseDontNeed is Madvise(b, MADV_DONTNEED) for TestMmap, on the
++// systems that have madvise (QNX has not; see syscall_qnx_test.go).
++func madviseDontNeed(b []byte) error {
++	return unix.Madvise(b, unix.MADV_DONTNEED)
++}
+diff --git a/unix/mmap_unix_test.go b/unix/mmap_unix_test.go
+index d5f4db0..e7cc332 100644
+--- a/unix/mmap_unix_test.go
++++ b/unix/mmap_unix_test.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris
++//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris
+ 
+ package unix_test
+ 
+@@ -42,7 +42,7 @@ func TestMmap(t *testing.T) {
+ 		}
+ 	}
+ 
+-	if err := unix.Madvise(b, unix.MADV_DONTNEED); err != nil {
++	if err := madviseDontNeed(b); err != nil {
+ 		t.Fatalf("Madvise: %v", err)
+ 	}
+ 	if err := unix.Munmap(b); err != nil {
+diff --git a/unix/pipe2_test.go b/unix/pipe2_test.go
+index 74a43f0..8bf83de 100644
+--- a/unix/pipe2_test.go
++++ b/unix/pipe2_test.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build dragonfly || freebsd || linux || netbsd || openbsd || solaris
++//go:build dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris
+ 
+ package unix_test
+ 
+diff --git a/unix/syscall_internal_bsd_test.go b/unix/syscall_internal_bsd_test.go
+index 7d07b5e..922d98f 100644
+--- a/unix/syscall_internal_bsd_test.go
++++ b/unix/syscall_internal_bsd_test.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || netbsd || openbsd
++//go:build darwin || dragonfly || freebsd || netbsd || openbsd || qnx
+ 
+ package unix
+ 
+diff --git a/unix/syscall_qnx_test.go b/unix/syscall_qnx_test.go
+new file mode 100644
+index 0000000..d222415
+--- /dev/null
++++ b/unix/syscall_qnx_test.go
+@@ -0,0 +1,402 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++//go:build qnx
++
++package unix_test
++
++import (
++	"bytes"
++	"fmt"
++	"net"
++	"os"
++	"path/filepath"
++	"syscall"
++	"testing"
++	"time"
++
++	"golang.org/x/sys/unix"
++)
++
++// madviseDontNeed does nothing: QNX has no madvise (libc exports no such
++// function and <sys/mman.h> defines no MADV_* advice, only
++// posix_madvise), so TestMmap cannot exercise Madvise on QNX.
++func madviseDontNeed(b []byte) error {
++	return nil
++}
++
++func TestSysctlQNX(t *testing.T) {
++	// The sysctl tree is io-sock's, which is derived from FreeBSD.
++	n, err := unix.SysctlUint32("kern.ipc.somaxconn")
++	if err != nil {
++		t.Fatalf("SysctlUint32(kern.ipc.somaxconn): %v", err)
++	}
++	if n == 0 {
++		t.Errorf("kern.ipc.somaxconn is 0")
++	}
++	s, err := unix.Sysctl("kern.osrelease")
++	if err != nil {
++		t.Fatalf("Sysctl(kern.osrelease): %v", err)
++	}
++	if s == "" || bytes.IndexByte([]byte(s), 0) >= 0 {
++		t.Errorf("Sysctl(kern.osrelease) = %q", s)
++	}
++	t.Logf("kern.ipc.somaxconn = %d, kern.osrelease = %q", n, s)
++	if _, err := unix.Sysctl("kern.no.such.name"); err != unix.ENOENT {
++		t.Errorf("Sysctl(kern.no.such.name): got %v, want ENOENT", err)
++	}
++}
++
++func TestReadvWritevQNX(t *testing.T) {
++	var p [2]int
++	if err := unix.Pipe(p[:]); err != nil {
++		t.Fatal(err)
++	}
++	defer unix.Close(p[0])
++	defer unix.Close(p[1])
++
++	n, err := unix.Writev(p[1], [][]byte{[]byte("hello, "), nil, []byte("world")})
++	if err != nil || n != 12 {
++		t.Fatalf("Writev: %d, %v", n, err)
++	}
++	a, b := make([]byte, 5), make([]byte, 10)
++	n, err = unix.Readv(p[0], [][]byte{a, b})
++	if err != nil || n != 12 {
++		t.Fatalf("Readv: %d, %v", n, err)
++	}
++	if got := string(a) + string(b[:n-len(a)]); got != "hello, world" {
++		t.Errorf("Readv read %q", got)
++	}
++}
++
++// openPty opens a free BSD-style pseudo terminal pair: QNX's devc-pty
++// provides /dev/ptypN (master) and /dev/ttypN (slave).
++func openPty(t *testing.T) (master, slave int) {
++	for i := 0; i < 16; i++ {
++		m, err := unix.Open(fmt.Sprintf("/dev/ptyp%x", i), unix.O_RDWR|unix.O_NOCTTY, 0)
++		if err != nil {
++			continue
++		}
++		s, err := unix.Open(fmt.Sprintf("/dev/ttyp%x", i), unix.O_RDWR|unix.O_NOCTTY, 0)
++		if err != nil {
++			unix.Close(m)
++			continue
++		}
++		return m, s
++	}
++	t.Skip("no free pseudo terminal")
++	return -1, -1
++}
++
++func TestTermiosQNX(t *testing.T) {
++	m, s := openPty(t)
++	defer unix.Close(m)
++	defer unix.Close(s)
++
++	// <sys/ioctl.h> defines both the BSD (TIOCGETA) and the System V
++	// (TCGETS) names; x/term and go-isatty use one or the other.
++	t1, err := unix.IoctlGetTermios(s, unix.TIOCGETA)
++	if err != nil {
++		t.Fatalf("IoctlGetTermios(TIOCGETA): %v", err)
++	}
++	t2, err := unix.IoctlGetTermios(s, unix.TCGETS)
++	if err != nil {
++		t.Fatalf("IoctlGetTermios(TCGETS): %v", err)
++	}
++	if *t1 != *t2 {
++		t.Errorf("TIOCGETA and TCGETS disagree:\n%+v\n%+v", t1, t2)
++	}
++
++	t1.Lflag ^= unix.ECHO
++	if err := unix.IoctlSetTermios(s, unix.TIOCSETA, t1); err != nil {
++		t.Fatalf("IoctlSetTermios(TIOCSETA): %v", err)
++	}
++	t3, err := unix.IoctlGetTermios(s, unix.TCGETS)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if t3.Lflag != t1.Lflag {
++		t.Errorf("after TIOCSETA: Lflag %#x, want %#x", t3.Lflag, t1.Lflag)
++	}
++	t3.Lflag ^= unix.ECHO
++	if err := unix.IoctlSetTermios(s, unix.TCSETS, t3); err != nil {
++		t.Fatalf("IoctlSetTermios(TCSETS): %v", err)
++	}
++
++	want := unix.Winsize{Row: 24, Col: 80}
++	if err := unix.IoctlSetWinsize(m, unix.TIOCSWINSZ, &want); err != nil {
++		t.Fatalf("IoctlSetWinsize: %v", err)
++	}
++	ws, err := unix.IoctlGetWinsize(s, unix.TIOCGWINSZ)
++	if err != nil {
++		t.Fatalf("IoctlGetWinsize: %v", err)
++	}
++	if *ws != want {
++		t.Errorf("IoctlGetWinsize: %+v, want %+v", *ws, want)
++	}
++
++	var p [2]int
++	if err := unix.Pipe(p[:]); err != nil {
++		t.Fatal(err)
++	}
++	defer unix.Close(p[0])
++	defer unix.Close(p[1])
++	if _, err := unix.IoctlGetTermios(p[0], unix.TIOCGETA); err != unix.ENOTTY {
++		t.Errorf("IoctlGetTermios on a pipe: got %v, want ENOTTY", err)
++	}
++}
++
++func TestStatvfsQNX(t *testing.T) {
++	dir := t.TempDir()
++	f, err := os.Create(filepath.Join(dir, "f"))
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer f.Close()
++
++	var s1, s2 unix.Statvfs_t
++	if err := unix.Statvfs(dir, &s1); err != nil {
++		t.Fatalf("Statvfs: %v", err)
++	}
++	if err := unix.Fstatvfs(int(f.Fd()), &s2); err != nil {
++		t.Fatalf("Fstatvfs: %v", err)
++	}
++	if s1.Bsize == 0 || s1.Blocks == 0 || s1.Namemax == 0 {
++		t.Errorf("Statvfs(%s): %+v", dir, s1)
++	}
++	if s1.Fsid != s2.Fsid || s1.Basetype != s2.Basetype {
++		t.Errorf("Statvfs and Fstatvfs disagree: %+v, %+v", s1, s2)
++	}
++	t.Logf("%s: type %s, %d blocks of %d bytes", dir, int8String(s1.Basetype[:]), s1.Blocks, s1.Frsize)
++}
++
++func int8String(s []int8) string {
++	b := make([]byte, 0, len(s))
++	for _, c := range s {
++		if c == 0 {
++			break
++		}
++		b = append(b, byte(c))
++	}
++	return string(b)
++}
++
++// On QNX the *at functions reject a directory descriptor opened without
++// O_DIRECTORY; Open gives one with O_DIRECTORY when a read-only open lands
++// on a directory.
++func TestOpenDirectoryQNX(t *testing.T) {
++	dir := t.TempDir()
++	if err := os.WriteFile(filepath.Join(dir, "f"), []byte("data"), 0o644); err != nil {
++		t.Fatal(err)
++	}
++	for _, flags := range []int{unix.O_RDONLY, unix.O_RDONLY | unix.O_DIRECTORY} {
++		dfd, err := unix.Open(dir, flags|unix.O_CLOEXEC, 0)
++		if err != nil {
++			t.Fatalf("Open(%#x): %v", flags, err)
++		}
++		fd, err := unix.Openat(dfd, "f", unix.O_RDONLY|unix.O_CLOEXEC, 0)
++		if err != nil {
++			t.Errorf("Openat on a descriptor from Open(%#x): %v", flags, err)
++		} else {
++			unix.Close(fd)
++		}
++		// The upgraded descriptor keeps O_CLOEXEC.
++		if fl, err := unix.FcntlInt(uintptr(dfd), unix.F_GETFD, 0); err != nil || fl&unix.FD_CLOEXEC == 0 {
++			t.Errorf("F_GETFD of a descriptor from Open(%#x): %#x, %v", flags, fl, err)
++		}
++		if _, err := unix.Seek(dfd, 0, 0); err != nil {
++			t.Errorf("Seek(0, 0) on a directory: %v", err)
++		}
++		unix.Close(dfd)
++	}
++}
++
++func TestGetcwdQNX(t *testing.T) {
++	want, err := os.Getwd()
++	if err != nil {
++		t.Fatal(err)
++	}
++	buf := make([]byte, unix.PathMax)
++	n, err := unix.Getcwd(buf)
++	if err != nil {
++		t.Fatalf("Getcwd: %v", err)
++	}
++	if n != len(want)+1 || buf[n-1] != 0 || string(buf[:n-1]) != want {
++		t.Errorf("Getcwd: n = %d, %q; want %q and its NUL", n, buf[:n], want)
++	}
++	if _, err := unix.Getcwd(buf[:1]); err != unix.ERANGE {
++		t.Errorf("Getcwd with a 1-byte buffer: got %v, want ERANGE", err)
++	}
++}
++
++// WaitStatus uses QNX's System V encoding, not the BSD one.
++func TestWait4QNX(t *testing.T) {
++	for _, tt := range []struct {
++		script string
++		check  func(ws unix.WaitStatus) bool
++	}{
++		{"exit 7", func(ws unix.WaitStatus) bool {
++			return ws.Exited() && ws.ExitStatus() == 7 && !ws.Signaled() && !ws.Stopped()
++		}},
++		{"kill -KILL $$", func(ws unix.WaitStatus) bool {
++			return ws.Signaled() && ws.Signal() == unix.SIGKILL && !ws.Exited() && ws.ExitStatus() == -1
++		}},
++	} {
++		pid, err := syscall.ForkExec("/bin/sh", []string{"sh", "-c", tt.script}, &syscall.ProcAttr{
++			Files: []uintptr{0, 1, 2},
++		})
++		if err != nil {
++			t.Fatal(err)
++		}
++		var ws unix.WaitStatus
++		var ru unix.Rusage
++		for {
++			_, err = unix.Wait4(pid, &ws, 0, &ru)
++			if err != unix.EINTR {
++				break
++			}
++		}
++		if err != nil {
++			t.Fatalf("Wait4: %v", err)
++		}
++		if !tt.check(ws) {
++			t.Errorf("sh -c %q: wait status %#x: exited %v (%d), signaled %v (%v)",
++				tt.script, uint32(ws), ws.Exited(), ws.ExitStatus(), ws.Signaled(), ws.Signal())
++		}
++	}
++}
++
++func TestAccept4QNX(t *testing.T) {
++	ln, err := net.Listen("tcp4", "127.0.0.1:0")
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer ln.Close()
++	go func() {
++		c, err := net.Dial("tcp4", ln.Addr().String())
++		if err == nil {
++			time.Sleep(100 * time.Millisecond)
++			c.Close()
++		}
++	}()
++	f, err := ln.(*net.TCPListener).File()
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer f.Close()
++	lfd := int(f.Fd())
++	if err := unix.SetNonblock(lfd, false); err != nil {
++		t.Fatal(err)
++	}
++	var nfd int
++	var sa unix.Sockaddr
++	for {
++		nfd, sa, err = unix.Accept4(lfd, unix.SOCK_CLOEXEC|unix.SOCK_NONBLOCK)
++		if err != unix.EINTR {
++			break
++		}
++	}
++	if err != nil {
++		t.Fatalf("Accept4: %v", err)
++	}
++	defer unix.Close(nfd)
++	if sa4, ok := sa.(*unix.SockaddrInet4); !ok || sa4.Addr != [4]byte{127, 0, 0, 1} {
++		t.Errorf("Accept4 peer address: %#v", sa)
++	}
++	if fl, err := unix.FcntlInt(uintptr(nfd), unix.F_GETFD, 0); err != nil || fl&unix.FD_CLOEXEC == 0 {
++		t.Errorf("F_GETFD: %#x, %v; want FD_CLOEXEC", fl, err)
++	}
++	if fl, err := unix.FcntlInt(uintptr(nfd), unix.F_GETFL, 0); err != nil || fl&unix.O_NONBLOCK == 0 {
++		t.Errorf("F_GETFL: %#x, %v; want O_NONBLOCK", fl, err)
++	}
++}
++
++func TestFlockQNX(t *testing.T) {
++	name := filepath.Join(t.TempDir(), "lock")
++	fd1, err := unix.Open(name, unix.O_CREAT|unix.O_RDWR|unix.O_CLOEXEC, 0o600)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer unix.Close(fd1)
++	fd2, err := unix.Open(name, unix.O_RDWR|unix.O_CLOEXEC, 0)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer unix.Close(fd2)
++
++	if err := unix.Flock(fd1, unix.LOCK_EX|unix.LOCK_NB); err != nil {
++		t.Fatalf("Flock(LOCK_EX): %v", err)
++	}
++	if err := unix.Flock(fd2, unix.LOCK_EX|unix.LOCK_NB); err != unix.EWOULDBLOCK {
++		t.Errorf("second Flock(LOCK_EX|LOCK_NB): got %v, want EWOULDBLOCK", err)
++	}
++	if err := unix.Flock(fd1, unix.LOCK_UN); err != nil {
++		t.Fatalf("Flock(LOCK_UN): %v", err)
++	}
++	if err := unix.Flock(fd2, unix.LOCK_EX|unix.LOCK_NB); err != nil {
++		t.Errorf("Flock(LOCK_EX) after unlock: %v", err)
++	}
++}
++
++func TestFutimesQNX(t *testing.T) {
++	f, err := os.Create(filepath.Join(t.TempDir(), "f"))
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer f.Close()
++	tv := []unix.Timeval{{Sec: 1111111111, Usec: 0}, {Sec: 1234567890, Usec: 500000}}
++	if err := unix.Futimes(int(f.Fd()), tv); err != nil {
++		t.Fatalf("Futimes: %v", err)
++	}
++	var st unix.Stat_t
++	if err := unix.Fstat(int(f.Fd()), &st); err != nil {
++		t.Fatal(err)
++	}
++	if st.Atim.Sec != tv[0].Sec || st.Mtim.Sec != tv[1].Sec {
++		t.Errorf("after Futimes: atime %d, mtime %d; want %d, %d", st.Atim.Sec, st.Mtim.Sec, tv[0].Sec, tv[1].Sec)
++	}
++}
++
++func TestClockGettimeQNX(t *testing.T) {
++	var ts unix.Timespec
++	if err := unix.ClockGettime(unix.CLOCK_REALTIME, &ts); err != nil {
++		t.Fatalf("ClockGettime(CLOCK_REALTIME): %v", err)
++	}
++	if d := time.Since(time.Unix(ts.Unix())); d < -time.Second || d > time.Second {
++		t.Errorf("CLOCK_REALTIME is %v away from time.Now", d)
++	}
++	var m1, m2 unix.Timespec
++	if err := unix.ClockGettime(unix.CLOCK_MONOTONIC, &m1); err != nil {
++		t.Fatalf("ClockGettime(CLOCK_MONOTONIC): %v", err)
++	}
++	time.Sleep(10 * time.Millisecond)
++	if err := unix.ClockGettime(unix.CLOCK_MONOTONIC, &m2); err != nil {
++		t.Fatal(err)
++	}
++	if m2.Nano() <= m1.Nano() {
++		t.Errorf("CLOCK_MONOTONIC did not advance: %v then %v", m1, m2)
++	}
++}
++
++func TestPpollQNX(t *testing.T) {
++	var p [2]int
++	if err := unix.Pipe(p[:]); err != nil {
++		t.Fatal(err)
++	}
++	defer unix.Close(p[0])
++	defer unix.Close(p[1])
++	fds := []unix.PollFd{{Fd: int32(p[0]), Events: unix.POLLIN}}
++	timeout := unix.NsecToTimespec(int64(10 * time.Millisecond))
++	n, err := unix.Ppoll(fds, &timeout, nil)
++	if err != nil || n != 0 {
++		t.Fatalf("Ppoll on an empty pipe: %d, %v", n, err)
++	}
++	if _, err := unix.Write(p[1], []byte("x")); err != nil {
++		t.Fatal(err)
++	}
++	n, err = unix.Ppoll(fds, &timeout, nil)
++	if err != nil || n != 1 || fds[0].Revents&unix.POLLIN == 0 {
++		t.Fatalf("Ppoll on a readable pipe: %d, %v, revents %#x", n, err, fds[0].Revents)
++	}
++}
+diff --git a/unix/syscall_test.go b/unix/syscall_test.go
+index f9c14f7..d64ac18 100644
+--- a/unix/syscall_test.go
++++ b/unix/syscall_test.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris
++//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris
+ 
+ package unix_test
+ 
+diff --git a/unix/syscall_unix_test.go b/unix/syscall_unix_test.go
+index 3bb5c7a..6447326 100644
+--- a/unix/syscall_unix_test.go
++++ b/unix/syscall_unix_test.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris
++//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris
+ 
+ package unix_test
+ 
+diff --git a/unix/timestruct_test.go b/unix/timestruct_test.go
+index ceb7375..6c7bc12 100644
+--- a/unix/timestruct_test.go
++++ b/unix/timestruct_test.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris
++//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris
+ 
+ package unix_test
+ 

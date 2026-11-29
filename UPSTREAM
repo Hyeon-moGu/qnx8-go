@@ -2,3 +2,6 @@ repo=https://go.googlesource.com/go
 tag=go1.27.4
 commit=7b2881024c95a11ddb86663a616340aa3a88b67f
 bootstrap=go1.26.11
+xsys_repo=https://go.googlesource.com/sys
+xsys_tag=v0.45.0
+xsys_commit=397d5f80920585bc27433d878aba498d062f81e1
