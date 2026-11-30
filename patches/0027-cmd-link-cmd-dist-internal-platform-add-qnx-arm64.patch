@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Thu, 26 Nov 2026 13:26:07 +0900
-Subject: [PATCH 27/62] cmd/link, cmd/dist, internal/platform: add qnx/arm64
+Subject: [PATCH 27/63] cmd/link, cmd/dist, internal/platform: add qnx/arm64
 
 The QNX 8.0 aarch64le program interpreter is /usr/lib/ldqnx-64.so.2
 (PT_INTERP of qcc output). Its TLS layout is variant I with a 16-byte

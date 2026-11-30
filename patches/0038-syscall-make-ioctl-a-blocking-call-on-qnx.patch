@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Mon, 30 Nov 2026 10:27:56 +0900
-Subject: [PATCH 38/62] syscall: make ioctl a blocking call on qnx
+Subject: [PATCH 38/63] syscall: make ioctl a blocking call on qnx
 
 ioctl and ioctlPtr were //sysnb calls: they used the raw entry point,
 so the goroutine kept its P for the whole call. On QNX an ioctl is a

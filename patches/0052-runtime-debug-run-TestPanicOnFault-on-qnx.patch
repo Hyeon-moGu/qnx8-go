@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Mon, 30 Nov 2026 16:14:48 +0900
-Subject: [PATCH 52/62] runtime/debug: run TestPanicOnFault on qnx
+Subject: [PATCH 52/63] runtime/debug: run TestPanicOnFault on qnx
 
 panic_test.go named the systems where a write to a read-only mapping
 reports its fault address. On QNX 8.0 x86_64 the test now runs and

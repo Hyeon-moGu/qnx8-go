@@ -39,12 +39,12 @@ runtime	TestLldbPython	skipping known flaky test without the -flaky flag; see go
 runtime	TestSUID	unable to set permissions on test binary, likely no passwordless sudo/su: exit status 1
 runtime	TestSyscallArgs	skipping test: GOARCH=amd64
 runtime	TestUnsafePointTailCall	test not enabled for amd64
+runtime	TestSmhasherWindowed	Skipping in short mode
+runtime	TestGdbAutotmpTypes	skipping: error executing gdb: exec: "gdb": executable file not found in $PATH
 runtime	TestGdbPanic	skipping: error executing gdb: exec: "gdb": executable file not found in $PATH
 runtime	TestGdbConst	skipping: error executing gdb: exec: "gdb": executable file not found in $PATH
-runtime	TestGdbAutotmpTypes	skipping: error executing gdb: exec: "gdb": executable file not found in $PATH
 runtime	TestGdbBacktrace	skipping: error executing gdb: exec: "gdb": executable file not found in $PATH
 runtime	TestGdbPython	skipping: error executing gdb: exec: "gdb": executable file not found in $PATH
-runtime	TestSmhasherWindowed	(no message)
 time	TestMultiWakeupTicker	-short
 time	TestMultiWakeupTimer	-short
 time	TestCountMallocs	skipping malloc count in short mode

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Mon, 30 Nov 2026 16:14:48 +0900
-Subject: [PATCH 56/62] internal/coverage/pods: check an unreadable directory
+Subject: [PATCH 56/63] internal/coverage/pods: check an unreadable directory
  on qnx
 
 TestPodCollection checks that CollectPods fails for a path that is not

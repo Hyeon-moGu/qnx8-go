@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Mon, 30 Nov 2026 16:14:48 +0900
-Subject: [PATCH 53/62] internal/cpu: run the GODEBUG cpu option tests on qnx
+Subject: [PATCH 53/63] internal/cpu: run the GODEBUG cpu option tests on qnx
 
 The runtime reads GODEBUG before internal/cpu initializes on qnx
 (getGodebugEarly lists it), which is what cpu feature options need, but
