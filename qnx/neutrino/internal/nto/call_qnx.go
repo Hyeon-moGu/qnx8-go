@@ -1,0 +1,175 @@
+// Copyright 2026 The qnx8-go Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+//go:build qnx
+
+// Package nto is the C-library layer under packages neutrino and
+// neutrino/resmgr. It is internal: its functions take raw numbers and
+// pointers and return the C results undecoded.
+//
+// # How a call reaches the C library
+//
+// There is no cgo on qnx. As golang.org/x/sys/unix does on darwin and
+// openbsd, every C function is reached through an assembly trampoline (a
+// JMP to a symbol bound with //go:cgo_import_dynamic) and the runtime's
+// entry point for package syscall, here syscall.syscall6X, pulled in with
+// //go:linkname. The runtime pushes that symbol itself
+// (runtime/sys_qnx.go), so no change to the standard library is needed.
+// syscall6X is the blocking entry point: it calls entersyscall before the
+// C function runs, so a thread blocked in MsgReceive or MsgSend gives up
+// its P and the scheduler runs other goroutines meanwhile.
+//
+// syscall6X does not call the C function directly but callHelper
+// (asm_qnx_$GOARCH.s), a function with the C calling convention that
+// takes a *Call. On the system stack, after entersyscall, it optionally
+// blocks signals, optionally arms TimerTimeout, calls the C function with
+// up to eight arguments, reads errno, and restores the signal mask. Doing
+// this in one C-level call matters on QNX 8.0:
+//
+//   - TimerTimeout applies to the next kernel call the thread makes, even
+//     one that does not block: with a ClockTime call between TimerTimeout
+//     and MsgReceive the receive never timed out
+//     (qnx/tests/neutrino/facts.c, "timeout-consumed"). Between two
+//     separate Go calls the runtime may make kernel calls on the same
+//     thread (entersyscall wakes sysmon with a semaphore post, for
+//     example), so the timeout must be armed after entersyscall.
+//   - QNX has no SA_RESTART (signal.h: "not supported yet"), and a signal
+//     to a thread blocked in MsgSend returns EINTR even after the server
+//     has received the message unless the server's channel has
+//     _NTO_CHF_UNBLOCK (facts.c, "eintr-reply-blocked"). Blocking signals
+//     for the duration of the call makes such an EINTR impossible.
+//
+// Every argument slot of Call has an integer part and a pointer part, and
+// the helper passes their sum, so that pointer arguments are held in
+// unsafe.Pointer fields: the garbage collector keeps their targets alive
+// and the stack copier adjusts them if the goroutine stack moves before
+// the call. The Call itself is passed as a uintptr converted in the call
+// expression of a function without a Go body, which keeps it alive and in
+// place until the call returns.
+package nto
+
+import (
+	"syscall"
+	"unsafe"
+)
+
+// syscall6X is the runtime's blocking C-call entry point for package
+// syscall (runtime/sys_qnx.go). It returns the 64-bit result of fn.
+//
+//go:linkname syscall6X syscall.syscall6X
+func syscall6X(fn, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2, err uintptr)
+
+// Call is the argument block of callHelper. The layout is private to this
+// package and its assembly, which reads it through go_asm.h.
+type Call struct {
+	Fn     uintptr
+	Args   [8]uintptr
+	Ptrs   [8]unsafe.Pointer
+	Mask   *Sigset // if not nil, signals in *Mask are blocked during the call
+	TFlags uintptr // if not 0, TimerTimeout(CLOCK_MONOTONIC, TFlags, NULL, &NTime, NULL) first
+	NTime  uint64  // relative timeout in nanoseconds
+	Errno  int32   // errno after the call (meaningful only if the function failed)
+	_      int32
+	Old    Sigset // the signal mask saved by the helper
+}
+
+// Do runs c and returns the C function's result.
+func (c *Call) Do() uintptr {
+	r1, _, _ := syscall6X(callHelperAddr, uintptr(unsafe.Pointer(c)), 0, 0, 0, 0, 0)
+	return r1
+}
+
+// Set by asm_qnx_$GOARCH.s.
+var callHelperAddr uintptr
+
+// BlockSignals is the set the helper blocks for calls that must not be
+// interrupted: every signal except the synchronous ones, which cannot be
+// deferred meaningfully. It is filled in by init and never changed.
+var BlockSignals Sigset
+
+func init() {
+	c := Call{Fn: libc_sigfillset_trampoline_addr}
+	c.Ptrs[0] = unsafe.Pointer(&BlockSignals)
+	c.Do()
+	for _, s := range []syscall.Signal{syscall.SIGSEGV, syscall.SIGBUS, syscall.SIGFPE, syscall.SIGILL, syscall.SIGTRAP} {
+		c = Call{Fn: libc_sigdelset_trampoline_addr}
+		c.Ptrs[0] = unsafe.Pointer(&BlockSignals)
+		c.Args[1] = uintptr(s)
+		c.Do()
+	}
+}
+
+// Bytes returns the address of the first byte of b, or nil if b is empty.
+func Bytes(b []byte) unsafe.Pointer {
+	if len(b) == 0 {
+		return nil
+	}
+	return unsafe.Pointer(&b[0])
+}
+
+// CString returns a NUL-terminated copy of s, or EINVAL if s contains NUL.
+func CString(s string) (*byte, error) {
+	p, err := syscall.BytePtrFromString(s)
+	if err != nil {
+		return nil, syscall.EINVAL
+	}
+	return p, nil
+}
+
+// The C functions used by packages neutrino and resmgr, all in libc.so.6
+// (checked with nm -D against the SDP 8.0 libraries by
+// scripts/gen-neutrino.sh). The _r forms of the kernel calls return
+// -errno on failure and leave errno alone (facts.c, "r-convention").
+
+//go:cgo_import_dynamic libc_ChannelCreate_r ChannelCreate_r "libc.so.6"
+//go:cgo_import_dynamic libc_ChannelDestroy_r ChannelDestroy_r "libc.so.6"
+//go:cgo_import_dynamic libc_ConnectAttach_r ConnectAttach_r "libc.so.6"
+//go:cgo_import_dynamic libc_ConnectDetach_r ConnectDetach_r "libc.so.6"
+//go:cgo_import_dynamic libc_MsgSend_r MsgSend_r "libc.so.6"
+//go:cgo_import_dynamic libc_MsgReceive_r MsgReceive_r "libc.so.6"
+//go:cgo_import_dynamic libc_MsgReceivePulse_r MsgReceivePulse_r "libc.so.6"
+//go:cgo_import_dynamic libc_MsgReply_r MsgReply_r "libc.so.6"
+//go:cgo_import_dynamic libc_MsgError_r MsgError_r "libc.so.6"
+//go:cgo_import_dynamic libc_MsgRead_r MsgRead_r "libc.so.6"
+//go:cgo_import_dynamic libc_MsgWrite_r MsgWrite_r "libc.so.6"
+//go:cgo_import_dynamic libc_MsgSendPulse_r MsgSendPulse_r "libc.so.6"
+//go:cgo_import_dynamic libc_MsgInfo_r MsgInfo_r "libc.so.6"
+//go:cgo_import_dynamic libc_TimerTimeout TimerTimeout "libc.so.6"
+//go:cgo_import_dynamic libc_name_attach name_attach "libc.so.6"
+//go:cgo_import_dynamic libc_name_detach name_detach "libc.so.6"
+//go:cgo_import_dynamic libc_name_open name_open "libc.so.6"
+//go:cgo_import_dynamic libc_name_close name_close "libc.so.6"
+//go:cgo_import_dynamic libc_pathmgr_link pathmgr_link "libc.so.6"
+//go:cgo_import_dynamic libc_close close "libc.so.6"
+//go:cgo_import_dynamic libc_memcpy memcpy "libc.so.6"
+//go:cgo_import_dynamic libc_sigfillset sigfillset "libc.so.6"
+//go:cgo_import_dynamic libc_sigdelset sigdelset "libc.so.6"
+//go:cgo_import_dynamic libc_pthread_sigmask pthread_sigmask "libc.so.6"
+//go:cgo_import_dynamic libc_errno __get_errno_ptr "libc.so.6"
+
+// Trampoline addresses, set by asm_qnx_$GOARCH.s.
+var (
+	libc_ChannelCreate_r_trampoline_addr   uintptr
+	libc_ChannelDestroy_r_trampoline_addr  uintptr
+	libc_ConnectAttach_r_trampoline_addr   uintptr
+	libc_ConnectDetach_r_trampoline_addr   uintptr
+	libc_MsgSend_r_trampoline_addr         uintptr
+	libc_MsgReceive_r_trampoline_addr      uintptr
+	libc_MsgReceivePulse_r_trampoline_addr uintptr
+	libc_MsgReply_r_trampoline_addr        uintptr
+	libc_MsgError_r_trampoline_addr        uintptr
+	libc_MsgRead_r_trampoline_addr         uintptr
+	libc_MsgWrite_r_trampoline_addr        uintptr
+	libc_MsgSendPulse_r_trampoline_addr    uintptr
+	libc_MsgInfo_r_trampoline_addr         uintptr
+	libc_name_attach_trampoline_addr       uintptr
+	libc_name_detach_trampoline_addr       uintptr
+	libc_name_open_trampoline_addr         uintptr
+	libc_name_close_trampoline_addr        uintptr
+	libc_pathmgr_link_trampoline_addr      uintptr
+	libc_close_trampoline_addr             uintptr
+	libc_memcpy_trampoline_addr            uintptr
+	libc_sigfillset_trampoline_addr        uintptr
+	libc_sigdelset_trampoline_addr         uintptr
+)

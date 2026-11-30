@@ -1,0 +1,168 @@
+// Copyright 2026 The qnx8-go Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+//go:build ignore
+
+/*
+Input to cgo -godefs for the kernel and resource-manager interfaces of
+QNX OS 8.0, taken from the headers of the QNX Software Development
+Platform 8.0. scripts/gen-neutrino.sh runs, per architecture,
+
+	GOOS=qnx GOARCH=amd64 CC=ntox86_64-gcc go tool cgo -godefs types_qnx.go
+	GOOS=qnx GOARCH=arm64 CC=ntoaarch64-gcc go tool cgo -godefs -- -fsigned-char types_qnx.go
+
+and writes ztypes_qnx_$GOARCH.go. Nothing in this package states a size,
+an offset or a constant value by hand; qnx/tests/neutrino/sizes.c prints
+the same layouts from C and TestLayout compares them on the target.
+*/
+
+package nto
+
+/*
+#include <fcntl.h>
+#include <signal.h>
+#include <time.h>
+#include <unistd.h>
+#include <sys/dispatch.h>
+#include <sys/ftype.h>
+#include <sys/iomsg.h>
+#include <sys/neutrino.h>
+#include <sys/netmgr.h>
+#include <sys/pathmgr.h>
+#include <sys/stat.h>
+#include <sys/dcmd_chr.h>
+*/
+import "C"
+
+// Kernel structures (sys/neutrino.h, sys/dispatch.h, signal.h).
+
+// MsgInfo is struct _msg_info (the 64-bit form, struct _msg_info64).
+type MsgInfo C.struct__msg_info
+
+// MsgInfoHdr is struct _msg_info_hdr, the common head of the _msg_info
+// forms, as carried in _IO_DUP.
+type MsgInfoHdr C.struct__msg_info_hdr
+
+// Pulse is struct _pulse.
+type Pulse C.struct__pulse
+
+// NameAttach is name_attach_t, returned by name_attach().
+type NameAttach C.name_attach_t
+
+// Sigset is sigset_t.
+type Sigset C.sigset_t
+
+// Resource-manager messages (sys/iomsg.h) and replies.
+
+type IoConnect C.struct__io_connect
+type IoRead C.struct__io_read
+type IoWrite C.struct__io_write
+type IoStat C.struct__io_stat
+type IoClose C.struct__io_close
+type IoDup C.struct__io_dup
+type IoDevctl C.struct__io_devctl
+type IoLseek C.struct__io_lseek
+type XtypeOffset C.struct__xtype_offset
+
+// Stat is struct stat, which on QNX 8.0 64-bit targets is the
+// _STAT_FORM_T64_2008 layout (sys/stat.h).
+type Stat C.struct_stat
+
+// Stat64_2008 is struct __stat_t64_2008, the form a _IO_STAT request with
+// format _STAT_FORM_T64_2008 asks for.
+type Stat64_2008 C.struct___stat_t64_2008
+
+const (
+	// Channel flags (ChannelCreate).
+	NTO_CHF_FIXED_PRIORITY  = C._NTO_CHF_FIXED_PRIORITY
+	NTO_CHF_UNBLOCK         = C._NTO_CHF_UNBLOCK
+	NTO_CHF_THREAD_DEATH    = C._NTO_CHF_THREAD_DEATH
+	NTO_CHF_DISCONNECT      = C._NTO_CHF_DISCONNECT
+	NTO_CHF_NET_MSG         = C._NTO_CHF_NET_MSG
+	NTO_CHF_SENDER_LEN      = C._NTO_CHF_SENDER_LEN
+	NTO_CHF_COID_DISCONNECT = C._NTO_CHF_COID_DISCONNECT
+	NTO_CHF_REPLY_LEN       = C._NTO_CHF_REPLY_LEN
+	NTO_CHF_PRIVATE         = C._NTO_CHF_PRIVATE
+	NTO_CHF_MSG_PAUSING     = C._NTO_CHF_MSG_PAUSING
+	NTO_CHF_INHERIT_RUNMASK = C._NTO_CHF_INHERIT_RUNMASK
+	NTO_CHF_UNBLOCK_TIMER   = C._NTO_CHF_UNBLOCK_TIMER
+
+	// Connection flags and indexes (ConnectAttach).
+	NTO_COF_CLOEXEC    = C._NTO_COF_CLOEXEC
+	NTO_SIDE_CHANNEL   = C._NTO_SIDE_CHANNEL
+	ND_LOCAL_NODE      = C.ND_LOCAL_NODE
+	NTO_MI_UNBLOCK_REQ = C._NTO_MI_UNBLOCK_REQ
+
+	// Timeouts (TimerTimeout).
+	NTO_TIMEOUT_RECEIVE = C._NTO_TIMEOUT_RECEIVE
+	NTO_TIMEOUT_SEND    = C._NTO_TIMEOUT_SEND
+	NTO_TIMEOUT_REPLY   = C._NTO_TIMEOUT_REPLY
+	CLOCK_MONOTONIC     = C.CLOCK_MONOTONIC
+
+	// Signal masks.
+	SIG_BLOCK   = C.SIG_BLOCK
+	SIG_SETMASK = C.SIG_SETMASK
+
+	// Pulse codes.
+	PULSE_CODE_UNBLOCK       = C._PULSE_CODE_UNBLOCK
+	PULSE_CODE_DISCONNECT    = C._PULSE_CODE_DISCONNECT
+	PULSE_CODE_THREADDEATH   = C._PULSE_CODE_THREADDEATH
+	PULSE_CODE_COIDDEATH     = C._PULSE_CODE_COIDDEATH
+	PULSE_CODE_UNBLOCK_TIMER = C._PULSE_CODE_UNBLOCK_TIMER
+	PULSE_CODE_MINAVAIL      = C._PULSE_CODE_MINAVAIL
+	PULSE_CODE_MAXAVAIL      = C._PULSE_CODE_MAXAVAIL
+
+	// name_attach.
+	NAME_FLAG_ATTACH_GLOBAL = C.NAME_FLAG_ATTACH_GLOBAL
+
+	// I/O message types and connect subtypes.
+	IO_BASE                  = C._IO_BASE
+	IO_MAX                   = C._IO_MAX
+	IO_CONNECT               = C._IO_CONNECT
+	IO_READ                  = C._IO_READ
+	IO_WRITE                 = C._IO_WRITE
+	IO_STAT                  = C._IO_STAT
+	IO_DEVCTL                = C._IO_DEVCTL
+	IO_LSEEK                 = C._IO_LSEEK
+	IO_DUP                   = C._IO_DUP
+	IO_CLOSE                 = C._IO_CLOSE
+	IO_READ64                = C._IO_READ64
+	IO_WRITE64               = C._IO_WRITE64
+	IO_CONNECT_COMBINE       = C._IO_CONNECT_COMBINE
+	IO_CONNECT_COMBINE_CLOSE = C._IO_CONNECT_COMBINE_CLOSE
+	IO_CONNECT_OPEN          = C._IO_CONNECT_OPEN
+	IO_FLAG_RD               = C._IO_FLAG_RD
+	IO_FLAG_WR               = C._IO_FLAG_WR
+	IO_FLAG_MASK             = C._IO_FLAG_MASK
+	IO_XTYPE_NONE            = C._IO_XTYPE_NONE
+	IO_XTYPE_OFFSET          = C._IO_XTYPE_OFFSET
+	IO_XTYPE_MASK            = C._IO_XTYPE_MASK
+	IO_CONNECT_EFLAG_DIR     = C._IO_CONNECT_EFLAG_DIR
+	STAT_FORM_UNSET          = C._STAT_FORM_UNSET
+	STAT_FORM_T64_2008       = C._STAT_FORM_T64_2008
+	DCMD_CHR_ISATTY          = C.DCMD_CHR_ISATTY
+
+	// Path names (pathmgr_link).
+	FTYPE_ANY           = C._FTYPE_ANY
+	PATHMGR_FLAG_SELF   = C.PATHMGR_FLAG_SELF
+	PATHMGR_FLAG_DIR    = C.PATHMGR_FLAG_DIR
+	PATHMGR_FLAG_OPAQUE = C.PATHMGR_FLAG_OPAQUE
+
+	// open(2) flags, file modes and lseek(2) origins.
+	O_ACCMODE   = C.O_ACCMODE
+	O_RDONLY    = C.O_RDONLY
+	O_WRONLY    = C.O_WRONLY
+	O_RDWR      = C.O_RDWR
+	O_APPEND    = C.O_APPEND
+	O_CREAT     = C.O_CREAT
+	O_EXCL      = C.O_EXCL
+	O_TRUNC     = C.O_TRUNC
+	O_DIRECTORY = C.O_DIRECTORY
+	S_IFMT      = C.S_IFMT
+	S_IFREG     = C.S_IFREG
+	S_IFCHR     = C.S_IFCHR
+	SEEK_SET    = C.SEEK_SET
+	SEEK_CUR    = C.SEEK_CUR
+	SEEK_END    = C.SEEK_END
+)

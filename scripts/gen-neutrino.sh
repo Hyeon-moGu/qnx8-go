@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Regenerate the machine-generated files of the qnx/neutrino module from the
+# QNX SDP 8.0 headers, and check its C-library imports against the SDP
+# libraries:
+#
+#   qnx/neutrino/internal/nto/ztypes_qnx_amd64.go   cgo -godefs types_qnx.go (ntox86_64-gcc)
+#   qnx/neutrino/internal/nto/ztypes_qnx_arm64.go   cgo -godefs types_qnx.go (ntoaarch64-gcc)
+#
+# Both architectures are generated on every run. The only edits made to the
+# cgo output are the build constraint and the type of name_attach_t's
+# dispatch pointer, which the package never follows (it becomes uintptr).
+# char is unsigned on aarch64; as for package syscall (gen-syscall.sh) the
+# arm64 file is generated with -fsigned-char so both files agree.
+#
+# Every //go:cgo_import_dynamic symbol of the module must be exported by
+# the SDP's libc.so.6 for both architectures (nm -D); the script fails if
+# one is missing.
+#
+# Usage: scripts/gen-neutrino.sh
+# Environment: QNX_SDP, QNX8GO_WORK (see lib.sh)
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+. "$here/lib.sh"
+qnx_sdp_env
+
+export PATH=$QNX8GO_GOROOT/bin:$PATH
+dir=$QNX8GO_ROOT/qnx/neutrino/internal/nto
+cd "$dir"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp" "$dir/_obj"' EXIT
+
+for goarch in amd64 arm64; do
+	case $goarch in
+		amd64) cc=ntox86_64-gcc; cflags=() ;;
+		arm64) cc=ntoaarch64-gcc; cflags=(-- -fsigned-char) ;;
+	esac
+	GOOS=qnx GOARCH=$goarch CC=$cc go tool cgo -godefs "${cflags[@]}" types_qnx.go >"$tmp/z.go"
+	awk -v tag="//go:build qnx && $goarch" 'NR==3{print ""; print tag} {print}' "$tmp/z.go" |
+		sed 's/\*_Ctype_struct__dispatch/uintptr/' >"ztypes_qnx_$goarch.go"
+	if grep -n '_Ctype_' "ztypes_qnx_$goarch.go"; then
+		echo "untranslated C type in ztypes_qnx_$goarch.go" >&2
+		exit 1
+	fi
+	gofmt -w "ztypes_qnx_$goarch.go"
+	echo "wrote qnx/neutrino/internal/nto/ztypes_qnx_$goarch.go"
+done
+
+grep -rhoE '^//go:cgo_import_dynamic [A-Za-z0-9_]+ [A-Za-z0-9_]+ "libc.so.6"' "$QNX8GO_ROOT/qnx/neutrino" |
+	awk '{print $3}' | sort -u >"$tmp/want"
+for arch in x86_64 aarch64le; do
+	nm -D --defined-only "$QNX_TARGET/$arch/lib/libc.so.6" | awk '{print $3}' | sed 's/@.*//' | sort -u >"$tmp/have"
+	missing=$(comm -23 "$tmp/want" "$tmp/have")
+	if [ -n "$missing" ]; then
+		echo "symbols missing from $arch libc.so.6:" $missing >&2
+		exit 1
+	fi
+done
+echo "all $(wc -l <"$tmp/want") imported symbols present in libc.so.6 (x86_64, aarch64le)"
