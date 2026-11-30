@@ -1,0 +1,81 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Mon, 30 Nov 2026 14:40:38 +0900
+Subject: [PATCH 1/3] Skip madvise on qnx
+
+QNX OS 8.0 has no madvise (golang.org/x/sys/unix has no Madvise and
+syscall no MADV_RANDOM for qnx), so bolt_unix.go does not compile for
+qnx. Move the advice into madviseRandom, unchanged for every other
+platform that builds bolt_unix.go, and make it do nothing on qnx. The
+advice is only a hint; other platforms already ignore ENOSYS from it.
+
+This makes the package build for qnx; it does not make it correct
+there. Checked on QNX 8.0 x86_64 with scripts/m8-check.sh of the qnx8go
+repository (evidence/x86_64/m8.txt, evidence/x86_64/m8/bbolt.txt).
+
+diff --git a/bolt_unix.go b/bolt_unix.go
+index f68e721..9e74808 100644
+--- a/bolt_unix.go
++++ b/bolt_unix.go
+@@ -3,7 +3,6 @@
+ package bbolt
+ 
+ import (
+-	"fmt"
+ 	"syscall"
+ 	"time"
+ 	"unsafe"
+@@ -60,10 +59,8 @@ func mmap(db *DB, sz int) error {
+ 	}
+ 
+ 	// Advise the kernel that the mmap is accessed randomly.
+-	err = unix.Madvise(b, syscall.MADV_RANDOM)
+-	if err != nil && err != syscall.ENOSYS {
+-		// Ignore not implemented error in kernel because it still works.
+-		return fmt.Errorf("madvise: %s", err)
++	if err := madviseRandom(b); err != nil {
++		return err
+ 	}
+ 
+ 	// Save the original byte slice and convert to a byte array pointer.
+diff --git a/bolt_unix_other.go b/bolt_unix_other.go
+new file mode 100644
+index 0000000..87060f9
+--- /dev/null
++++ b/bolt_unix_other.go
+@@ -0,0 +1,20 @@
++//go:build !windows && !plan9 && !solaris && !aix && !android && !qnx
++
++package bbolt
++
++import (
++	"fmt"
++	"syscall"
++
++	"golang.org/x/sys/unix"
++)
++
++// madviseRandom advises the kernel that the mmap is accessed randomly.
++func madviseRandom(b []byte) error {
++	err := unix.Madvise(b, syscall.MADV_RANDOM)
++	if err != nil && err != syscall.ENOSYS {
++		// Ignore not implemented error in kernel because it still works.
++		return fmt.Errorf("madvise: %s", err)
++	}
++	return nil
++}
+diff --git a/bolt_unix_qnx.go b/bolt_unix_qnx.go
+new file mode 100644
+index 0000000..2d56804
+--- /dev/null
++++ b/bolt_unix_qnx.go
+@@ -0,0 +1,9 @@
++//go:build qnx
++
++package bbolt
++
++// madviseRandom does nothing: QNX has no madvise. The advice is only a
++// hint, and other platforms ignore ENOSYS from it as well.
++func madviseRandom(b []byte) error {
++	return nil
++}

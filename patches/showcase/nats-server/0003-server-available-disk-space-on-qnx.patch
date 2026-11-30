@@ -1,0 +1,73 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Mon, 30 Nov 2026 14:26:36 +0900
+Subject: [PATCH 3/3] server: available disk space on qnx
+
+QNX OS 8.0 has statvfs but no statfs, so disk_avail.go does not compile
+for qnx (syscall.Statfs is undefined). Use unix.Statvfs as
+disk_avail_solaris.go does; that file cannot simply take a qnx build
+tag because of its _solaris file name suffix.
+
+Checked on QNX 8.0 x86_64 with scripts/m8-check.sh of the qnx8go
+repository: the default JetStream max_storage in /varz is 75% of the
+free space of the qnx6 file system that holds the store
+(evidence/x86_64/m8.txt).
+
+diff --git a/server/disk_avail.go b/server/disk_avail.go
+index e27c1a71c..133007f69 100644
+--- a/server/disk_avail.go
++++ b/server/disk_avail.go
+@@ -11,7 +11,7 @@
+ // See the License for the specific language governing permissions and
+ // limitations under the License.
+ 
+-//go:build !windows && !openbsd && !netbsd && !wasm && !illumos && !solaris
++//go:build !windows && !openbsd && !netbsd && !wasm && !illumos && !solaris && !qnx
+ 
+ package server
+ 
+diff --git a/server/disk_avail_qnx.go b/server/disk_avail_qnx.go
+new file mode 100644
+index 000000000..b3da83a13
+--- /dev/null
++++ b/server/disk_avail_qnx.go
+@@ -0,0 +1,39 @@
++// Copyright 2026 The NATS Authors
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++// http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++//go:build qnx
++
++package server
++
++import (
++	"os"
++
++	"golang.org/x/sys/unix"
++)
++
++// QNX has statvfs but no statfs; the same as disk_avail_solaris.go.
++func diskAvailable(storeDir string) int64 {
++	var ba int64
++	if _, err := os.Stat(storeDir); os.IsNotExist(err) {
++		os.MkdirAll(storeDir, defaultDirPerms)
++	}
++	var fs unix.Statvfs_t
++	if err := unix.Statvfs(storeDir, &fs); err == nil {
++		// Estimate 75% of available storage.
++		ba = int64(uint64(fs.Frsize) * uint64(fs.Bavail) / 4 * 3)
++	} else {
++		// Used 1TB default as a guess if all else fails.
++		ba = JetStreamMaxStoreDefault
++	}
++	return ba
++}

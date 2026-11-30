@@ -1,0 +1,95 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Mon, 30 Nov 2026 14:43:27 +0900
+Subject: [PATCH 3/3] Keep the mapping current on qnx
+
+bbolt reads pages, the meta pages among them, through a read-only
+MAP_SHARED mapping of the file and writes them with pwrite. On the QNX
+qnx6 file system that mapping is a copy of the file which a pwrite does
+not update, not after fsync and not after a second; only mapping the
+file again or msync(MS_INVALIDATE) of the range reloads it. Each new
+transaction therefore started from a stale meta page and reused the
+pages of the transactions before it: in a test program that commits
+10,000 keys in 100 transactions, the bucket was missing right after
+the commits, tx.Check reported "page 3: reachable freed", and the next
+update panicked with "page 2 already freed". bbolt's own tests stopped
+at the first test that opens a database, with the same check failure.
+
+On qnx, wrap db.ops.writeAt whenever the file is mapped so that each
+write is followed by msync(MS_INVALIDATE) of the mapped pages it
+touched; an msync failure is returned as the write's error. Pages
+changed in the file by anything else than bbolt are still not seen
+through the mapping (TestTx_Check_CorruptPage, which corrupts a page
+with its own pwrite, fails for that reason).
+
+The QNX behaviour is shown by qnx/tests/facts/mmapfile.c of the qnx8go
+repository, steps 2 and 7 (evidence/x86_64/facts/mmapfile.txt). With
+this change the test program passes on QNX 8.0 x86_64, and bbolt's own
+tests run through; their remaining failures are listed with their
+causes in evidence/x86_64/m8/bbolt.txt. scripts/m8-check.sh runs the
+test program with and without this change (evidence/x86_64/m8.txt).
+
+diff --git a/bolt_unix.go b/bolt_unix.go
+index 9cae23a..1f8ad53 100644
+--- a/bolt_unix.go
++++ b/bolt_unix.go
+@@ -72,6 +72,7 @@ func mmap(db *DB, sz int) error {
+ 	db.dataref = b
+ 	db.data = (*[common.MaxMapSize]byte)(unsafe.Pointer(&b[0]))
+ 	db.datasz = sz
++	keepMappingCurrent(db)
+ 	return nil
+ }
+ 
+diff --git a/bolt_unix_other.go b/bolt_unix_other.go
+index a1aca57..283b153 100644
+--- a/bolt_unix_other.go
++++ b/bolt_unix_other.go
+@@ -23,3 +23,7 @@ func madviseRandom(b []byte) error {
+ func mmapSize(db *DB, sz int) (int, error) {
+ 	return sz, nil
+ }
++
++// keepMappingCurrent does nothing: writes to the file are seen by the
++// mapping.
++func keepMappingCurrent(db *DB) {}
+diff --git a/bolt_unix_qnx.go b/bolt_unix_qnx.go
+index 6728781..6a0452c 100644
+--- a/bolt_unix_qnx.go
++++ b/bolt_unix_qnx.go
+@@ -5,6 +5,8 @@ package bbolt
+ import (
+ 	"fmt"
+ 	"os"
++
++	"golang.org/x/sys/unix"
+ )
+ 
+ // madviseRandom does nothing: QNX has no madvise. The advice is only a
+@@ -34,3 +36,26 @@ func mmapSize(db *DB, sz int) (int, error) {
+ 	}
+ 	return sz, nil
+ }
++
++// keepMappingCurrent makes every write to the file reach the mapping. On
++// the QNX qnx6 file system a MAP_SHARED mapping of a file is a copy that a
++// pwrite does not update until the file is mapped again, so pages and
++// meta pages read back through the mapping would be stale; msync with
++// MS_INVALIDATE reloads the range from the file. The writes are wrapped
++// whenever the file is mapped, while the database lock is held.
++func keepMappingCurrent(db *DB) {
++	if db.readOnly {
++		return
++	}
++	pg := int64(os.Getpagesize())
++	db.ops.writeAt = func(b []byte, off int64) (int, error) {
++		n, err := db.file.WriteAt(b, off)
++		if n > 0 && off < int64(len(db.dataref)) {
++			start, end := off/pg*pg, min(off+int64(n), int64(len(db.dataref)))
++			if e := unix.Msync(db.dataref[start:end], unix.MS_INVALIDATE); e != nil && err == nil {
++				err = fmt.Errorf("msync: %s", e)
++			}
++		}
++		return n, err
++	}
++}

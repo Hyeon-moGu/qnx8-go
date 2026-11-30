@@ -1,0 +1,824 @@
+# github.com/mochi-mqtt/server/v2 on QNX (mochi-mqtt.txt): full -test.v log
+=== RUN   TestNewInflights
+--- PASS: TestNewInflights (0.00s)
+=== RUN   TestNewClients
+--- PASS: TestNewClients (0.00s)
+=== RUN   TestClientsAdd
+--- PASS: TestClientsAdd (0.00s)
+=== RUN   TestClientsGet
+--- PASS: TestClientsGet (0.00s)
+=== RUN   TestClientsGetAll
+--- PASS: TestClientsGetAll (0.00s)
+=== RUN   TestClientsLen
+--- PASS: TestClientsLen (0.00s)
+=== RUN   TestClientsDelete
+--- PASS: TestClientsDelete (0.00s)
+=== RUN   TestClientsGetByListener
+--- PASS: TestClientsGetByListener (0.00s)
+=== RUN   TestNewClient
+--- PASS: TestNewClient (0.00s)
+=== RUN   TestClientParseConnect
+--- PASS: TestClientParseConnect (0.00s)
+=== RUN   TestClientParseConnectReceiveMaxExceedMaxInflight
+--- PASS: TestClientParseConnectReceiveMaxExceedMaxInflight (0.00s)
+=== RUN   TestClientParseConnectOverrideWillDelay
+--- PASS: TestClientParseConnectOverrideWillDelay (0.00s)
+=== RUN   TestClientParseConnectNoID
+--- PASS: TestClientParseConnectNoID (0.00s)
+=== RUN   TestClientParseConnectBelowMinimumKeepalive
+--- PASS: TestClientParseConnectBelowMinimumKeepalive (0.00s)
+=== RUN   TestClientNextPacketID
+--- PASS: TestClientNextPacketID (0.00s)
+=== RUN   TestClientNextPacketIDInUse
+--- PASS: TestClientNextPacketIDInUse (0.00s)
+=== RUN   TestClientNextPacketIDExhausted
+--- PASS: TestClientNextPacketIDExhausted (0.00s)
+=== RUN   TestClientNextPacketIDOverflow
+--- PASS: TestClientNextPacketIDOverflow (0.00s)
+=== RUN   TestClientClearInflights
+--- PASS: TestClientClearInflights (0.00s)
+=== RUN   TestClientClearExpiredInflights
+--- PASS: TestClientClearExpiredInflights (0.00s)
+=== RUN   TestClientResendInflightMessages
+--- PASS: TestClientResendInflightMessages (0.00s)
+=== RUN   TestClientResendInflightMessagesWriteFailure
+--- PASS: TestClientResendInflightMessagesWriteFailure (0.00s)
+=== RUN   TestClientResendInflightMessagesNoMessages
+--- PASS: TestClientResendInflightMessagesNoMessages (0.00s)
+=== RUN   TestClientRefreshDeadline
+--- PASS: TestClientRefreshDeadline (0.00s)
+=== RUN   TestClientReadFixedHeader
+--- PASS: TestClientReadFixedHeader (0.00s)
+=== RUN   TestClientReadFixedHeaderDecodeError
+--- PASS: TestClientReadFixedHeaderDecodeError (0.00s)
+=== RUN   TestClientReadFixedHeaderPacketOversized
+--- PASS: TestClientReadFixedHeaderPacketOversized (0.00s)
+=== RUN   TestClientReadFixedHeaderReadEOF
+--- PASS: TestClientReadFixedHeaderReadEOF (0.00s)
+=== RUN   TestClientReadFixedHeaderNoLengthTerminator
+--- PASS: TestClientReadFixedHeaderNoLengthTerminator (0.00s)
+=== RUN   TestClientReadOK
+--- PASS: TestClientReadOK (0.00s)
+=== RUN   TestClientReadDone
+--- PASS: TestClientReadDone (0.00s)
+=== RUN   TestClientStop
+--- PASS: TestClientStop (0.00s)
+=== RUN   TestClientClosed
+--- PASS: TestClientClosed (0.00s)
+=== RUN   TestClientIsTakenOver
+--- PASS: TestClientIsTakenOver (0.00s)
+=== RUN   TestClientReadFixedHeaderError
+--- PASS: TestClientReadFixedHeaderError (0.00s)
+=== RUN   TestClientReadReadHandlerErr
+--- PASS: TestClientReadReadHandlerErr (0.00s)
+=== RUN   TestClientReadReadPacketOK
+--- PASS: TestClientReadReadPacketOK (0.00s)
+=== RUN   TestClientReadPacket
+=== RUN   TestClientReadPacket/mqtt_v3.1.1
+=== RUN   TestClientReadPacket/accepted_no_session_mqtt5
+=== RUN   TestClientReadPacket/accepted,_no_session
+=== RUN   TestClientReadPacket/basic
+=== RUN   TestClientReadPacket/mqtt_v5
+=== RUN   TestClientReadPacket/puback
+=== RUN   TestClientReadPacket/pubrec
+=== RUN   TestClientReadPacket/pubrel
+=== RUN   TestClientReadPacket/pubcomp
+=== RUN   TestClientReadPacket/subscribe
+=== RUN   TestClientReadPacket/mqtt5
+=== RUN   TestClientReadPacket/suback
+=== RUN   TestClientReadPacket/mqtt5#01
+=== RUN   TestClientReadPacket/unsubscribe
+=== RUN   TestClientReadPacket/mqtt5#02
+=== RUN   TestClientReadPacket/unsuback
+=== RUN   TestClientReadPacket/mqtt5#03
+=== RUN   TestClientReadPacket/ping_request
+=== RUN   TestClientReadPacket/ping_response
+=== RUN   TestClientReadPacket/disconnect
+=== RUN   TestClientReadPacket/mqtt5#04
+=== RUN   TestClientReadPacket/auth
+--- PASS: TestClientReadPacket (0.00s)
+    --- PASS: TestClientReadPacket/mqtt_v3.1.1 (0.00s)
+    --- PASS: TestClientReadPacket/accepted_no_session_mqtt5 (0.00s)
+    --- PASS: TestClientReadPacket/accepted,_no_session (0.00s)
+    --- PASS: TestClientReadPacket/basic (0.00s)
+    --- PASS: TestClientReadPacket/mqtt_v5 (0.00s)
+    --- PASS: TestClientReadPacket/puback (0.00s)
+    --- PASS: TestClientReadPacket/pubrec (0.00s)
+    --- PASS: TestClientReadPacket/pubrel (0.00s)
+    --- PASS: TestClientReadPacket/pubcomp (0.00s)
+    --- PASS: TestClientReadPacket/subscribe (0.00s)
+    --- PASS: TestClientReadPacket/mqtt5 (0.00s)
+    --- PASS: TestClientReadPacket/suback (0.00s)
+    --- PASS: TestClientReadPacket/mqtt5#01 (0.00s)
+    --- PASS: TestClientReadPacket/unsubscribe (0.00s)
+    --- PASS: TestClientReadPacket/mqtt5#02 (0.00s)
+    --- PASS: TestClientReadPacket/unsuback (0.00s)
+    --- PASS: TestClientReadPacket/mqtt5#03 (0.00s)
+    --- PASS: TestClientReadPacket/ping_request (0.00s)
+    --- PASS: TestClientReadPacket/ping_response (0.00s)
+    --- PASS: TestClientReadPacket/disconnect (0.00s)
+    --- PASS: TestClientReadPacket/mqtt5#04 (0.00s)
+    --- PASS: TestClientReadPacket/auth (0.00s)
+=== RUN   TestClientReadPacketInvalidTypeError
+--- PASS: TestClientReadPacketInvalidTypeError (0.00s)
+=== RUN   TestClientWritePacket
+--- PASS: TestClientWritePacket (0.11s)
+=== RUN   TestClientWritePacketBuffer
+--- PASS: TestClientWritePacketBuffer (0.31s)
+=== RUN   TestWriteClientOversizePacket
+--- PASS: TestWriteClientOversizePacket (0.00s)
+=== RUN   TestClientReadPacketReadingError
+--- PASS: TestClientReadPacketReadingError (0.00s)
+=== RUN   TestClientReadPacketReadUnknown
+--- PASS: TestClientReadPacketReadUnknown (0.00s)
+=== RUN   TestClientWritePacketWriteNoConn
+--- PASS: TestClientWritePacketWriteNoConn (0.00s)
+=== RUN   TestClientWritePacketWriteError
+--- PASS: TestClientWritePacketWriteError (0.00s)
+=== RUN   TestClientWritePacketInvalidPacket
+--- PASS: TestClientWritePacketInvalidPacket (0.00s)
+=== RUN   TestHooksProvides
+--- PASS: TestHooksProvides (0.00s)
+=== RUN   TestHooksAddLenGetAll
+--- PASS: TestHooksAddLenGetAll (0.00s)
+=== RUN   TestHooksAddInitFailure
+--- PASS: TestHooksAddInitFailure (0.00s)
+=== RUN   TestHooksStop
+--- PASS: TestHooksStop (0.00s)
+=== RUN   TestHooksNonReturns
+=== RUN   TestHooksNonReturns/step-0
+=== RUN   TestHooksNonReturns/step-1
+--- PASS: TestHooksNonReturns (0.00s)
+    --- PASS: TestHooksNonReturns/step-0 (0.00s)
+    --- PASS: TestHooksNonReturns/step-1 (0.00s)
+=== RUN   TestHooksOnConnectAuthenticate
+--- PASS: TestHooksOnConnectAuthenticate (0.00s)
+=== RUN   TestHooksOnACLCheck
+--- PASS: TestHooksOnACLCheck (0.00s)
+=== RUN   TestHooksOnSubscribe
+--- PASS: TestHooksOnSubscribe (0.00s)
+=== RUN   TestHooksOnSelectSubscribers
+--- PASS: TestHooksOnSelectSubscribers (0.00s)
+=== RUN   TestHooksOnUnsubscribe
+--- PASS: TestHooksOnUnsubscribe (0.00s)
+=== RUN   TestHooksOnPublish
+--- PASS: TestHooksOnPublish (0.00s)
+=== RUN   TestHooksOnPacketRead
+--- PASS: TestHooksOnPacketRead (0.00s)
+=== RUN   TestHooksOnAuthPacket
+--- PASS: TestHooksOnAuthPacket (0.00s)
+=== RUN   TestHooksOnConnect
+--- PASS: TestHooksOnConnect (0.00s)
+=== RUN   TestHooksOnPacketEncode
+--- PASS: TestHooksOnPacketEncode (0.00s)
+=== RUN   TestHooksOnLWT
+--- PASS: TestHooksOnLWT (0.00s)
+=== RUN   TestHooksStoredClients
+--- PASS: TestHooksStoredClients (0.00s)
+=== RUN   TestHooksStoredSubscriptions
+--- PASS: TestHooksStoredSubscriptions (0.00s)
+=== RUN   TestHooksStoredRetainedMessages
+--- PASS: TestHooksStoredRetainedMessages (0.00s)
+=== RUN   TestHooksStoredInflightMessages
+--- PASS: TestHooksStoredInflightMessages (0.00s)
+=== RUN   TestHooksStoredSysInfo
+--- PASS: TestHooksStoredSysInfo (0.00s)
+=== RUN   TestHookBaseID
+--- PASS: TestHookBaseID (0.00s)
+=== RUN   TestHookBaseProvidesNone
+--- PASS: TestHookBaseProvidesNone (0.00s)
+=== RUN   TestHookBaseInit
+--- PASS: TestHookBaseInit (0.00s)
+=== RUN   TestHookBaseSetOpts
+--- PASS: TestHookBaseSetOpts (0.00s)
+=== RUN   TestHookBaseClose
+--- PASS: TestHookBaseClose (0.00s)
+=== RUN   TestHookBaseOnConnectAuthenticate
+--- PASS: TestHookBaseOnConnectAuthenticate (0.00s)
+=== RUN   TestHookBaseOnACLCheck
+--- PASS: TestHookBaseOnACLCheck (0.00s)
+=== RUN   TestHookBaseOnConnect
+--- PASS: TestHookBaseOnConnect (0.00s)
+=== RUN   TestHookBaseOnPublish
+--- PASS: TestHookBaseOnPublish (0.00s)
+=== RUN   TestHookBaseOnPacketRead
+--- PASS: TestHookBaseOnPacketRead (0.00s)
+=== RUN   TestHookBaseOnAuthPacket
+--- PASS: TestHookBaseOnAuthPacket (0.00s)
+=== RUN   TestHookBaseOnLWT
+--- PASS: TestHookBaseOnLWT (0.00s)
+=== RUN   TestHookBaseStoredClients
+--- PASS: TestHookBaseStoredClients (0.00s)
+=== RUN   TestHookBaseStoredSubscriptions
+--- PASS: TestHookBaseStoredSubscriptions (0.00s)
+=== RUN   TestHookBaseStoredInflightMessages
+--- PASS: TestHookBaseStoredInflightMessages (0.00s)
+=== RUN   TestHookBaseStoredRetainedMessages
+--- PASS: TestHookBaseStoredRetainedMessages (0.00s)
+=== RUN   TestHookBaseStoreSysInfo
+--- PASS: TestHookBaseStoreSysInfo (0.00s)
+=== RUN   TestInflightSet
+--- PASS: TestInflightSet (0.00s)
+=== RUN   TestInflightGet
+--- PASS: TestInflightGet (0.00s)
+=== RUN   TestInflightGetAllAndImmediate
+--- PASS: TestInflightGetAllAndImmediate (0.00s)
+=== RUN   TestInflightLen
+--- PASS: TestInflightLen (0.00s)
+=== RUN   TestInflightClone
+--- PASS: TestInflightClone (0.00s)
+=== RUN   TestInflightDelete
+--- PASS: TestInflightDelete (0.00s)
+=== RUN   TestResetReceiveQuota
+--- PASS: TestResetReceiveQuota (0.00s)
+=== RUN   TestReceiveQuota
+--- PASS: TestReceiveQuota (0.00s)
+=== RUN   TestResetSendQuota
+--- PASS: TestResetSendQuota (0.00s)
+=== RUN   TestSendQuota
+--- PASS: TestSendQuota (0.00s)
+=== RUN   TestNextImmediate
+--- PASS: TestNextImmediate (0.00s)
+=== RUN   TestOptionsSetDefaults
+--- PASS: TestOptionsSetDefaults (0.00s)
+=== RUN   TestNew
+--- PASS: TestNew (0.00s)
+=== RUN   TestNewWithInlineClient
+--- PASS: TestNewWithInlineClient (0.00s)
+=== RUN   TestNewNilOpts
+--- PASS: TestNewNilOpts (0.00s)
+=== RUN   TestServerNewClient
+--- PASS: TestServerNewClient (0.00s)
+=== RUN   TestServerNewClientInline
+--- PASS: TestServerNewClientInline (0.00s)
+=== RUN   TestServerAddHook
+--- PASS: TestServerAddHook (0.00s)
+=== RUN   TestServerAddListener
+--- PASS: TestServerAddListener (0.00s)
+=== RUN   TestServerAddHooksFromConfig
+--- PASS: TestServerAddHooksFromConfig (0.00s)
+=== RUN   TestServerAddHooksFromConfigError
+--- PASS: TestServerAddHooksFromConfigError (0.00s)
+=== RUN   TestServerAddListenerInitFailure
+--- PASS: TestServerAddListenerInitFailure (0.00s)
+=== RUN   TestServerAddListenersFromConfig
+--- PASS: TestServerAddListenersFromConfig (0.00s)
+=== RUN   TestServerAddListenersFromConfigError
+--- PASS: TestServerAddListenersFromConfigError (0.00s)
+=== RUN   TestServerServe
+--- PASS: TestServerServe (0.00s)
+=== RUN   TestServerServeFromConfig
+--- PASS: TestServerServeFromConfig (0.00s)
+=== RUN   TestServerServeFromConfigListenerError
+--- PASS: TestServerServeFromConfigListenerError (0.00s)
+=== RUN   TestServerServeFromConfigHookError
+--- PASS: TestServerServeFromConfigHookError (0.00s)
+=== RUN   TestServerServeReadStoreFailure
+--- PASS: TestServerServeReadStoreFailure (0.00s)
+=== RUN   TestServerEventLoop
+--- PASS: TestServerEventLoop (0.00s)
+=== RUN   TestServerReadConnectionPacket
+--- PASS: TestServerReadConnectionPacket (0.00s)
+=== RUN   TestServerReadConnectionPacketBadFixedHeader
+--- PASS: TestServerReadConnectionPacketBadFixedHeader (0.00s)
+=== RUN   TestServerReadConnectionPacketBadPacketType
+--- PASS: TestServerReadConnectionPacketBadPacketType (0.00s)
+=== RUN   TestServerReadConnectionPacketBadPacket
+--- PASS: TestServerReadConnectionPacketBadPacket (0.00s)
+=== RUN   TestEstablishConnection
+--- PASS: TestEstablishConnection (0.00s)
+=== RUN   TestEstablishConnectionAckFailure
+--- PASS: TestEstablishConnectionAckFailure (0.00s)
+=== RUN   TestEstablishConnectionReadError
+--- PASS: TestEstablishConnectionReadError (0.00s)
+=== RUN   TestEstablishConnectionInheritExisting
+--- PASS: TestEstablishConnectionInheritExisting (0.00s)
+=== RUN   TestEstablishConnectionInheritExistingTrueTakeover
+--- PASS: TestEstablishConnectionInheritExistingTrueTakeover (0.51s)
+=== RUN   TestEstablishConnectionResentPendingInflightsError
+--- PASS: TestEstablishConnectionResentPendingInflightsError (0.00s)
+=== RUN   TestEstablishConnectionInheritExistingClean
+--- PASS: TestEstablishConnectionInheritExistingClean (0.00s)
+=== RUN   TestEstablishConnectionBadAuthentication
+--- PASS: TestEstablishConnectionBadAuthentication (0.00s)
+=== RUN   TestEstablishConnectionBadAuthenticationAckFailure
+--- PASS: TestEstablishConnectionBadAuthenticationAckFailure (0.00s)
+=== RUN   TestServerEstablishConnectionInvalidConnect
+--- PASS: TestServerEstablishConnectionInvalidConnect (0.00s)
+=== RUN   TestEstablishConnectionMaximumClientsReached
+--- PASS: TestEstablishConnectionMaximumClientsReached (0.00s)
+=== RUN   TestServerEstablishConnectionZeroByteUsernameIsValid
+--- PASS: TestServerEstablishConnectionZeroByteUsernameIsValid (0.00s)
+=== RUN   TestServerEstablishConnectionInvalidConnectAckFailure
+--- PASS: TestServerEstablishConnectionInvalidConnectAckFailure (0.00s)
+=== RUN   TestServerEstablishConnectionBadPacket
+--- PASS: TestServerEstablishConnectionBadPacket (0.00s)
+=== RUN   TestServerEstablishConnectionOnConnectError
+--- PASS: TestServerEstablishConnectionOnConnectError (0.00s)
+=== RUN   TestServerSendConnack
+--- PASS: TestServerSendConnack (0.00s)
+=== RUN   TestServerSendConnackFailureReason
+--- PASS: TestServerSendConnackFailureReason (0.00s)
+=== RUN   TestServerSendConnackWithServerKeepalive
+--- PASS: TestServerSendConnackWithServerKeepalive (0.00s)
+=== RUN   TestServerValidateConnect
+=== RUN   TestServerValidateConnect/unsupported_protocol_version
+=== RUN   TestServerValidateConnect/will_qos_not_supported
+=== RUN   TestServerValidateConnect/retain_not_supported
+=== RUN   TestServerValidateConnect/invalid_packet_validate
+=== RUN   TestServerValidateConnect/mqtt3_clean_no_client_id_
+--- PASS: TestServerValidateConnect (0.00s)
+    --- PASS: TestServerValidateConnect/unsupported_protocol_version (0.00s)
+    --- PASS: TestServerValidateConnect/will_qos_not_supported (0.00s)
+    --- PASS: TestServerValidateConnect/retain_not_supported (0.00s)
+    --- PASS: TestServerValidateConnect/invalid_packet_validate (0.00s)
+    --- PASS: TestServerValidateConnect/mqtt3_clean_no_client_id_ (0.00s)
+=== RUN   TestServerSendConnackAdjustedExpiryInterval
+--- PASS: TestServerSendConnackAdjustedExpiryInterval (0.00s)
+=== RUN   TestInheritClientSession
+--- PASS: TestInheritClientSession (0.00s)
+=== RUN   TestServerUnsubscribeClient
+--- PASS: TestServerUnsubscribeClient (0.00s)
+=== RUN   TestServerProcessPacketFailure
+--- PASS: TestServerProcessPacketFailure (0.00s)
+=== RUN   TestServerProcessPacketConnect
+--- PASS: TestServerProcessPacketConnect (0.00s)
+=== RUN   TestServerProcessPacketPingreq
+--- PASS: TestServerProcessPacketPingreq (0.00s)
+=== RUN   TestServerProcessPacketPingreqError
+--- PASS: TestServerProcessPacketPingreqError (0.00s)
+=== RUN   TestServerProcessPacketPublishInvalid
+--- PASS: TestServerProcessPacketPublishInvalid (0.00s)
+=== RUN   TestInjectPacketPublishAndReceive
+--- PASS: TestInjectPacketPublishAndReceive (0.01s)
+=== RUN   TestServerPublishAndReceive
+--- PASS: TestServerPublishAndReceive (0.01s)
+=== RUN   TestServerPublishNoInlineClient
+--- PASS: TestServerPublishNoInlineClient (0.00s)
+=== RUN   TestInjectPacketError
+--- PASS: TestInjectPacketError (0.00s)
+=== RUN   TestInjectPacketPublishInvalidTopic
+--- PASS: TestInjectPacketPublishInvalidTopic (0.00s)
+=== RUN   TestServerProcessPacketPublishAndReceive
+--- PASS: TestServerProcessPacketPublishAndReceive (0.01s)
+=== RUN   TestServerBuildAck
+--- PASS: TestServerBuildAck (0.00s)
+=== RUN   TestServerBuildAckError
+--- PASS: TestServerBuildAckError (0.00s)
+=== RUN   TestServerBuildAckPahoCompatibility
+--- PASS: TestServerBuildAckPahoCompatibility (0.00s)
+=== RUN   TestServerProcessPacketAndNextImmediate
+--- PASS: TestServerProcessPacketAndNextImmediate (0.00s)
+=== RUN   TestServerProcessPublishAckFailure
+--- PASS: TestServerProcessPublishAckFailure (0.00s)
+=== RUN   TestServerProcessPublishOnPublishAckErrorRWError
+--- PASS: TestServerProcessPublishOnPublishAckErrorRWError (0.00s)
+=== RUN   TestServerProcessPublishOnPublishAckErrorContinue
+--- PASS: TestServerProcessPublishOnPublishAckErrorContinue (0.00s)
+=== RUN   TestServerProcessPublishOnPublishPkIgnore
+--- PASS: TestServerProcessPublishOnPublishPkIgnore (0.00s)
+=== RUN   TestServerProcessPacketPublishMaximumReceive
+--- PASS: TestServerProcessPacketPublishMaximumReceive (0.00s)
+=== RUN   TestServerProcessPublishInvalidTopic
+--- PASS: TestServerProcessPublishInvalidTopic (0.00s)
+=== RUN   TestServerProcessPublishACLCheckDeny
+=== RUN   TestServerProcessPublishACLCheckDeny/v4_QOS0
+=== RUN   TestServerProcessPublishACLCheckDeny/v4_QOS1
+=== RUN   TestServerProcessPublishACLCheckDeny/v4_QOS2
+    server_test.go:1736: 
+        	Error Trace:	/data/showcase/t/mochi-p3/server_test.go:1736
+        	Error:      	Not equal: 
+        	            	expected: true
+        	            	actual  : false
+        	Test:       	TestServerProcessPublishACLCheckDeny/v4_QOS2
+=== RUN   TestServerProcessPublishACLCheckDeny/v5_QOS0
+=== RUN   TestServerProcessPublishACLCheckDeny/v5_QOS1
+=== RUN   TestServerProcessPublishACLCheckDeny/v5_QOS2
+--- FAIL: TestServerProcessPublishACLCheckDeny (0.00s)
+    --- PASS: TestServerProcessPublishACLCheckDeny/v4_QOS0 (0.00s)
+    --- PASS: TestServerProcessPublishACLCheckDeny/v4_QOS1 (0.00s)
+    --- FAIL: TestServerProcessPublishACLCheckDeny/v4_QOS2 (0.00s)
+    --- PASS: TestServerProcessPublishACLCheckDeny/v5_QOS0 (0.00s)
+    --- PASS: TestServerProcessPublishACLCheckDeny/v5_QOS1 (0.00s)
+    --- PASS: TestServerProcessPublishACLCheckDeny/v5_QOS2 (0.00s)
+=== RUN   TestServerProcessPublishOnMessageRecvRejected
+--- PASS: TestServerProcessPublishOnMessageRecvRejected (0.00s)
+=== RUN   TestServerProcessPacketPublishQos0
+--- PASS: TestServerProcessPacketPublishQos0 (0.00s)
+=== RUN   TestServerProcessPacketPublishQos1PacketIDInUse
+--- PASS: TestServerProcessPacketPublishQos1PacketIDInUse (0.00s)
+=== RUN   TestServerProcessPacketPublishQos2PacketIDInUse
+--- PASS: TestServerProcessPacketPublishQos2PacketIDInUse (0.00s)
+=== RUN   TestServerProcessPacketPublishQos1
+--- PASS: TestServerProcessPacketPublishQos1 (0.00s)
+=== RUN   TestServerProcessPacketPublishQos2
+--- PASS: TestServerProcessPacketPublishQos2 (0.00s)
+=== RUN   TestServerProcessPacketPublishDowngradeQos
+--- PASS: TestServerProcessPacketPublishDowngradeQos (0.00s)
+=== RUN   TestPublishToSubscribersSelfNoLocal
+--- PASS: TestPublishToSubscribersSelfNoLocal (0.00s)
+=== RUN   TestPublishToSubscribers
+--- PASS: TestPublishToSubscribers (0.00s)
+=== RUN   TestPublishToSubscribersMessageExpiryDelta
+--- PASS: TestPublishToSubscribersMessageExpiryDelta (0.00s)
+=== RUN   TestPublishToSubscribersIdentifiers
+--- PASS: TestPublishToSubscribersIdentifiers (0.00s)
+=== RUN   TestPublishToSubscribersPkIgnore
+--- PASS: TestPublishToSubscribersPkIgnore (0.00s)
+=== RUN   TestPublishToClientServerDowngradeQos
+--- PASS: TestPublishToClientServerDowngradeQos (0.00s)
+=== RUN   TestPublishToClientSubscriptionDowngradeQos
+--- PASS: TestPublishToClientSubscriptionDowngradeQos (0.00s)
+=== RUN   TestPublishToClientExceedClientWritesPending
+--- PASS: TestPublishToClientExceedClientWritesPending (0.00s)
+=== RUN   TestPublishToClientServerTopicAlias
+--- PASS: TestPublishToClientServerTopicAlias (0.00s)
+=== RUN   TestPublishToClientMqtt3RetainFalseLeverageNoConn
+--- PASS: TestPublishToClientMqtt3RetainFalseLeverageNoConn (0.00s)
+=== RUN   TestPublishToClientMqtt5RetainAsPublishedTrueLeverageNoConn
+--- PASS: TestPublishToClientMqtt5RetainAsPublishedTrueLeverageNoConn (0.00s)
+=== RUN   TestPublishToClientExceedMaximumInflight
+--- PASS: TestPublishToClientExceedMaximumInflight (0.00s)
+=== RUN   TestPublishToClientExhaustedPacketID
+--- PASS: TestPublishToClientExhaustedPacketID (0.00s)
+=== RUN   TestPublishToClientACLNotAuthorized
+--- PASS: TestPublishToClientACLNotAuthorized (0.00s)
+=== RUN   TestPublishToClientNoConn
+--- PASS: TestPublishToClientNoConn (0.00s)
+=== RUN   TestProcessPublishWithTopicAlias
+--- PASS: TestProcessPublishWithTopicAlias (0.00s)
+=== RUN   TestPublishToSubscribersExhaustedSendQuota
+--- PASS: TestPublishToSubscribersExhaustedSendQuota (0.00s)
+=== RUN   TestPublishToSubscribersExhaustedPacketIDs
+--- PASS: TestPublishToSubscribersExhaustedPacketIDs (0.00s)
+=== RUN   TestPublishToSubscribersNoConnection
+--- PASS: TestPublishToSubscribersNoConnection (0.00s)
+=== RUN   TestPublishRetainedToClient
+--- PASS: TestPublishRetainedToClient (0.00s)
+=== RUN   TestPublishRetainedToClientIsShared
+--- PASS: TestPublishRetainedToClientIsShared (0.00s)
+=== RUN   TestPublishRetainedToClientError
+--- PASS: TestPublishRetainedToClientError (0.00s)
+=== RUN   TestNoRetainMessageIfUnavailable
+--- PASS: TestNoRetainMessageIfUnavailable (0.00s)
+=== RUN   TestNoRetainMessageIfPkIgnore
+--- PASS: TestNoRetainMessageIfPkIgnore (0.00s)
+=== RUN   TestNoRetainMessage
+--- PASS: TestNoRetainMessage (0.00s)
+=== RUN   TestServerProcessPacketPuback
+=== RUN   TestServerProcessPacketPuback/4
+=== RUN   TestServerProcessPacketPuback/5
+--- PASS: TestServerProcessPacketPuback (0.00s)
+    --- PASS: TestServerProcessPacketPuback/4 (0.00s)
+    --- PASS: TestServerProcessPacketPuback/5 (0.00s)
+=== RUN   TestServerProcessPacketPubackNoPacketID
+--- PASS: TestServerProcessPacketPubackNoPacketID (0.00s)
+=== RUN   TestServerProcessPacketPubrec
+--- PASS: TestServerProcessPacketPubrec (0.00s)
+=== RUN   TestServerProcessPacketPubrecNoPacketID
+--- PASS: TestServerProcessPacketPubrecNoPacketID (0.00s)
+=== RUN   TestServerProcessPacketPubrecInvalidReason
+--- PASS: TestServerProcessPacketPubrecInvalidReason (0.00s)
+=== RUN   TestServerProcessPacketPubrecFailure
+--- PASS: TestServerProcessPacketPubrecFailure (0.00s)
+=== RUN   TestServerProcessPacketPubrel
+--- PASS: TestServerProcessPacketPubrel (0.00s)
+=== RUN   TestServerProcessPacketPubrelNoPacketID
+--- PASS: TestServerProcessPacketPubrelNoPacketID (0.00s)
+=== RUN   TestServerProcessPacketPubrelFailure
+--- PASS: TestServerProcessPacketPubrelFailure (0.00s)
+=== RUN   TestServerProcessPacketPubrelBadReason
+--- PASS: TestServerProcessPacketPubrelBadReason (0.00s)
+=== RUN   TestServerProcessPacketPubcomp
+=== RUN   TestServerProcessPacketPubcomp/4
+=== RUN   TestServerProcessPacketPubcomp/5
+--- PASS: TestServerProcessPacketPubcomp (0.00s)
+    --- PASS: TestServerProcessPacketPubcomp/4 (0.00s)
+    --- PASS: TestServerProcessPacketPubcomp/5 (0.00s)
+=== RUN   TestServerProcessInboundQos2Flow
+=== RUN   TestServerProcessInboundQos2Flow/qos_step0
+=== RUN   TestServerProcessInboundQos2Flow/qos_step1
+--- PASS: TestServerProcessInboundQos2Flow (0.00s)
+    --- PASS: TestServerProcessInboundQos2Flow/qos_step0 (0.00s)
+    --- PASS: TestServerProcessInboundQos2Flow/qos_step1 (0.00s)
+=== RUN   TestServerProcessOutboundQos2Flow
+=== RUN   TestServerProcessOutboundQos2Flow/qos_step0
+=== RUN   TestServerProcessOutboundQos2Flow/qos_step1
+=== RUN   TestServerProcessOutboundQos2Flow/qos_step2
+--- PASS: TestServerProcessOutboundQos2Flow (0.01s)
+    --- PASS: TestServerProcessOutboundQos2Flow/qos_step0 (0.00s)
+    --- PASS: TestServerProcessOutboundQos2Flow/qos_step1 (0.00s)
+    --- PASS: TestServerProcessOutboundQos2Flow/qos_step2 (0.00s)
+=== RUN   TestServerProcessPacketSubscribe
+--- PASS: TestServerProcessPacketSubscribe (0.00s)
+=== RUN   TestServerProcessPacketSubscribePacketIDInUse
+--- PASS: TestServerProcessPacketSubscribePacketIDInUse (0.00s)
+=== RUN   TestServerProcessPacketSubscribeInvalid
+--- PASS: TestServerProcessPacketSubscribeInvalid (0.00s)
+=== RUN   TestServerProcessPacketSubscribeInvalidFilter
+--- PASS: TestServerProcessPacketSubscribeInvalidFilter (0.00s)
+=== RUN   TestServerProcessPacketSubscribeInvalidSharedNoLocal
+--- PASS: TestServerProcessPacketSubscribeInvalidSharedNoLocal (0.00s)
+=== RUN   TestServerProcessSubscribeWithRetain
+--- PASS: TestServerProcessSubscribeWithRetain (0.00s)
+=== RUN   TestServerProcessSubscribeDowngradeQos
+--- PASS: TestServerProcessSubscribeDowngradeQos (0.00s)
+=== RUN   TestServerProcessSubscribeWithRetainHandling1
+--- PASS: TestServerProcessSubscribeWithRetainHandling1 (0.00s)
+=== RUN   TestServerProcessSubscribeWithRetainHandling2
+--- PASS: TestServerProcessSubscribeWithRetainHandling2 (0.00s)
+=== RUN   TestServerProcessSubscribeWithNotRetainAsPublished
+--- PASS: TestServerProcessSubscribeWithNotRetainAsPublished (0.00s)
+=== RUN   TestServerProcessSubscribeNoConnection
+--- PASS: TestServerProcessSubscribeNoConnection (0.00s)
+=== RUN   TestServerProcessSubscribeACLCheckDeny
+--- PASS: TestServerProcessSubscribeACLCheckDeny (0.00s)
+=== RUN   TestServerProcessSubscribeACLCheckDenyObscure
+--- PASS: TestServerProcessSubscribeACLCheckDenyObscure (0.00s)
+=== RUN   TestServerProcessSubscribeErrorDowngrade
+--- PASS: TestServerProcessSubscribeErrorDowngrade (0.00s)
+=== RUN   TestServerProcessPacketUnsubscribe
+--- PASS: TestServerProcessPacketUnsubscribe (0.00s)
+=== RUN   TestServerProcessPacketUnsubscribePackedIDInUse
+--- PASS: TestServerProcessPacketUnsubscribePackedIDInUse (0.00s)
+=== RUN   TestServerProcessPacketUnsubscribeInvalid
+--- PASS: TestServerProcessPacketUnsubscribeInvalid (0.00s)
+=== RUN   TestServerReceivePacketError
+--- PASS: TestServerReceivePacketError (0.00s)
+=== RUN   TestServerRecievePacketDisconnectClientZeroNonZero
+--- PASS: TestServerRecievePacketDisconnectClientZeroNonZero (0.00s)
+=== RUN   TestServerRecievePacketDisconnectClient
+--- PASS: TestServerRecievePacketDisconnectClient (0.00s)
+=== RUN   TestServerProcessPacketDisconnect
+--- PASS: TestServerProcessPacketDisconnect (0.00s)
+=== RUN   TestServerProcessPacketDisconnectNonZeroExpiryViolation
+--- PASS: TestServerProcessPacketDisconnectNonZeroExpiryViolation (0.00s)
+=== RUN   TestServerProcessPacketDisconnectDisconnectWithWillMessage
+--- PASS: TestServerProcessPacketDisconnectDisconnectWithWillMessage (0.00s)
+=== RUN   TestServerProcessPacketAuth
+--- PASS: TestServerProcessPacketAuth (0.00s)
+=== RUN   TestServerProcessPacketAuthInvalidReason
+--- PASS: TestServerProcessPacketAuthInvalidReason (0.00s)
+=== RUN   TestServerProcessPacketAuthFailure
+--- PASS: TestServerProcessPacketAuthFailure (0.00s)
+=== RUN   TestServerSendLWT
+--- PASS: TestServerSendLWT (0.01s)
+=== RUN   TestServerSendLWTRetain
+--- PASS: TestServerSendLWTRetain (0.01s)
+=== RUN   TestServerSendLWTDelayed
+--- PASS: TestServerSendLWTDelayed (0.00s)
+=== RUN   TestServerReadStore
+--- PASS: TestServerReadStore (0.00s)
+=== RUN   TestServerLoadClients
+--- PASS: TestServerLoadClients (0.00s)
+=== RUN   TestServerLoadSubscriptions
+--- PASS: TestServerLoadSubscriptions (0.00s)
+=== RUN   TestServerLoadInflightMessages
+--- PASS: TestServerLoadInflightMessages (0.00s)
+=== RUN   TestServerLoadRetainedMessages
+--- PASS: TestServerLoadRetainedMessages (0.00s)
+=== RUN   TestServerClose
+--- PASS: TestServerClose (0.00s)
+=== RUN   TestServerClearExpiredInflights
+--- PASS: TestServerClearExpiredInflights (0.00s)
+=== RUN   TestServerClearExpiredRetained
+--- PASS: TestServerClearExpiredRetained (0.00s)
+=== RUN   TestServerClearExpiredClients
+--- PASS: TestServerClearExpiredClients (0.00s)
+=== RUN   TestLoadServerInfoRestoreOnRestart
+--- PASS: TestLoadServerInfoRestoreOnRestart (0.00s)
+=== RUN   TestItoa
+--- PASS: TestItoa (0.00s)
+=== RUN   TestServerSubscribe
+=== RUN   TestServerSubscribe/subscribe
+=== RUN   TestServerSubscribe/re-subscribe
+=== RUN   TestServerSubscribe/subscribe_d/e/f
+=== RUN   TestServerSubscribe/re-subscribe_d/e/f_by_different_identifier
+=== RUN   TestServerSubscribe/subscribe_different_handler
+=== RUN   TestServerSubscribe/subscribe_$SYS/info
+=== RUN   TestServerSubscribe/subscribe_invalid_###
+=== RUN   TestServerSubscribe/subscribe_invalid_handler
+--- PASS: TestServerSubscribe (0.00s)
+    --- PASS: TestServerSubscribe/subscribe (0.00s)
+    --- PASS: TestServerSubscribe/re-subscribe (0.00s)
+    --- PASS: TestServerSubscribe/subscribe_d/e/f (0.00s)
+    --- PASS: TestServerSubscribe/re-subscribe_d/e/f_by_different_identifier (0.00s)
+    --- PASS: TestServerSubscribe/subscribe_different_handler (0.00s)
+    --- PASS: TestServerSubscribe/subscribe_$SYS/info (0.00s)
+    --- PASS: TestServerSubscribe/subscribe_invalid_### (0.00s)
+    --- PASS: TestServerSubscribe/subscribe_invalid_handler (0.00s)
+=== RUN   TestServerSubscribeNoInlineClient
+--- PASS: TestServerSubscribeNoInlineClient (0.00s)
+=== RUN   TestServerUnsubscribe
+--- PASS: TestServerUnsubscribe (0.00s)
+=== RUN   TestServerUnsubscribeNoInlineClient
+--- PASS: TestServerUnsubscribeNoInlineClient (0.00s)
+=== RUN   TestPublishToInlineSubscriber
+--- PASS: TestPublishToInlineSubscriber (0.00s)
+=== RUN   TestPublishToInlineSubscribersDifferentFilter
+--- PASS: TestPublishToInlineSubscribersDifferentFilter (0.00s)
+=== RUN   TestPublishToInlineSubscribersDifferentIdentifier
+--- PASS: TestPublishToInlineSubscribersDifferentIdentifier (0.00s)
+=== RUN   TestServerSubscribeWithRetain
+--- PASS: TestServerSubscribeWithRetain (0.00s)
+=== RUN   TestServerSubscribeWithRetainDifferentFilter
+--- PASS: TestServerSubscribeWithRetainDifferentFilter (0.00s)
+=== RUN   TestServerSubscribeWithRetainDifferentIdentifier
+--- PASS: TestServerSubscribeWithRetainDifferentIdentifier (0.00s)
+=== RUN   TestMinimum
+--- PASS: TestMinimum (0.00s)
+=== RUN   TestNewSharedSubscriptions
+--- PASS: TestNewSharedSubscriptions (0.00s)
+=== RUN   TestSharedSubscriptionsAdd
+--- PASS: TestSharedSubscriptionsAdd (0.00s)
+=== RUN   TestSharedSubscriptionsGet
+--- PASS: TestSharedSubscriptionsGet (0.00s)
+=== RUN   TestSharedSubscriptionsGetAll
+--- PASS: TestSharedSubscriptionsGetAll (0.00s)
+=== RUN   TestSharedSubscriptionsLen
+--- PASS: TestSharedSubscriptionsLen (0.00s)
+=== RUN   TestSharedSubscriptionsDelete
+--- PASS: TestSharedSubscriptionsDelete (0.00s)
+=== RUN   TestNewSubscriptions
+--- PASS: TestNewSubscriptions (0.00s)
+=== RUN   TestSubscriptionsAdd
+--- PASS: TestSubscriptionsAdd (0.00s)
+=== RUN   TestSubscriptionsGet
+--- PASS: TestSubscriptionsGet (0.00s)
+=== RUN   TestSubscriptionsGetAll
+--- PASS: TestSubscriptionsGetAll (0.00s)
+=== RUN   TestSubscriptionsLen
+--- PASS: TestSubscriptionsLen (0.00s)
+=== RUN   TestSubscriptionsDelete
+--- PASS: TestSubscriptionsDelete (0.00s)
+=== RUN   TestNewTopicsIndex
+--- PASS: TestNewTopicsIndex (0.00s)
+=== RUN   TestSubscribe
+=== RUN   TestSubscribe/subscribe
+=== RUN   TestSubscribe/subscribe_existed
+=== RUN   TestSubscribe/subscribe_case_sensitive_didnt_exist
+=== RUN   TestSubscribe/wildcard+_sub
+=== RUN   TestSubscribe/wildcard#_sub
+--- PASS: TestSubscribe (0.00s)
+    --- PASS: TestSubscribe/subscribe (0.00s)
+    --- PASS: TestSubscribe/subscribe_existed (0.00s)
+    --- PASS: TestSubscribe/subscribe_case_sensitive_didnt_exist (0.00s)
+    --- PASS: TestSubscribe/wildcard+_sub (0.00s)
+    --- PASS: TestSubscribe/wildcard#_sub (0.00s)
+=== RUN   TestSubscribeShared
+--- PASS: TestSubscribeShared (0.00s)
+=== RUN   TestUnsubscribe
+--- PASS: TestUnsubscribe (0.00s)
+=== RUN   TestUnsubscribeNoCascade
+--- PASS: TestUnsubscribeNoCascade (0.00s)
+=== RUN   TestUnsubscribeShared
+--- PASS: TestUnsubscribeShared (0.00s)
+=== RUN   TestIndexSeek
+--- PASS: TestIndexSeek (0.00s)
+=== RUN   TestIndexTrim
+--- PASS: TestIndexTrim (0.00s)
+=== RUN   TestIndexSet
+--- PASS: TestIndexSet (0.00s)
+=== RUN   TestIndexSetPrefixed
+--- PASS: TestIndexSetPrefixed (0.00s)
+=== RUN   TestRetainMessage
+--- PASS: TestRetainMessage (0.00s)
+=== RUN   TestIsolateParticle
+--- PASS: TestIsolateParticle (0.00s)
+=== RUN   TestScanSubscribers
+--- PASS: TestScanSubscribers (0.00s)
+=== RUN   TestScanSubscribersTopicInheritanceBug
+--- PASS: TestScanSubscribersTopicInheritanceBug (0.00s)
+=== RUN   TestScanSubscribersShared
+--- PASS: TestScanSubscribersShared (0.00s)
+=== RUN   TestSelectSharedSubscriber
+--- PASS: TestSelectSharedSubscriber (0.00s)
+=== RUN   TestMergeSharedSelected
+--- PASS: TestMergeSharedSelected (0.00s)
+=== RUN   TestSubscribersFind
+=== RUN   TestSubscribersFind/filter:'a'_vs_topic:'a'
+=== RUN   TestSubscribersFind/filter:'a/'_vs_topic:'a'
+=== RUN   TestSubscribersFind/filter:'a/'_vs_topic:'a/'
+=== RUN   TestSubscribersFind/filter:'/a'_vs_topic:'/a'
+=== RUN   TestSubscribersFind/filter:'path/to/my/mqtt'_vs_topic:'path/to/my/mqtt'
+=== RUN   TestSubscribersFind/filter:'path/to/+/mqtt'_vs_topic:'path/to/my/mqtt'
+=== RUN   TestSubscribersFind/filter:'+/to/+/mqtt'_vs_topic:'path/to/my/mqtt'
+=== RUN   TestSubscribersFind/filter:'#'_vs_topic:'path/to/my/mqtt'
+=== RUN   TestSubscribersFind/filter:'+/+/+/+'_vs_topic:'path/to/my/mqtt'
+=== RUN   TestSubscribersFind/filter:'+/+/+/#'_vs_topic:'path/to/my/mqtt'
+=== RUN   TestSubscribersFind/filter:'zen/#'_vs_topic:'zen'
+=== RUN   TestSubscribersFind/filter:'trailing-end/#'_vs_topic:'trailing-end/'
+=== RUN   TestSubscribersFind/filter:'+/prefixed'_vs_topic:'/prefixed'
+=== RUN   TestSubscribersFind/filter:'+/+/#'_vs_topic:'path/to/my/mqtt'
+=== RUN   TestSubscribersFind/filter:'path/to/'_vs_topic:'path/to/my/mqtt'
+=== RUN   TestSubscribersFind/filter:'#/stuff'_vs_topic:'path/to/my/mqtt'
+=== RUN   TestSubscribersFind/filter:'#'_vs_topic:'$SYS/info'
+=== RUN   TestSubscribersFind/filter:'$SYS/#'_vs_topic:'$SYS/info'
+=== RUN   TestSubscribersFind/filter:'+/info'_vs_topic:'$SYS/info'
+--- PASS: TestSubscribersFind (0.00s)
+    --- PASS: TestSubscribersFind/filter:'a'_vs_topic:'a' (0.00s)
+    --- PASS: TestSubscribersFind/filter:'a/'_vs_topic:'a' (0.00s)
+    --- PASS: TestSubscribersFind/filter:'a/'_vs_topic:'a/' (0.00s)
+    --- PASS: TestSubscribersFind/filter:'/a'_vs_topic:'/a' (0.00s)
+    --- PASS: TestSubscribersFind/filter:'path/to/my/mqtt'_vs_topic:'path/to/my/mqtt' (0.00s)
+    --- PASS: TestSubscribersFind/filter:'path/to/+/mqtt'_vs_topic:'path/to/my/mqtt' (0.00s)
+    --- PASS: TestSubscribersFind/filter:'+/to/+/mqtt'_vs_topic:'path/to/my/mqtt' (0.00s)
+    --- PASS: TestSubscribersFind/filter:'#'_vs_topic:'path/to/my/mqtt' (0.00s)
+    --- PASS: TestSubscribersFind/filter:'+/+/+/+'_vs_topic:'path/to/my/mqtt' (0.00s)
+    --- PASS: TestSubscribersFind/filter:'+/+/+/#'_vs_topic:'path/to/my/mqtt' (0.00s)
+    --- PASS: TestSubscribersFind/filter:'zen/#'_vs_topic:'zen' (0.00s)
+    --- PASS: TestSubscribersFind/filter:'trailing-end/#'_vs_topic:'trailing-end/' (0.00s)
+    --- PASS: TestSubscribersFind/filter:'+/prefixed'_vs_topic:'/prefixed' (0.00s)
+    --- PASS: TestSubscribersFind/filter:'+/+/#'_vs_topic:'path/to/my/mqtt' (0.00s)
+    --- PASS: TestSubscribersFind/filter:'path/to/'_vs_topic:'path/to/my/mqtt' (0.00s)
+    --- PASS: TestSubscribersFind/filter:'#/stuff'_vs_topic:'path/to/my/mqtt' (0.00s)
+    --- PASS: TestSubscribersFind/filter:'#'_vs_topic:'$SYS/info' (0.00s)
+    --- PASS: TestSubscribersFind/filter:'$SYS/#'_vs_topic:'$SYS/info' (0.00s)
+    --- PASS: TestSubscribersFind/filter:'+/info'_vs_topic:'$SYS/info' (0.00s)
+=== RUN   TestMessagesPattern
+=== RUN   TestMessagesPattern/filter:'a/b/c/d
+=== RUN   TestMessagesPattern/filter:'$SYS/+
+=== RUN   TestMessagesPattern/filter:'$SYS/#
+=== RUN   TestMessagesPattern/filter:'#
+=== RUN   TestMessagesPattern/filter:'a/b/c/+
+=== RUN   TestMessagesPattern/filter:'a/+/c/+
+=== RUN   TestMessagesPattern/filter:'+/+/+/d
+=== RUN   TestMessagesPattern/filter:'q/w/e/#
+=== RUN   TestMessagesPattern/filter:'+/+/+/+
+=== RUN   TestMessagesPattern/filter:'q/#
+=== RUN   TestMessagesPattern/filter:'asdf
+=== RUN   TestMessagesPattern/filter:'
+=== RUN   TestMessagesPattern/filter:'##01
+--- PASS: TestMessagesPattern (0.00s)
+    --- PASS: TestMessagesPattern/filter:'a/b/c/d (0.00s)
+    --- PASS: TestMessagesPattern/filter:'$SYS/+ (0.00s)
+    --- PASS: TestMessagesPattern/filter:'$SYS/# (0.00s)
+    --- PASS: TestMessagesPattern/filter:'# (0.00s)
+    --- PASS: TestMessagesPattern/filter:'a/b/c/+ (0.00s)
+    --- PASS: TestMessagesPattern/filter:'a/+/c/+ (0.00s)
+    --- PASS: TestMessagesPattern/filter:'+/+/+/d (0.00s)
+    --- PASS: TestMessagesPattern/filter:'q/w/e/# (0.00s)
+    --- PASS: TestMessagesPattern/filter:'+/+/+/+ (0.00s)
+    --- PASS: TestMessagesPattern/filter:'q/# (0.00s)
+    --- PASS: TestMessagesPattern/filter:'asdf (0.00s)
+    --- PASS: TestMessagesPattern/filter:' (0.00s)
+    --- PASS: TestMessagesPattern/filter:'##01 (0.00s)
+=== RUN   TestNewParticles
+--- PASS: TestNewParticles (0.00s)
+=== RUN   TestParticlesAdd
+--- PASS: TestParticlesAdd (0.00s)
+=== RUN   TestParticlesGet
+--- PASS: TestParticlesGet (0.00s)
+=== RUN   TestParticlesGetAll
+--- PASS: TestParticlesGetAll (0.00s)
+=== RUN   TestParticlesLen
+--- PASS: TestParticlesLen (0.00s)
+=== RUN   TestParticlesDelete
+--- PASS: TestParticlesDelete (0.00s)
+=== RUN   TestIsValid
+--- PASS: TestIsValid (0.00s)
+=== RUN   TestIsValidForPublish
+--- PASS: TestIsValidForPublish (0.00s)
+=== RUN   TestIsSharedFilter
+--- PASS: TestIsSharedFilter (0.00s)
+=== RUN   TestNewInboundAliases
+--- PASS: TestNewInboundAliases (0.00s)
+=== RUN   TestInboundAliasesSet
+--- PASS: TestInboundAliasesSet (0.00s)
+=== RUN   TestInboundAliasesSetMaxZero
+--- PASS: TestInboundAliasesSetMaxZero (0.00s)
+=== RUN   TestNewOutboundAliases
+--- PASS: TestNewOutboundAliases (0.00s)
+=== RUN   TestOutboundAliasesSet
+--- PASS: TestOutboundAliasesSet (0.00s)
+=== RUN   TestOutboundAliasesSetMaxZero
+--- PASS: TestOutboundAliasesSetMaxZero (0.00s)
+=== RUN   TestNewTopicAliases
+--- PASS: TestNewTopicAliases (0.00s)
+=== RUN   TestNewInlineSubscriptions
+--- PASS: TestNewInlineSubscriptions (0.00s)
+=== RUN   TestInlineSubscriptionAdd
+--- PASS: TestInlineSubscriptionAdd (0.00s)
+=== RUN   TestInlineSubscriptionGet
+--- PASS: TestInlineSubscriptionGet (0.00s)
+=== RUN   TestInlineSubscriptionsGetAll
+--- PASS: TestInlineSubscriptionsGetAll (0.00s)
+=== RUN   TestInlineSubscriptionDelete
+--- PASS: TestInlineSubscriptionDelete (0.00s)
+=== RUN   TestInlineSubscribe
+=== RUN   TestInlineSubscribe/subscribe
+=== RUN   TestInlineSubscribe/subscribe_existed
+=== RUN   TestInlineSubscribe/subscribe_different_identifier
+=== RUN   TestInlineSubscribe/subscribe_case_sensitive_didnt_exist
+=== RUN   TestInlineSubscribe/wildcard+_sub
+=== RUN   TestInlineSubscribe/wildcard#_sub
+--- PASS: TestInlineSubscribe (0.00s)
+    --- PASS: TestInlineSubscribe/subscribe (0.00s)
+    --- PASS: TestInlineSubscribe/subscribe_existed (0.00s)
+    --- PASS: TestInlineSubscribe/subscribe_different_identifier (0.00s)
+    --- PASS: TestInlineSubscribe/subscribe_case_sensitive_didnt_exist (0.00s)
+    --- PASS: TestInlineSubscribe/wildcard+_sub (0.00s)
+    --- PASS: TestInlineSubscribe/wildcard#_sub (0.00s)
+=== RUN   TestInlineUnsubscribe
+--- PASS: TestInlineUnsubscribe (0.00s)
+FAIL

@@ -1,0 +1,41 @@
+# mochi-mqtt's own tests on QNX, one line per package; [pass skip fail] count top-level tests
+# mochi-mqtt v2.7.9 (5b7f94bde4072edf6db62b69345f9454cae4936f), no patches
+# date: 2026-11-30T12:34:19Z to 12:36:04Z
+# toolchain: the test binaries were built with go1.27.4 and the qnx patch series at checkout
+#   e207a253, golang.org/x/sys v0.45.0 + patches/x-sys
+# target: QNX qnx8go 8.0.0 2026/10/30-09:10:05EDT x86pc x86_64 (2 GB, ssh port 2222)
+# test binary args: -test.short -test.v -test.timeout=30m, run from the package directory
+#   of a copy of the module, TMPDIR in that copy; the test binaries are built with -mod=mod,
+#   since go.mod needs updating once golang.org/x/sys is replaced. Times are seen from the
+#   host (loaded by an emulated aarch64 target) and include up to 26 s of polling.
+# full log of the package that did not pass: mochi-mqtt_github.com_mochi-mqtt_server_v2.txt
+FAIL       github.com/mochi-mqtt/server/v2 (28s, exit 1) [pass 312 skip 0 fail 1]  mochi-mqtt_github.com_mochi-mqtt_server_v2.txt
+ok         github.com/mochi-mqtt/server/v2/hooks/auth (6s) [pass 24 skip 0 fail 0]
+ok         github.com/mochi-mqtt/server/v2/hooks/storage (7s) [pass 13 skip 0 fail 0]
+ok         github.com/mochi-mqtt/server/v2/hooks/storage/redis (27s) [pass 57 skip 0 fail 0]
+ok         github.com/mochi-mqtt/server/v2/listeners (7s) [pass 72 skip 0 fail 0]
+ok         github.com/mochi-mqtt/server/v2/mempool (7s) [pass 3 skip 0 fail 0]
+ok         github.com/mochi-mqtt/server/v2/packets (7s) [pass 57 skip 0 fail 0]
+ok         github.com/mochi-mqtt/server/v2/system (6s) [pass 1 skip 0 fail 0]
+build-fail github.com/mochi-mqtt/server/v2/config
+build-fail github.com/mochi-mqtt/server/v2/hooks/storage/badger
+build-fail github.com/mochi-mqtt/server/v2/hooks/storage/bolt
+build-fail github.com/mochi-mqtt/server/v2/hooks/storage/pebble
+#
+# The failure, TestServerProcessPublishACLCheckDeny/v4_QOS2 ("expected: true, actual: false"
+# for the client being closed), is a race of the test that fails on Linux as well; in
+# classification.txt with its runs. With the toolchain at checkout 8e8218ab the same package
+# passed (313 tests).
+#
+# The four packages whose test binaries do not build for qnx (GOOS=qnx GOARCH=amd64
+# go test -c), all because of storage back ends the broker does not need; config
+# imports all three:
+#   github.com/dgraph-io/ristretto v0.1.1 (badger): z/mmap_unix.go:46-50: undefined:
+#     unix.MADV_NORMAL, unix.MADV_RANDOM, unix.Madvise (QNX has no madvise)
+#   go.etcd.io/bbolt v1.3.5: bolt_unix.go:58,88: undefined: syscall.MADV_RANDOM,
+#     syscall.SYS_MADVISE
+#   github.com/cockroachdb/pebble v1.1.0: vfs/file_lock_generic.go:17: undefined: defFS;
+#     vfs/vfs.go:192: defaultFS does not implement FS (missing method GetDiskUsage);
+#     vfs/vfs.go:201: undefined: wrapOSFileImpl; vfs/mem_fs.go:350: undefined: errNotEmpty
+#     (its per-OS files have no qnx variant)
+# No log of these runs contains "interrupted function call".

@@ -1,0 +1,122 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Mon, 30 Nov 2026 14:26:36 +0900
+Subject: [PATCH 1/3] server/pse: process usage on qnx
+
+QNX OS 8.0 has no /proc/<pid>/stat, sysctl kern.proc or ps. Its process
+manager reports the counters of an address space as text lines such as
+"as_stats.rss=0x4a93 (74.574MB)" (in pages) in /proc/<pid>/vmstat, and
+getrusage gives the CPU time. ProcUsage takes the RSS from as_stats.rss
+and the virtual size from as_stats.map_size, and computes the CPU use
+from getrusage once a second, as pse_linux.go does from /proc.
+
+Without this file the package has no Go files for qnx and the server
+does not build. Checked on QNX 8.0 x86_64 with scripts/m8-check.sh of
+the qnx8go repository (evidence/x86_64/m8.txt): the "mem" of /varz is
+the as_stats.rss of /proc/<pid>/vmstat, and its "cpu" follows the CPU
+seconds that pidin reports for the process under load.
+
+diff --git a/server/pse/pse_qnx.go b/server/pse/pse_qnx.go
+new file mode 100644
+index 000000000..1f6e89c42
+--- /dev/null
++++ b/server/pse/pse_qnx.go
+@@ -0,0 +1,98 @@
++// Copyright 2026 The NATS Authors
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++// http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++//go:build qnx
++
++package pse
++
++import (
++	"bytes"
++	"fmt"
++	"os"
++	"strconv"
++	"sync/atomic"
++	"time"
++
++	"golang.org/x/sys/unix"
++)
++
++// QNX has no /proc/<pid>/stat. The process manager reports the counters
++// of an address space, in pages, as lines such as
++// "as_stats.rss=0x4a93 (74.574MB)" in /proc/<pid>/vmstat. CPU time comes
++// from getrusage.
++
++var (
++	pageSize = int64(os.Getpagesize())
++	ipcpu    int64 // CPU use over the last second, in tenths of a percent
++	lastCPU  int64
++	lastWall time.Time
++)
++
++func init() {
++	periodic()
++}
++
++func cpuNanos() (int64, error) {
++	var ru unix.Rusage
++	if err := unix.Getrusage(unix.RUSAGE_SELF, &ru); err != nil {
++		return 0, err
++	}
++	return (ru.Utime.Sec+ru.Stime.Sec)*1e9 + (int64(ru.Utime.Usec)+int64(ru.Stime.Usec))*1e3, nil
++}
++
++// Sampling function to keep pcpu relevant.
++func periodic() {
++	now := time.Now()
++	if t, err := cpuNanos(); err == nil {
++		if !lastWall.IsZero() {
++			if wall := now.Sub(lastWall).Nanoseconds(); wall > 0 {
++				atomic.StoreInt64(&ipcpu, (t-lastCPU)*1000/wall)
++			}
++		}
++		lastCPU, lastWall = t, now
++	}
++	time.AfterFunc(1*time.Second, periodic)
++}
++
++// vmstat returns the page count of the line name=0x... in b.
++func vmstat(b []byte, name string) (int64, error) {
++	for _, line := range bytes.Split(b, []byte{'\n'}) {
++		k, v, ok := bytes.Cut(line, []byte{'='})
++		if !ok || string(k) != name {
++			continue
++		}
++		v, _, _ = bytes.Cut(v, []byte{' '})
++		return strconv.ParseInt(string(v), 0, 64)
++	}
++	return 0, fmt.Errorf("%s not found", name)
++}
++
++// ProcUsage returns CPU usage
++func ProcUsage(pcpu *float64, rss, vss *int64) error {
++	b, err := os.ReadFile("/proc/self/vmstat")
++	if err != nil {
++		return err
++	}
++	r, err := vmstat(b, "as_stats.rss")
++	if err != nil {
++		return err
++	}
++	v, err := vmstat(b, "as_stats.map_size")
++	if err != nil {
++		return err
++	}
++	*rss = r * pageSize
++	*vss = v * pageSize
++	*pcpu = float64(atomic.LoadInt64(&ipcpu)) / 10.0
++	return nil
++}

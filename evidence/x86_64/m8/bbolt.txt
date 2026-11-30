@@ -1,0 +1,43 @@
+# bbolt's own tests on QNX, one line per package; [pass skip fail] count top-level tests
+# bbolt v1.5.0 (e7a8b2dd498494a3766ba24dd94d3509e5588485) with patches/showcase/bbolt/0001-0003
+# date: 2026-11-30T10:22:50Z to 2026-11-30T10:26:14Z
+# toolchain: the test binaries were built with go1.27.4 and the qnx patch series at checkout
+#   64d12e5c, golang.org/x/sys v0.45.0 + patches/x-sys (that 6 GB target is gone; with
+#   e207a253 bbolt ran in scripts/m8-check.sh only, evidence/x86_64/m8.txt)
+# target: QNX qnx8go 8.0.0 2026/10/30-09:10:05EDT x86pc x86_64 (6 GB)
+# test binary args: -test.short -test.v -test.timeout=30m, run from the package directory
+#   of a copy of the module, TMPDIR in that copy (qnx6); times are seen from the host and
+#   include up to 26 s of polling
+# logs of the packages that did not pass: bbolt_go.etcd.io_bbolt.txt (the failing tests
+#   only; the full log has 141 KB), bbolt_go.etcd.io_bbolt_tests_failpoint.txt (full)
+FAIL       go.etcd.io/bbolt (147s, exit 1) [pass 157 skip 43 fail 2]  bbolt_go.etcd.io_bbolt.txt
+ok         go.etcd.io/bbolt/cmd/bbolt/command (15s) [pass 34 skip 0 fail 0]
+ok         go.etcd.io/bbolt/internal/common (6s) [pass 4 skip 0 fail 0]
+ok         go.etcd.io/bbolt/internal/freelist (7s) [pass 30 skip 0 fail 0]
+ok         go.etcd.io/bbolt/internal/surgeon (7s) [pass 5 skip 0 fail 0]
+ok         go.etcd.io/bbolt/internal/tests (8s) [pass 2 skip 0 fail 0]
+FAIL       go.etcd.io/bbolt/tests/failpoint (7s, exit 1) [pass 0 skip 0 fail 8]  bbolt_go.etcd.io_bbolt_tests_failpoint.txt
+#
+# The failures, each run alone 3 times on the target and 3 times on the host, with their
+# classes, are in classification.txt: TestDB_MaxSizeWithHighInitialMMapDoesNotGrowOnWrite
+# and TestTx_Check_CorruptPage (b), the eight tests of tests/failpoint (d).
+#
+# Earlier runs on the 2 GB target (toolchain checkout 8e8218ab, the same bbolt), logs not
+# kept:
+FAIL       go.etcd.io/bbolt (24s, exit 2) [pass 45 skip 3 fail 0]
+#   ended in TestBucket_Put_ValueTooLarge with "fatal error: runtime: out of memory" in
+#   runtime.sysUsedOS: the test allocates 2 GiB (make([]byte, 0x7fffffff)) and QNX does
+#   not overcommit; 3/3 alone on that target, PASS on the 6 GB target above. (b)
+FAIL       go.etcd.io/bbolt (124s, lowest free memory 162 MB) [pass 155 skip 43 fail 3]
+#   the same with -test.skip=TestBucket_Put_ValueTooLarge. The third failure there,
+#   TestDB_Open_InitialMmapSize ("unexpected that the writer is blocked for a long time",
+#   "not enough memory"), maps 1 GiB; on QNX the file grows to the mapping's size (patch
+#   0002) and a MAP_SHARED file mapping is a copy held in RAM, so free memory fell to
+#   162 MB; it passes on the 6 GB target. (b)
+#
+# Control, bbolt with patches 0001-0002 only (no msync(MS_INVALIDATE) after writes),
+# -test.skip=TestBucket_Put_ValueTooLarge, 2 GB target:
+FAIL       go.etcd.io/bbolt (2s, exit 255) [pass 10 skip 1 fail 0]
+#   the first test that writes a database, TestBucket_Get_NonExistent, ends the binary in
+#   bbolt's consistency check: "page 3: reachable freed". scripts/m8-check.sh repeats this
+#   control with a test program (evidence/x86_64/m8.txt, "boltcheck-stale").

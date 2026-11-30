@@ -1,0 +1,110 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Mon, 30 Nov 2026 14:42:40 +0900
+Subject: [PATCH 2/3] Grow the file to the mapping size on qnx
+
+QNX OS 8.0 refuses a mapping that reaches past the end of the file:
+mmap fails with ENXIO as soon as the length goes beyond the page that
+holds the last byte, where Linux maps it and only access beyond the end
+faults. bbolt maps more than the file holds (32 KB for a new database of
+16 KB, then the next mmap size), so Open failed on qnx with "no such
+device or address". Grow the file to the size of the mapping before
+mapping it, as bolt_windows.go does, and treat qnx like windows where
+db.go accounts for that growth against MaxSize. A read-only database is
+mapped up to its end instead.
+
+The QNX behaviour is shown by qnx/tests/facts/mmapfile.c of the qnx8go
+repository, step 8 (evidence/x86_64/facts/mmapfile.txt); built for
+qnx/amd64, qnx/arm64, linux, darwin, freebsd and windows.
+
+diff --git a/bolt_unix.go b/bolt_unix.go
+index 9e74808..9cae23a 100644
+--- a/bolt_unix.go
++++ b/bolt_unix.go
+@@ -52,6 +52,11 @@ func funlock(db *DB) error {
+ 
+ // mmap memory maps a DB's data file.
+ func mmap(db *DB, sz int) error {
++	sz, err := mmapSize(db, sz)
++	if err != nil {
++		return err
++	}
++
+ 	// Map the data file to memory.
+ 	b, err := unix.Mmap(int(db.file.Fd()), 0, sz, syscall.PROT_READ, syscall.MAP_SHARED|db.MmapFlags)
+ 	if err != nil {
+diff --git a/bolt_unix_other.go b/bolt_unix_other.go
+index 87060f9..a1aca57 100644
+--- a/bolt_unix_other.go
++++ b/bolt_unix_other.go
+@@ -18,3 +18,8 @@ func madviseRandom(b []byte) error {
+ 	}
+ 	return nil
+ }
++
++// mmapSize returns the size to map for a mapping of sz bytes.
++func mmapSize(db *DB, sz int) (int, error) {
++	return sz, nil
++}
+diff --git a/bolt_unix_qnx.go b/bolt_unix_qnx.go
+index 2d56804..6728781 100644
+--- a/bolt_unix_qnx.go
++++ b/bolt_unix_qnx.go
+@@ -2,8 +2,35 @@
+ 
+ package bbolt
+ 
++import (
++	"fmt"
++	"os"
++)
++
+ // madviseRandom does nothing: QNX has no madvise. The advice is only a
+ // hint, and other platforms ignore ENOSYS from it as well.
+ func madviseRandom(b []byte) error {
+ 	return nil
+ }
++
++// mmapSize prepares the file for a mapping of sz bytes and returns the
++// size to map. QNX refuses a mapping that reaches past the end of the
++// file (ENXIO), so the file is first grown to the size of the mapping, as
++// bolt_windows.go does. A read-only database is mapped up to its end.
++func mmapSize(db *DB, sz int) (int, error) {
++	info, err := db.file.Stat()
++	if err != nil {
++		return 0, fmt.Errorf("mmap stat error: %s", err)
++	}
++	if int64(sz) <= info.Size() {
++		return sz, nil
++	}
++	if db.readOnly {
++		pg := int64(os.Getpagesize())
++		return int((info.Size() + pg - 1) / pg * pg), nil
++	}
++	if err := db.file.Truncate(int64(sz)); err != nil {
++		return 0, fmt.Errorf("truncate: %s", err)
++	}
++	return sz, nil
++}
+diff --git a/db.go b/db.go
+index 5babb6a..118e248 100644
+--- a/db.go
++++ b/db.go
+@@ -487,7 +487,7 @@ func (db *DB) mmap(minsz int) (err error) {
+ 		// In practice, this check mainly applies when opening a database with a large
+ 		// InitialMmapSize. In all other cases, file growth is already guarded during
+ 		// page allocation.
+-		if size > fileSize && runtime.GOOS == "windows" {
++		if size > fileSize && (runtime.GOOS == "windows" || runtime.GOOS == "qnx") {
+ 			db.Logger().Errorf("[GOOS: %s, GOARCH: %s] maximum db size reached, size: %d, db.MaxSize: %d", runtime.GOOS, runtime.GOARCH, size, db.MaxSize)
+ 			return berrors.ErrMaxSizeReached
+ 		}
+@@ -1188,7 +1188,7 @@ func (db *DB) allocate(txid common.Txid, count int) (*common.Page, error) {
+ 		if err != nil {
+ 			return nil, fmt.Errorf("mmap size calculation error: %w", err)
+ 		}
+-		if runtime.GOOS == "windows" {
++		if runtime.GOOS == "windows" || runtime.GOOS == "qnx" {
+ 			// nextAllocSize may not exactly match nextMmapSize.
+ 			// On Windows, this mismatch may cause the file size to slightly exceed maxSize,
+ 			// while it is harmless on other platforms.

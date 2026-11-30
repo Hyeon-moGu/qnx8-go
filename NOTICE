@@ -15,6 +15,27 @@ listed here and kept in separate, marked patches):
     https://github.com/XIAZY/go-qnx
   - qnx65-armv7-toolchain, https://github.com/luka-dev/qnx65-armv7-toolchain
 
+patches/x-sys/ modifies golang.org/x/sys, https://go.googlesource.com/sys,
+Copyright 2009 The Go Authors, BSD 3-Clause license; the tree is fetched
+at the version recorded in UPSTREAM.
+
+patches/showcase/ holds patches to two third-party projects, used to show
+that they build and run on QNX OS 8.0 with this port:
+
+  - nats-server v2.15.3, https://github.com/nats-io/nats-server,
+    Apache License 2.0: process usage, system memory and available disk
+    space on qnx.
+  - bbolt v1.5.0, https://github.com/etcd-io/bbolt, MIT License: no
+    madvise, the file grown to the mapping size, and the mapping kept
+    current on qnx.
+
+Each of these patches is offered under the licence of the project it
+applies to. mochi-mqtt v2.7.9 (MIT License) and grpc-go v1.85.0 (Apache
+License 2.0) are used unmodified. scripts/m8-fetch.sh fetches the four at
+the commits pinned in qnx/showcase/VERSIONS, and the go command fetches
+the client libraries named in qnx/showcase/go.mod. No source of these
+projects is distributed here beyond the context lines of the patches.
+
 QNX is a trademark of BlackBerry Limited. This project is not affiliated
 with or endorsed by BlackBerry or QNX. No QNX SDP files are distributed in
 this repository; building requires your own QNX SDP 8.0 installation.

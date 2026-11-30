@@ -1,0 +1,68 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Mon, 30 Nov 2026 14:26:36 +0900
+Subject: [PATCH 2/3] server/sysmem: system memory on qnx
+
+QNX OS 8.0 has no sysctl hw.physmem, and sysconf(_SC_PHYS_PAGES) is not
+supported there (getconf reports PHYS_PAGES undefined). The process
+manager reports the number of RAM pages it manages as the line
+"page_count=0x7ff7f (1.999GB)" in /proc/vm/stats; Memory returns it
+times the page size, or 0 if it cannot be read, as for wasm.
+
+Without this file the package has no Go files for qnx and the server
+does not build. Checked on QNX 8.0 x86_64 (2 GB) with scripts/m8-check.sh
+of the qnx8go repository: the default JetStream max_memory in /varz is
+75% of page_count pages (evidence/x86_64/m8.txt).
+
+diff --git a/server/sysmem/mem_qnx.go b/server/sysmem/mem_qnx.go
+new file mode 100644
+index 000000000..e47027775
+--- /dev/null
++++ b/server/sysmem/mem_qnx.go
+@@ -0,0 +1,46 @@
++// Copyright 2026 The NATS Authors
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++// http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++//go:build qnx
++
++package sysmem
++
++import (
++	"bytes"
++	"os"
++	"strconv"
++)
++
++// Memory returns the RAM managed by the QNX process manager. QNX has no
++// sysctl hw.physmem and sysconf(_SC_PHYS_PAGES) is not supported; the
++// process manager reports the number of pages as the line
++// "page_count=0x7ff7f (1.999GB)" in /proc/vm/stats.
++func Memory() int64 {
++	b, err := os.ReadFile("/proc/vm/stats")
++	if err != nil {
++		return 0
++	}
++	for _, line := range bytes.Split(b, []byte{'\n'}) {
++		k, v, ok := bytes.Cut(line, []byte{'='})
++		if !ok || string(k) != "page_count" {
++			continue
++		}
++		v, _, _ = bytes.Cut(v, []byte{' '})
++		n, err := strconv.ParseInt(string(v), 0, 64)
++		if err != nil {
++			return 0
++		}
++		return n * int64(os.Getpagesize())
++	}
++	return 0
++}

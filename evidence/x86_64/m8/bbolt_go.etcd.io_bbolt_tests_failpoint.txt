@@ -1,0 +1,74 @@
+# go.etcd.io/bbolt/tests/failpoint on QNX (bbolt.txt): full -test.v log
+=== RUN   TestFailpoint_MapFail
+    db_failpoint_test.go:22: 
+        	Error Trace:	/home/user/qnx8go-m7/showcase/tests-src/bbolt-p2/tests/failpoint/db_failpoint_test.go:22
+        	Error:      	Received unexpected error:
+        	            	failpoint: failpoint does not exist
+        	Test:       	TestFailpoint_MapFail
+--- FAIL: TestFailpoint_MapFail (0.00s)
+=== RUN   TestFailpoint_UnmapFail_DbClose
+    db_failpoint_test.go:42: 
+        	Error Trace:	/home/user/qnx8go-m7/showcase/tests-src/bbolt-p2/tests/failpoint/db_failpoint_test.go:42
+        	Error:      	Received unexpected error:
+        	            	failpoint: failpoint does not exist
+        	Test:       	TestFailpoint_UnmapFail_DbClose
+--- FAIL: TestFailpoint_UnmapFail_DbClose (0.00s)
+=== RUN   TestFailpoint_mLockFail
+    db_failpoint_test.go:58: 
+        	Error Trace:	/home/user/qnx8go-m7/showcase/tests-src/bbolt-p2/tests/failpoint/db_failpoint_test.go:58
+        	Error:      	Received unexpected error:
+        	            	failpoint: failpoint does not exist
+        	Test:       	TestFailpoint_mLockFail
+--- FAIL: TestFailpoint_mLockFail (0.00s)
+=== RUN   TestFailpoint_mLockFail_When_remap
+    btesting.go:54: Opening bbolt DB at: /data/showcase/t/bbolt-p2/.tmp/TestFailpoint_mLockFail_When_remap2584343278/001/db
+    db_failpoint_test.go:78: 
+        	Error Trace:	/home/user/qnx8go-m7/showcase/tests-src/bbolt-p2/tests/failpoint/db_failpoint_test.go:78
+        	Error:      	Received unexpected error:
+        	            	failpoint: failpoint does not exist
+        	Test:       	TestFailpoint_mLockFail_When_remap
+    btesting.go:96: Closing bbolt DB at: /data/showcase/t/bbolt-p2/.tmp/TestFailpoint_mLockFail_When_remap2584343278/001/db
+--- FAIL: TestFailpoint_mLockFail_When_remap (0.08s)
+=== RUN   TestFailpoint_ResizeFileFail
+    btesting.go:54: Opening bbolt DB at: /data/showcase/t/bbolt-p2/.tmp/TestFailpoint_ResizeFileFail1203070246/001/db
+    db_failpoint_test.go:106: 
+        	Error Trace:	/home/user/qnx8go-m7/showcase/tests-src/bbolt-p2/tests/failpoint/db_failpoint_test.go:106
+        	Error:      	Received unexpected error:
+        	            	failpoint: failpoint does not exist
+        	Test:       	TestFailpoint_ResizeFileFail
+    btesting.go:96: Closing bbolt DB at: /data/showcase/t/bbolt-p2/.tmp/TestFailpoint_ResizeFileFail1203070246/001/db
+--- FAIL: TestFailpoint_ResizeFileFail (0.01s)
+=== RUN   TestFailpoint_LackOfDiskSpace
+    btesting.go:54: Opening bbolt DB at: /data/showcase/t/bbolt-p2/.tmp/TestFailpoint_LackOfDiskSpace772273216/001/db
+    db_failpoint_test.go:134: 
+        	Error Trace:	/home/user/qnx8go-m7/showcase/tests-src/bbolt-p2/tests/failpoint/db_failpoint_test.go:134
+        	Error:      	Received unexpected error:
+        	            	failpoint: failpoint does not exist
+        	Test:       	TestFailpoint_LackOfDiskSpace
+    btesting.go:96: Closing bbolt DB at: /data/showcase/t/bbolt-p2/.tmp/TestFailpoint_LackOfDiskSpace772273216/001/db
+--- FAIL: TestFailpoint_LackOfDiskSpace (0.01s)
+=== RUN   TestIssue72
+    btesting.go:54: Opening bbolt DB at: /data/showcase/t/bbolt-p2/.tmp/TestIssue723573163953/001/db
+    db_failpoint_test.go:205: 
+        	Error Trace:	/home/user/qnx8go-m7/showcase/tests-src/bbolt-p2/tests/failpoint/db_failpoint_test.go:205
+        	Error:      	Received unexpected error:
+        	            	failpoint: failpoint does not exist
+        	Test:       	TestIssue72
+    btesting.go:96: Closing bbolt DB at: /data/showcase/t/bbolt-p2/.tmp/TestIssue723573163953/001/db
+--- FAIL: TestIssue72 (0.03s)
+=== RUN   TestTx_Rollback_Freelist
+    btesting.go:54: Opening bbolt DB at: /data/showcase/t/bbolt-p2/.tmp/TestTx_Rollback_Freelist2718466202/001/db
+    db_failpoint_test.go:278: Populate some data to have at least 5 leaf pages.
+    db_failpoint_test.go:302: Remove some keys to have at least 3 more free pages.
+    db_failpoint_test.go:314: Close and then reopen the db to release all pending free pages.
+    btesting.go:96: Closing bbolt DB at: /data/showcase/t/bbolt-p2/.tmp/TestTx_Rollback_Freelist2718466202/001/db
+    btesting.go:126: Reopening bbolt DB at: /data/showcase/t/bbolt-p2/.tmp/TestTx_Rollback_Freelist2718466202/001/db
+    db_failpoint_test.go:318: Enable the `beforeWriteMetaError` failpoint.
+    db_failpoint_test.go:319: 
+        	Error Trace:	/home/user/qnx8go-m7/showcase/tests-src/bbolt-p2/tests/failpoint/db_failpoint_test.go:319
+        	Error:      	Received unexpected error:
+        	            	failpoint: failpoint does not exist
+        	Test:       	TestTx_Rollback_Freelist
+    btesting.go:96: Closing bbolt DB at: /data/showcase/t/bbolt-p2/.tmp/TestTx_Rollback_Freelist2718466202/001/db
+--- FAIL: TestTx_Rollback_Freelist (0.03s)
+FAIL
