@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Mon, 30 Nov 2026 10:27:55 +0900
-Subject: [PATCH 37/61] syscall: print TCFLSH unsigned on qnx
+Subject: [PATCH 37/62] syscall: print TCFLSH unsigned on qnx
 
 QNX's <sys/ioctl.h> builds request codes as int: _IOC(inout, group,
 num, len) is (int)(inout | ...), and IOC_IN is 0x80000000u, so every

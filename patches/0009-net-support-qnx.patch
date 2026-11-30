@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Thu, 26 Nov 2026 09:20:45 +0900
-Subject: [PATCH 09/61] net: support qnx
+Subject: [PATCH 09/62] net: support qnx
 
 QNX's io-sock network stack derives from FreeBSD: use the BSD socket
 option code, kern.ipc.somaxconn for the listen backlog, TCP keepalive

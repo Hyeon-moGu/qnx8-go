@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Mon, 30 Nov 2026 11:32:55 +0900
-Subject: [PATCH 45/61] cmd/go/internal/lockedfile/internal/filelock: use flock
+Subject: [PATCH 45/62] cmd/go/internal/lockedfile/internal/filelock: use flock
  on qnx
 
 The package had no implementation for qnx, so cmd/go did not build.

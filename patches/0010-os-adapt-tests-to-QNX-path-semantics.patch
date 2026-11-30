@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Thu, 26 Nov 2026 09:20:45 +0900
-Subject: [PATCH 10/61] os: adapt tests to QNX path semantics
+Subject: [PATCH 10/62] os: adapt tests to QNX path semantics
 
 Each difference was verified with a C program on QNX 8.0:
   - QNX resolves ".." textually, before following symbolic links, so

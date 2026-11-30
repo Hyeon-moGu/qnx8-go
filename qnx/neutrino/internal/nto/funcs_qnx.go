@@ -227,6 +227,22 @@ func Close(fd int32) syscall.Errno {
 	return minusOne(int32(c.Do()), c.Errno)
 }
 
+// PthreadSelf is pthread_self(): the ID of the calling thread (on QNX the
+// same number as gettid). It is only meaningful for a goroutine locked
+// to its thread.
+func PthreadSelf() int32 {
+	c := Call{Fn: libc_pthread_self_trampoline_addr}
+	return int32(c.Do())
+}
+
+// PthreadKill is pthread_kill(tid, sig), which returns an error number.
+func PthreadKill(tid int32, sig syscall.Signal) syscall.Errno {
+	c := Call{Fn: libc_pthread_kill_trampoline_addr}
+	c.Args[0] = uintptr(tid)
+	c.Args[1] = uintptr(sig)
+	return eok(int32(c.Do()))
+}
+
 // minusOne returns errno if r is -1, else 0.
 func minusOne(r int32, errno int32) syscall.Errno {
 	if r == -1 {

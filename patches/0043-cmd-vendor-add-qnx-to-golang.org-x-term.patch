@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Mon, 30 Nov 2026 11:31:03 +0900
-Subject: [PATCH 43/61] cmd/vendor: add qnx to golang.org/x/term
+Subject: [PATCH 43/62] cmd/vendor: add qnx to golang.org/x/term
 
 Without a qnx build tag golang.org/x/term selected term_unsupported.go
 on qnx, so IsTerminal always reported false and MakeRaw, GetState and

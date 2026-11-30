@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Mon, 30 Nov 2026 16:14:48 +0900
-Subject: [PATCH 57/61] internal/syscall/unix, internal/testpty: open
+Subject: [PATCH 57/62] internal/syscall/unix, internal/testpty: open
  pseudo-terminals on qnx
 
 internal/testpty had no implementation without cgo except on darwin,

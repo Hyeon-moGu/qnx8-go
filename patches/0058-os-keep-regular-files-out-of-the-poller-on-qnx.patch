@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Mon, 30 Nov 2026 16:14:48 +0900
-Subject: [PATCH 58/61] os: keep regular files out of the poller on qnx
+Subject: [PATCH 58/62] os: keep regular files out of the poller on qnx
 
 On qnx a regular file opened with os.Open was put into the network
 poller: its server accepts ionotify, but reports the file ready for

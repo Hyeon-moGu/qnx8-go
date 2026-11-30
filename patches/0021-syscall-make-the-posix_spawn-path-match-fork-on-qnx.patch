@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Thu, 26 Nov 2026 12:31:26 +0900
-Subject: [PATCH 21/61] syscall: make the posix_spawn path match fork on qnx
+Subject: [PATCH 21/62] syscall: make the posix_spawn path match fork on qnx
 
 Close descriptors len(attr.Files)..2 in the child as the fork path
 does, keep the temporary copies above fd 2 (they collided with fd 2

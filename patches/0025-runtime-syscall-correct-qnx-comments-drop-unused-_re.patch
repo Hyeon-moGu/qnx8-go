@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Thu, 26 Nov 2026 12:39:46 +0900
-Subject: [PATCH 25/61] runtime, syscall: correct qnx comments; drop unused
+Subject: [PATCH 25/62] runtime, syscall: correct qnx comments; drop unused
  _readx wrapper
 
 Describe the runtime libc wrappers' actual error conventions, the

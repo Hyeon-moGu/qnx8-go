@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Mon, 30 Nov 2026 08:41:36 +0900
-Subject: [PATCH 35/61] runtime: add the QNX channel, pulse and ionotify calls
+Subject: [PATCH 35/62] runtime: add the QNX channel, pulse and ionotify calls
 
 Add the definitions and libc trampolines that a network poller built on
 QNX's own I/O notification needs: ionotify, ChannelCreate,

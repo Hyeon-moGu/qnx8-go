@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Mon, 30 Nov 2026 11:33:31 +0900
-Subject: [PATCH 46/61] cmd/internal/osinfo: support qnx
+Subject: [PATCH 46/62] cmd/internal/osinfo: support qnx
 
 On qnx only doc.go was built, so Version was missing: the package's
 test (version_unix_test.go, built for every unix system) did not
