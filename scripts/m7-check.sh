@@ -2,18 +2,34 @@
 # M7 check: QNX-native message passing for Go (qnx/neutrino) on the target.
 #
 # Builds for $QNX_ARCH the Go examples qnx/neutrino/examples/{msgserver,
-# gostats}, the test binaries of qnx/neutrino/{internal/nto,.,resmgr}
+# gostats,memdir}, the test binaries of qnx/neutrino/{internal/nto,.,resmgr}
 # (GOOS=qnx, CGO_ENABLED=0) and the C programs qnx/tests/neutrino/{facts,
-# sizes,client,server}.c (qcc -Wall -Wextra -Werror), copies them to a
-# scratch directory on the target and runs, printing each command with its
-# output and exit status:
+# dirfacts,sizes,client,server}.c (qcc -Wall -Wextra -Werror), copies them
+# to a scratch directory on the target and runs, printing each command with
+# its output and exit status:
 #
 #   m7-facts                         the QNX 8.0 behaviour the package relies on
+#   m7-dirfacts                      what the target's programs send to a
+#                                    directory served with the C resource-
+#                                    manager framework, and what it answers
 #   m7-nto.test -sizes=./m7-sizes    Go and C structure layouts agree
-#   m7-neutrino.test                 package neutrino, with a SIGURG flood
-#   m7-cserver + TestCServer         the Go client against a C server
-#   m7-resmgr.test                   package resmgr
-#   m7-msgserver + m7-client         a C client against the Go server
+#   m7-neutrino.test                 package neutrino, with a SIGURG flood;
+#                                    events and vectored messages
+#   m7-cserver + TestCServer,        the Go client against a C server, also
+#     TestServerEvents, m7-client    subscribed to its events; the C client
+#   m7-resmgr.test                   package resmgr: files, directories,
+#                                    several paths on one channel, ordering
+#   m7-resmgr.test TestDirStress     16 client processes for 30 s against a
+#                                    directory served by 4 goroutines, under
+#                                    a SIGURG flood
+#   m7-msgserver + TestServerEvents, a Go and a C client against the Go
+#     m7-client                      server, both subscribed to its events
+#   m7-memdir and m7-dirfacts -serve the same directory tree served in Go and
+#                                    with the C framework: the target's tools
+#                                    and raw directory reads give the same
+#                                    output from both; then what only the Go
+#                                    one does (create, remove, mkdir, mv), and
+#                                    a second path on its channel
 #   m7-gostats + ls/cat/cp/echo      the Go resource manager used by the
 #                                    target's own shell and tools; then a
 #                                    second gostats stopped with SIGTERM
@@ -25,24 +41,32 @@
 #
 # Usage: scripts/m7-check.sh > evidence/$QNX_ARCH/m7.txt
 # Environment: QNX_ARCH, QNX_SDP, QNX8GO_WORK (see lib.sh);
-#   M7_FLOOD  duration of TestSignalFlood (default 30s on x86_64, 10s on
-#             aarch64le, which is emulated; the 1,000,000 round-trip
-#             minimum applies on x86_64 only)
+#   M7_FLOOD        duration of TestSignalFlood (default 30s on x86_64, 10s
+#                   on aarch64le, which is emulated; the 1,000,000
+#                   round-trip minimum applies on x86_64 only)
+#   M7_STRESS       duration of the TestDirStress step (default 30s on
+#                   x86_64, 10s on aarch64le)
+#   M7_TARGET_DIR   where the scratch directory is made on the target
+#                   (default /data/tmp)
+#   M7_RESMGR_SKIP  a -test.skip pattern for the package resmgr step
+#                   (default: none), for tests that need a newer toolchain
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
 qnx_sdp_env
 
 case "$QNX_ARCH" in
-	x86_64)    goarch=amd64; variant=gcc_ntox86_64; flood=${M7_FLOOD:-30s}; floodmin=1000000 ;;
-	aarch64le) goarch=arm64; variant=gcc_ntoaarch64le; flood=${M7_FLOOD:-10s}; floodmin=0 ;;
+	x86_64)    goarch=amd64; variant=gcc_ntox86_64; flood=${M7_FLOOD:-30s}; floodmin=1000000; stress=${M7_STRESS:-30s} ;;
+	aarch64le) goarch=arm64; variant=gcc_ntoaarch64le; flood=${M7_FLOOD:-10s}; floodmin=0; stress=${M7_STRESS:-10s} ;;
 esac
 go=$QNX8GO_GOROOT/bin/go
 mod=$QNX8GO_ROOT/qnx/neutrino
 csrc=$QNX8GO_ROOT/qnx/tests/neutrino
 tmp=$(mktemp -d)
-rdir=/data/tmp/m7check.$$
-progs="m7-msgserver m7-gostats m7-cserver m7-client m7-facts m7-sizes m7-nto.test m7-neutrino.test m7-resmgr.test"
+rdir=${M7_TARGET_DIR:-/data/tmp}/m7check.$$
+progs="m7-msgserver m7-gostats m7-memdir m7-cserver m7-client m7-facts m7-dirfacts m7-sizes m7-nto.test m7-neutrino.test m7-resmgr.test"
+cdir=/dev/nto2-m7-cdir
+godir=/dev/nto2-m7-godir
 fail=0
 
 # Kill whatever this run started on the target and remove its files.
@@ -89,6 +113,17 @@ exited() {
 	wait_for "[ -z \"\$(slay -p $1 2>/dev/null)\" ]" "$1 has exited"
 }
 
+# expect PATTERN WHAT: the output of the last step matches PATTERN
+# (grep -E).
+expect() {
+	if grep -Eq -- "$1" "$tmp/out"; then
+		echo "# ok: $2"
+	else
+		echo "# FAIL: $2: output does not match /$1/"
+		fail=1
+	fi
+}
+
 echo "# M7 check evidence (qnx/$QNX_ARCH), generated by scripts/m7-check.sh"
 echo "# date: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 echo "# upstream: $(upstream_get tag) ($(upstream_get commit))"
@@ -103,11 +138,12 @@ echo "# build (host)"
 	export GOOS=qnx GOARCH=$goarch CGO_ENABLED=0
 	"$go" build -o "$tmp/m7-msgserver" ./examples/msgserver
 	"$go" build -o "$tmp/m7-gostats" ./examples/gostats
+	"$go" build -o "$tmp/m7-memdir" ./examples/memdir
 	"$go" test -c -o "$tmp/m7-nto.test" ./internal/nto
 	"$go" test -c -o "$tmp/m7-neutrino.test" .
 	"$go" test -c -o "$tmp/m7-resmgr.test" ./resmgr
 )
-for c in facts sizes client server; do
+for c in facts dirfacts sizes client server; do
 	out=$c
 	[ "$c" = server ] && out=cserver
 	qcc -V"$variant" -Wall -Wextra -Werror -o "$tmp/m7-$out" "$csrc/$c.c"
@@ -115,34 +151,90 @@ done
 for p in $progs; do
 	echo "#   $p: $(file -b "$tmp/$p" | cut -d, -f1-2)"
 done
+# The commands run on both directory servers, whose outputs are compared.
+cat >"$tmp/m7-dircmds" <<'EOF'
+d=$1
+for c in "ls $d" "ls -a $d" "ls -l $d" "ls -ld $d/sub" "ls -l $d/sub" "find $d" "cat $d/x $d/sub/y" \
+	"cd $d/sub && pwd && ls" "cd $d/x" "cat $d/nothing" "./m7-dirfacts -raw $d" "./m7-dirfacts -raw $d/sub"; do
+	echo "> $c"
+	sh -c "$c" 2>&1
+	echo "> exit status $?"
+done
+EOF
+progs="$progs m7-dircmds"
 qnx_ssh "mkdir -p $rdir"
 for p in $progs; do
 	qnx_ssh "cat > $rdir/$p && chmod +x $rdir/$p" <"$tmp/$p"
 done
 
 step "./m7-facts"
+step "./m7-dirfacts"
 step "./m7-nto.test -test.v -sizes=./m7-sizes"
 step "./m7-neutrino.test -test.v -flood=$flood -floodmin=$floodmin"
 
 echo
-echo "# the Go client against a C server"
+echo "# the Go client against a C server, with events (Go to C); then the C client (C to C)"
 background "./m7-cserver c-msg-demo" cserver.log
 wait_for "[ -e /dev/name/local/c-msg-demo ]" "c-msg-demo is attached"
 step "./m7-neutrino.test -test.v -test.run '^TestCServer\$' -cserver=c-msg-demo"
+step "./m7-neutrino.test -test.v -test.run '^TestServerEvents\$' -eventserver=c-msg-demo"
 step "./m7-client c-msg-demo"
 exited m7-cserver
 step "cat cserver.log"
 
-step "./m7-resmgr.test -test.v"
+skip=""
+[ -z "${M7_RESMGR_SKIP:-}" ] || skip=" -test.skip '$M7_RESMGR_SKIP'"
+step "./m7-resmgr.test -test.v$skip"
+step "./m7-resmgr.test -test.v -test.run '^TestDirStress\$' -stress=$stress -stressclients=16"
+expect "badreads 0, .*badlists 0, .*errors 0; .*, 0 did not" "16 client processes for $stress: no wrong content, no error"
+expect "^--- PASS: TestDirStress" "every client ended in time and every open was closed"
 
 echo
-echo "# a C client against the Go server"
+echo "# a Go client (Go to Go) and a C client (C to Go) against the Go server, with events"
 background "./m7-msgserver" msgserver.log
 wait_for "[ -e /dev/name/local/go-msg-demo ]" "go-msg-demo is attached"
+step "./m7-neutrino.test -test.v -test.run '^TestServerEvents\$' -eventserver=go-msg-demo"
 step "./m7-client go-msg-demo"
 exited m7-msgserver
 step "cat msgserver.log"
 step "ls /dev/name/local/go-msg-demo 2>&1; [ ! -e /dev/name/local/go-msg-demo ]"
+
+echo
+echo "# one directory tree, served with the C framework (m7-dirfacts -serve) and in Go (m7-memdir)"
+background "./m7-dirfacts -serve $cdir" cdir.log
+background "./m7-memdir -path $godir -link $godir-sub -serve 2 -trace" godir.log
+wait_for "[ -e $cdir/x ] && [ -e $godir/x ]" "both are registered"
+step "./m7-dircmds $cdir"
+cp "$tmp/out" "$tmp/c.out"
+step "./m7-dircmds $godir"
+cp "$tmp/out" "$tmp/go.out"
+# The same output, once the paths, times and the fields after "|" (block
+# sizes, device and inode numbers, which differ by design) are set aside.
+norm() { sed -e "s#$cdir#DIR#g; s#$godir#DIR#g; s#[0-9]\{4\}-[0-9][0-9]-[0-9][0-9] [0-9][0-9]:[0-9][0-9]#DATE#g; s# | .*##" "$1"; }
+if diff <(norm "$tmp/c.out") <(norm "$tmp/go.out") >"$tmp/diff"; then
+	echo "# ok: the C and the Go server give the same output, $(grep -c '^> exit' "$tmp/c.out") commands, the directory records byte for byte"
+else
+	echo "# FAIL: the C and the Go server differ:"
+	cat "$tmp/diff"
+	fail=1
+fi
+echo
+echo "# what the Go server does beyond the C one, whose framework defaults answer ENOSYS"
+step "echo new > $godir/n1 && cat $godir/n1 && mkdir $godir/s2 && echo in > $godir/s2/z && ls $godir && find $godir/s2"
+expect "^n1$" "a file created with echo appears"
+expect "^$godir/s2/z$" "and a nested one"
+step "mv $godir/n1 $godir/n2 && ls $godir && rm $godir/n2 $godir/s2/z && rmdir $godir/s2 && ls -a $godir"
+expect "^n2$" "mv renames"
+step "ls $godir | grep -c -e n1 -e n2 -e s2 || true"
+expect "^0$" "rm and rmdir remove them"
+step "for d in $cdir $godir; do rm \$d/sub; rmdir \$d/x; mkdir \$d/x; mkdir \$d/y; done 2>&1; true"
+step "cat $godir-sub/y && ls $godir-sub"
+expect "^nested$" "a second path on the Go server's channel serves the directory sub"
+step "kill -TERM \$(slay -p m7-memdir) \$(slay -p m7-dirfacts)"
+exited m7-memdir
+exited m7-dirfacts
+step "cat godir.log"
+step "ls $cdir $godir $godir-sub 2>&1; [ ! -e $cdir ] && [ ! -e $godir ] && [ ! -e $godir-sub ]"
 
 echo
 echo "# the Go resource manager, used through the target's shell"
@@ -182,7 +274,7 @@ echo
 echo "# nothing left behind: processes of this run, and names and paths it registered"
 step "pidin -f n | grep -c m7- || true"
 [ "$(cat "$tmp/out")" = 0 ] || { echo "# FAIL: processes left"; fail=1; }
-step "ls /dev /dev/name/local 2>/dev/null | grep -c -e gostats -e msg-demo -e '^m7-' || true"
+step "ls /dev /dev/name/local 2>/dev/null | grep -c -e gostats -e msg-demo -e '^m7-' -e '^nto2-' || true"
 [ "$(cat "$tmp/out")" = 0 ] || { echo "# FAIL: registrations left"; fail=1; }
 
 echo

@@ -43,6 +43,12 @@ type Sensors interface {
 	// Names returns the names of the sensors, sorted, and a channel that
 	// is closed when a sensor is created after the call.
 	Names() (names []string, added <-chan struct{})
+	// Remove removes a sensor; ok is false if there was none.
+	Remove(name string) (ok bool)
+	// Watch calls fn with the new reading after every Set and Add, until
+	// stop is called. fn is called by the goroutine that made the
+	// change, after the store's lock is released; it must not block.
+	Watch(fn func(Reading)) (stop func())
 }
 
 // Errors returned by Set and Add.
@@ -74,18 +80,21 @@ func ValidName(name string) bool {
 // called from any number of goroutines at once: a mutex protects the map.
 // The zero value is not usable; call NewStore.
 type Store struct {
-	mu      sync.Mutex
-	sensors map[string]*Reading
-	added   chan struct{} // closed and replaced when a sensor is created
-	now     func() time.Time
+	mu       sync.Mutex
+	sensors  map[string]*Reading
+	added    chan struct{} // closed and replaced when a sensor is created
+	now      func() time.Time
+	watchers map[int]func(Reading)
+	nextW    int
 }
 
 // NewStore returns an empty store.
 func NewStore() *Store {
 	return &Store{
-		sensors: make(map[string]*Reading),
-		added:   make(chan struct{}),
-		now:     time.Now,
+		sensors:  make(map[string]*Reading),
+		added:    make(chan struct{}),
+		now:      time.Now,
+		watchers: make(map[int]func(Reading)),
 	}
 }
 
@@ -103,7 +112,20 @@ func (s *Store) update(name string, f func(old float64) float64) (Reading, error
 	if !ValidName(name) {
 		return Reading{}, ErrName
 	}
-	// Lock, and unlock when update returns: defer runs a call when the
+	// The watchers are called after the lock is released, so that they
+	// may use the store themselves.
+	r, watchers, err := s.change(name, f)
+	if err != nil {
+		return Reading{}, err
+	}
+	for _, w := range watchers {
+		w(r)
+	}
+	return r, nil
+}
+
+func (s *Store) change(name string, f func(old float64) float64) (Reading, []func(Reading), error) {
+	// Lock, and unlock when change returns: defer runs a call when the
 	// surrounding function returns, whichever return statement it takes.
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -114,7 +136,7 @@ func (s *Store) update(name string, f func(old float64) float64) (Reading, error
 	}
 	v := f(old)
 	if math.IsNaN(v) || math.IsInf(v, 0) {
-		return Reading{}, ErrValue
+		return Reading{}, nil, ErrValue
 	}
 	if r == nil {
 		r = &Reading{Name: name}
@@ -127,7 +149,36 @@ func (s *Store) update(name string, f func(old float64) float64) (Reading, error
 	r.Value = v
 	r.Time = s.now()
 	r.Updates++
-	return *r, nil // a copy: the caller cannot change the store's reading
+	var watchers []func(Reading)
+	for _, w := range s.watchers {
+		watchers = append(watchers, w)
+	}
+	return *r, watchers, nil // a copy: the caller cannot change the store's reading
+}
+
+// Remove implements Sensors.
+func (s *Store) Remove(name string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.sensors[name] == nil {
+		return false
+	}
+	delete(s.sensors, name)
+	return true
+}
+
+// Watch implements Sensors.
+func (s *Store) Watch(fn func(Reading)) (stop func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	id := s.nextW
+	s.nextW++
+	s.watchers[id] = fn
+	return func() {
+		s.mu.Lock()
+		delete(s.watchers, id)
+		s.mu.Unlock()
+	}
 }
 
 // Get implements Sensors.

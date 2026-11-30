@@ -5,9 +5,13 @@
 #   step 1  hello: cross-compiled on the host, run on the target
 #   step 2  the hub over HTTP: hubctl on the target, curl on the host
 #           through an ssh tunnel; SIGTERM shuts it down
-#   step 3  the hub in the path name space: cat, echo, ls on /dev/hub
+#   step 3  the hub in the path name space, one directory served on one
+#           channel: ls -l, find, cat, echo, rm on /dev/hub; entries
+#           appear and disappear with the sensors
 #   step 4  the hub as a message-passing server: the C client and the C
-#           load program (qcc), Go tests of the message format and server
+#           load program (qcc), Go tests of the message format and server;
+#           a C client watches a sensor and is pulsed by the hub for three
+#           changes made through HTTP, the files and messages
 #   step 5  /debug/vars and /debug/pprof: a 5 s CPU profile under load,
 #           read on the host with go tool pprof; SIGQUIT's goroutine dump,
 #           then a restart
@@ -37,6 +41,7 @@
 # Usage: scripts/tutorial-check.sh > evidence/$QNX_ARCH/tutorial.txt
 # Environment: QNX_ARCH, QNX_SDP, QNX8GO_WORK (see lib.sh);
 #   TUTORIAL_HOST_PORT  host end of the ssh tunnel (default 18380)
+#   TUTORIAL_DIR        the directory on the target (default /data/tutorial)
 #   QNX8GO_GOTOOL_DIR   GOROOT on the target (default /data/qnx8go/goroot)
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -50,7 +55,7 @@ esac
 port=8380 # the programs' default
 hport=${TUTORIAL_HOST_PORT:-18380}
 rgoroot=${QNX8GO_GOTOOL_DIR:-/data/qnx8go/goroot}
-rdir=/data/tutorial
+rdir=${TUTORIAL_DIR:-/data/tutorial}
 progs="step1-hello step2-http step3-devfile step4-messages step5-observe step6-ontarget hubctl hubclient hubload hub.test hubmsg.test"
 tmp=$(mktemp -d)
 failed=""
@@ -246,9 +251,14 @@ host "$build go build -o bin/ ./step3-devfile"
 host "scp bin/step3-devfile qnx:$rdir/"
 qnx_bg "./step3-devfile" step3.log
 waitfor "/dev/hub/temp exists" "[ -e /dev/hub/temp ]"
+qnx "ls -ld /dev/hub"
+expect "^d" "/dev/hub is a directory"
 qnx "ls -l /dev/hub"
 expect " sensors$" "ls -l shows /dev/hub/sensors"
 expect " temp$" "ls -l shows /dev/hub/temp"
+qnx "find /dev/hub"
+expect "^/dev/hub$" "find lists the directory"
+expect "^/dev/hub/humidity$" "and the sensors in it"
 qnx "cat /dev/hub/sensors"
 expect "^temp +[0-9.]+ +[0-9]+  20[0-9-]+T" "the list has temp"
 qnx "cat /dev/hub/temp"
@@ -268,6 +278,13 @@ qnx "ls /dev/hub"
 expect "^outside$" "a sensor created through /dev/hub/sensors has a file"
 qnx "cat /dev/hub/outside"
 expect "^4\.5$" "cat reads 4.5"
+qnx "echo 7 > /dev/hub/inside && ./hubctl get inside"
+expect "^inside = 7 \(updates: 1\)" "a sensor created by writing to a new file, read over HTTP"
+qnx "rm /dev/hub/outside /dev/hub/inside && ls /dev/hub"
+qnx "ls /dev/hub | grep -c -e outside -e inside || true"
+expect "^0$" "rm removed both: their entries are gone"
+qnx "./hubctl get outside" 1
+expect "404" "and the sensor is gone from HTTP too"
 qnx "echo high > /dev/hub/setpoint" 1
 qnx "cat /dev/hub/setpoint"
 expect "^19\.75$" "a bad write changed nothing"
@@ -275,7 +292,7 @@ qnx "cat /dev/hub/nothing" 1
 qnx "slay -s TERM step3-devfile" 1
 exited step3-devfile
 qnx "cat step3.log"
-expect "devfile: removed [0-9]+ paths in /dev/hub" "the paths were removed"
+expect "devfile: removed /dev/hub" "the path was removed"
 expect "clean exit" "step3-devfile exited cleanly"
 gone
 end
@@ -306,6 +323,21 @@ qnx "./hubclient get setpoint"
 expect "^setpoint = 23\.125 \(updates: 2\)" "set with echo, read by the C client: 23.125"
 qnx "./hubclient get nothing" 1
 expect "No such file or directory" "an unknown sensor is ENOENT"
+echo
+echo "# a C client watches setpoint; it is changed through HTTP, the files and messages"
+qnx_bg "./hubclient watch setpoint 3" watch.log
+waitfor "the watch is in place" "grep -q '^watching setpoint' watch.log"
+qnx "./hubctl set setpoint 30"
+waitfor "the watcher saw the change" "[ \$(grep -c '^setpoint = ' watch.log) -ge 1 ]"
+qnx "echo 31.5 > /dev/hub/setpoint"
+waitfor "the watcher saw the change" "[ \$(grep -c '^setpoint = ' watch.log) -ge 2 ]"
+qnx "./hubclient set setpoint 32.25"
+exited hubclient
+qnx "cat watch.log"
+expect "^watching setpoint \(updates: 2\)" "the watch started at update 2"
+expect "^setpoint = 30 \(updates: 3\)" "pulsed for the change over HTTP"
+expect "^setpoint = 31\.5 \(updates: 4\)" "pulsed for the change through /dev/hub"
+expect "^setpoint = 32\.25 \(updates: 5\)" "pulsed for the change by a message"
 qnx "./hubclient event 5 && ./hubclient event 2"
 waitfor "the pulses have been handled" "./hubctl get events | grep -q '= 7 '"
 qnx "cat /dev/hub/events"
@@ -358,9 +390,9 @@ expect "^SIGQUIT: quit" "the runtime reports SIGQUIT"
 expect "^goroutine 1 " "and dumps the goroutines"
 qnx "grep -A1 'hubmsg.Serve(' step5.log"
 expect "hubmsg\.Serve\(" "the dump shows the message server's goroutine"
-echo "# one goroutine receives for each path in /dev/hub:"
+echo "# two goroutines receive on the channel of /dev/hub:"
 qnx "grep -c 'resmgr.(\*Server).Serve(' step5.log"
-expect "^[1-9][0-9]*$" "the resource managers' goroutines are in the dump"
+expect "^2$" "the resource manager's two receiving goroutines are in the dump"
 gone
 echo "# the process is gone, and with it its paths and name: start it again"
 qnx_bg "./step5-observe" step5-again.log

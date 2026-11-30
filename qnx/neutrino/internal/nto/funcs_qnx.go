@@ -163,6 +163,86 @@ func MsgInfoOf(rcvid int64, info *MsgInfo) syscall.Errno {
 	return eok(int32(c.Do()))
 }
 
+// The vectored forms take an array of Iovec, whose Base fields point to Go
+// memory. The array is passed in a Ptrs slot, which keeps it (and through
+// its typed Base pointers the buffers) alive and lets the stack copier
+// adjust it before the call; during the call the goroutine is in a system
+// call and its stack does not move. MsgSendv_r, MsgReplyv_r, MsgReadv_r and
+// MsgWritev_r return -errno (facts.c, "r-convention").
+
+// MsgSendv is MsgSendv_r(coid, siov, sparts, riov, rparts), with the
+// options of MsgSend.
+func MsgSendv(coid int32, siov *Iovec, sparts int, riov *Iovec, rparts int, mask *Sigset, tflags uint32, ntime uint64) (int64, syscall.Errno) {
+	c := Call{Fn: libc_MsgSendv_r_trampoline_addr, Mask: mask, TFlags: uintptr(tflags), NTime: ntime}
+	c.Args[0] = uintptr(coid)
+	c.Ptrs[1] = unsafe.Pointer(siov)
+	c.Args[2] = uintptr(sparts)
+	c.Ptrs[3] = unsafe.Pointer(riov)
+	c.Args[4] = uintptr(rparts)
+	return val(int64(c.Do()))
+}
+
+// MsgReplyv is MsgReplyv_r(rcvid, status, iov, parts).
+func MsgReplyv(rcvid int64, status int64, iov *Iovec, parts int) syscall.Errno {
+	c := Call{Fn: libc_MsgReplyv_r_trampoline_addr}
+	c.Args[0] = uintptr(rcvid)
+	c.Args[1] = uintptr(status)
+	c.Ptrs[2] = unsafe.Pointer(iov)
+	c.Args[3] = uintptr(parts)
+	return eok(int32(c.Do()))
+}
+
+// MsgReadv is MsgReadv_r(rcvid, iov, parts, offset).
+func MsgReadv(rcvid int64, iov *Iovec, parts int, offset int) (int64, syscall.Errno) {
+	c := Call{Fn: libc_MsgReadv_r_trampoline_addr}
+	c.Args[0] = uintptr(rcvid)
+	c.Ptrs[1] = unsafe.Pointer(iov)
+	c.Args[2] = uintptr(parts)
+	c.Args[3] = uintptr(offset)
+	return val(int64(c.Do()))
+}
+
+// MsgWritev is MsgWritev_r(rcvid, iov, parts, offset).
+func MsgWritev(rcvid int64, iov *Iovec, parts int, offset int) (int64, syscall.Errno) {
+	c := Call{Fn: libc_MsgWritev_r_trampoline_addr}
+	c.Args[0] = uintptr(rcvid)
+	c.Ptrs[1] = unsafe.Pointer(iov)
+	c.Args[2] = uintptr(parts)
+	c.Args[3] = uintptr(offset)
+	return val(int64(c.Do()))
+}
+
+// The event calls return +errno (facts.c, "r-convention"). They do not
+// block, but they are made with signals blocked all the same, like the
+// name and path calls below: if one of them ever returned EINTR, it would
+// be open whether the event had been registered or delivered, and the
+// caller could neither retry nor give up safely.
+
+// MsgDeliverEvent is MsgDeliverEvent_r(rcvid, event).
+func MsgDeliverEvent(rcvid int64, ev *Sigevent) syscall.Errno {
+	c := Call{Fn: libc_MsgDeliverEvent_r_trampoline_addr, Mask: &BlockSignals}
+	c.Args[0] = uintptr(rcvid)
+	c.Ptrs[1] = unsafe.Pointer(ev)
+	return eok(int32(c.Do()))
+}
+
+// MsgRegisterEvent is MsgRegisterEvent_r(event, coid). On success the
+// kernel has rewritten *ev into the registered form (SIGEV_FLAG_HANDLE
+// set, a handle in place of the connection ID).
+func MsgRegisterEvent(ev *Sigevent, coid int32) syscall.Errno {
+	c := Call{Fn: libc_MsgRegisterEvent_r_trampoline_addr, Mask: &BlockSignals}
+	c.Ptrs[0] = unsafe.Pointer(ev)
+	c.Args[1] = uintptr(coid)
+	return eok(int32(c.Do()))
+}
+
+// MsgUnregisterEvent is MsgUnregisterEvent_r(event).
+func MsgUnregisterEvent(ev *Sigevent) syscall.Errno {
+	c := Call{Fn: libc_MsgUnregisterEvent_r_trampoline_addr, Mask: &BlockSignals}
+	c.Ptrs[0] = unsafe.Pointer(ev)
+	return eok(int32(c.Do()))
+}
+
 // The C library functions below report errors in errno, which callHelper
 // reads right after the call. They are called with signals blocked: they
 // send messages to the process manager internally, and an EINTR there

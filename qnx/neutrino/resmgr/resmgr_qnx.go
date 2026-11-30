@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"os"
 	"sync"
@@ -21,15 +22,24 @@ import (
 	"github.com/Hyeon-moGu/qnx8-go/qnx/neutrino/internal/nto"
 )
 
-// Info is what stat(2) and ls -l report for the path.
+// Info is what stat(2) and ls -l report for a path.
 type Info struct {
-	// Mode holds the permission bits and the file type: a regular file,
-	// or a character device if os.ModeCharDevice is set.
+	// Mode holds the permission bits and the file type: a regular file, a
+	// character device if os.ModeCharDevice is set, or a directory if
+	// os.ModeDir is set. A DirHandler is always reported as a directory.
 	Mode    os.FileMode
 	Size    int64
 	ModTime time.Time
 	UID     int
 	GID     int
+	// Ino is the file serial number (st_ino, and d_ino in directory
+	// listings). If it is 0 the Server derives one from the path name, the
+	// same in every stat of the path and in every listing of its
+	// directory, unless DirEntry.Ino says otherwise.
+	Ino uint64
+	// Nlink is the number of links (st_nlink); 0 means 1 for a file and 2
+	// for a directory.
+	Nlink int
 }
 
 // OpenRequest describes an open(2) of the path.
@@ -43,11 +53,10 @@ type OpenRequest struct {
 	Client neutrino.MsgInfo // the process that opens
 }
 
-// A Handler serves a registered path. Open is called for every open of
-// the path and returns the File that serves it; returning an error (a
-// syscall.Errno, os.ErrPermission, ...) fails the open with that error.
-// Stat reports the path's Info for stat and fstat. Both may be called
-// concurrently.
+// A Handler serves a path. Open is called for every open of the path and
+// returns the File that serves it; returning an error (a syscall.Errno,
+// os.ErrPermission, ...) fails the open with that error. Stat reports the
+// path's Info for stat and fstat. Both may be called concurrently.
 type Handler interface {
 	Open(ctx context.Context, req *OpenRequest) (File, error)
 	Stat(ctx context.Context) (Info, error)
@@ -65,32 +74,117 @@ type File interface {
 	Close() error
 }
 
-// Options are optional settings of Register.
+// A DirHandler is a Handler that serves a directory: the names below its
+// path are resolved one component at a time with Lookup, and opendir and
+// readdir list it with ReadDir. Lookup returns the Handler of the entry
+// name (a single path component, never "." or ".."), or an error,
+// os.ErrNotExist or syscall.ENOENT if there is none; the Handler it
+// returns may itself be a DirHandler. ReadDir returns the entries, without
+// "." and "..", which the Server adds.
+//
+// Open is called for every open of the directory itself (opendir, and the
+// open that ls and find make before they list it); it may return a nil
+// File. A directory cannot be opened for writing (EISDIR), and reading it
+// with read(2) fails with EISDIR, as on a QNX file system; only
+// _IO_XTYPE_READDIR reads, which readdir makes, return its entries.
+//
+// Listings are consistent per pass: the Server calls ReadDir once when a
+// descriptor of the directory is first read after it was opened or
+// rewound (rewinddir, or lseek to 0), and returns the entries of that
+// snapshot, each once, until the end; entries created or removed meanwhile
+// show in the next pass. This is the rule POSIX leaves open for readdir
+// and the one a QNX file system follows within one buffer of entries.
+//
+// The methods may be called concurrently, with each other and with the
+// methods of the other Handlers and Files.
+type DirHandler interface {
+	Handler
+	Lookup(ctx context.Context, name string) (Handler, error)
+	ReadDir(ctx context.Context) ([]DirEntry, error)
+}
+
+// A DirEntry is one entry of a directory listing.
+type DirEntry struct {
+	Name string
+	// Ino is the file serial number (d_ino); 0 means the one the Server
+	// derives from the path, which is also what stat reports when
+	// Info.Ino is 0.
+	Ino uint64
+}
+
+// A Creator is a DirHandler that can create entries: an open with O_CREAT
+// of a name that Lookup does not find calls Create, and then Open on the
+// Handler it returns. perm holds the permission bits the client asked
+// for. Without a Creator such an open fails with ENOENT.
+type Creator interface {
+	Create(ctx context.Context, name string, perm os.FileMode) (Handler, error)
+}
+
+// A Remover is a DirHandler whose entries can be removed with unlink(2)
+// and rmdir(2). The Server checks first that the entry exists and that
+// rmdir names a directory (else ENOTDIR) and unlink does not (else EPERM,
+// as a QNX file system answers). Without a Remover both get ENOSYS, as
+// from a C resource manager with the framework's defaults; the C library
+// then asks the next server for the path, so the caller usually sees
+// ENOENT.
+type Remover interface {
+	Remove(ctx context.Context, name string) error
+}
+
+// A DirMaker is a DirHandler in which mkdir(2) creates directories.
+// Without one, mkdir gets ENOSYS (the C framework's default answer).
+type DirMaker interface {
+	Mkdir(ctx context.Context, name string, perm os.FileMode) error
+}
+
+// A Renamer is a DirHandler in which rename(2) renames an entry within
+// the directory; newName may exist and is then replaced. A rename between
+// two directories gets EXDEV (mv then copies), and one in a directory
+// without a Renamer ENOSYS (the C framework's default answer).
+type Renamer interface {
+	Rename(ctx context.Context, oldName, newName string) error
+}
+
+// Options are optional settings of Register and NewServer.
 type Options struct {
-	// Trace, if not nil, is called from the receive loop with a one-line
-	// description of every message and pulse the Server receives.
+	// Trace, if not nil, is called with a one-line description of every
+	// message and pulse the Server receives, and of the answer to most of
+	// them. It may be called from several goroutines at once.
 	Trace func(string)
 }
 
-// A Server is a registered path and the channel that serves it.
+// A Server answers the messages of the paths linked to its channel. One
+// Server may serve any number of paths (Register, Link), each a file or a
+// directory tree.
 type Server struct {
-	path   string
-	h      Handler
 	trace  func(string)
 	ch     *neutrino.Channel
-	link   int32
 	ctx    context.Context
 	cancel context.CancelFunc
 	done   chan struct{}
 
-	mu     sync.Mutex
-	closed bool
-	binds  map[bindKey]binding
-	reqs   map[neutrino.ReceiveID]context.CancelFunc
-	wg     sync.WaitGroup
+	mu         sync.Mutex
+	closed     bool
+	links      map[uint32]*link // by the handle given to pathmgr_link
+	nextHandle uint32
+	first      *link // the path of Register, for Path
+	binds      map[bindKey]binding
+	reqs       map[neutrino.ReceiveID]context.CancelFunc
+	wg         sync.WaitGroup
 
 	closeOnce sync.Once
 	closeErr  error
+}
+
+// A link is one path linked to the Server's channel. The fields are set
+// before the link is published in Server.links and not changed after,
+// except id, which Server.mu protects.
+type link struct {
+	path   string
+	h      Handler
+	dir    bool // h is a DirHandler: registered with PATHMGR_FLAG_DIR
+	handle uint32
+	id     int32 // the link ID pathmgr_link returned; -1 before, and after removal
 }
 
 // A bindKey identifies a client's connection: QNX delivers every I/O
@@ -105,10 +199,14 @@ type binding struct {
 	pid int // the process that holds the connection
 }
 
-// openFile is one open of the path (an OCB in QNX terms).
+// openFile is one open of a path (an OCB in QNX terms).
 type openFile struct {
-	mu     sync.Mutex // serializes the requests on it
-	f      File
+	h   Handler // the path's Handler, for fstat and SEEK_END
+	ino uint64  // the inode the Server derives for the path
+
+	mu     sync.Mutex // serializes the requests on it; protects the fields below
+	f      File       // nil for a directory whose Open returned nil
+	dir    *dirList   // the listing state of an open directory, else nil
 	read   bool
 	write  bool
 	flags  int
@@ -120,30 +218,21 @@ type openFile struct {
 // maxIO bounds the buffer of a single read request.
 const maxIO = 1 << 20
 
-// Register registers path (for example "/dev/example") for h with
-// pathmgr_link(path, ND_LOCAL_NODE, 0, chid, 0, _FTYPE_ANY,
-// PATHMGR_FLAG_SELF) on a new channel with neutrino.ServerFlags. Clients
-// that open the path block until Serve runs.
-func Register(path string, h Handler, opts *Options) (*Server, error) {
-	p, err := nto.CString(path)
-	if err != nil {
-		return nil, err
-	}
+// NewServer creates a Server with a channel of its own
+// (neutrino.ServerFlags) and no paths; Link adds them. Clients that open a
+// path block until Serve runs.
+func NewServer(opts *Options) (*Server, error) {
 	ch, err := neutrino.NewChannel(neutrino.ServerFlags)
 	if err != nil {
 		return nil, err
 	}
-	link, e := nto.PathmgrLink(p, nto.ND_LOCAL_NODE, 0, int32(ch.ID()), 0, nto.FTYPE_ANY, nto.PATHMGR_FLAG_SELF)
-	if e != 0 {
-		ch.Close()
-		return nil, &os.PathError{Op: "pathmgr_link", Path: path, Err: e}
-	}
+	// Serve may run on several goroutines: drop a client's state before
+	// its scoid can be reused (see neutrino.Channel.SetManualDetach).
+	ch.SetManualDetach(true)
 	s := &Server{
-		path:  path,
-		h:     h,
 		ch:    ch,
-		link:  link,
 		done:  make(chan struct{}),
+		links: make(map[uint32]*link),
 		binds: make(map[bindKey]binding),
 		reqs:  make(map[neutrino.ReceiveID]context.CancelFunc),
 	}
@@ -154,22 +243,120 @@ func Register(path string, h Handler, opts *Options) (*Server, error) {
 	return s, nil
 }
 
-// Path returns the registered path.
-func (s *Server) Path() string { return s.path }
+// Register registers path (for example "/dev/example") for h on a new
+// Server: NewServer followed by Link.
+func Register(path string, h Handler, opts *Options) (*Server, error) {
+	s, err := NewServer(opts)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.Link(path, h); err != nil {
+		s.Close()
+		return nil, err
+	}
+	return s, nil
+}
 
-// Close removes the path, cancels the requests in progress and waits for
-// their replies (new requests get EBADF meanwhile), destroys the channel,
-// which ends Serve and releases every client still waiting (with ESRCH),
-// and closes the Files still open.
+// Link registers path for h on the Server's channel with
+// pathmgr_link(path, ND_LOCAL_NODE, 0, chid, handle, _FTYPE_ANY, flags),
+// where handle numbers the paths of the Server (the process manager puts it
+// into every connect message for the path; facts.c, "pathmgr-handle") and
+// flags are PATHMGR_FLAG_SELF, plus PATHMGR_FLAG_DIR if h is a DirHandler,
+// so that names below the path reach the Server too. It returns a function
+// that removes the path; Close removes every path. Removing a path does not
+// close the files opened through it.
+func (s *Server) Link(path string, h Handler) (unlink func() error, err error) {
+	p, err := nto.CString(path)
+	if err != nil {
+		return nil, err
+	}
+	_, isDir := h.(DirHandler)
+	flags := uint32(nto.PATHMGR_FLAG_SELF)
+	if isDir {
+		flags |= nto.PATHMGR_FLAG_DIR
+	}
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return nil, &os.PathError{Op: "link", Path: path, Err: os.ErrClosed}
+	}
+	l := &link{path: path, h: h, dir: isDir, handle: s.nextHandle, id: -1}
+	s.nextHandle++
+	// Published before pathmgr_link: a client may connect as soon as the
+	// path exists.
+	s.links[l.handle] = l
+	s.mu.Unlock()
+	id, e := nto.PathmgrLink(p, nto.ND_LOCAL_NODE, 0, int32(s.ch.ID()), l.handle, nto.FTYPE_ANY, flags)
+	s.mu.Lock()
+	if e != 0 {
+		delete(s.links, l.handle)
+		s.mu.Unlock()
+		return nil, &os.PathError{Op: "pathmgr_link", Path: path, Err: e}
+	}
+	if s.links[l.handle] != l {
+		// Close ran meanwhile and dropped the link before its ID was known.
+		s.mu.Unlock()
+		nto.Close(id)
+		return nil, &os.PathError{Op: "link", Path: path, Err: os.ErrClosed}
+	}
+	l.id = id
+	if s.first == nil {
+		s.first = l
+	}
+	s.mu.Unlock()
+	return func() error { return s.unlink(l) }, nil
+}
+
+// unlink removes l's path once; later calls return nil.
+func (s *Server) unlink(l *link) error {
+	s.mu.Lock()
+	if s.links[l.handle] != l {
+		s.mu.Unlock()
+		return nil
+	}
+	delete(s.links, l.handle)
+	id := l.id
+	l.id = -1
+	s.mu.Unlock()
+	if e := nto.Close(id); e != 0 {
+		return &os.PathError{Op: "close link", Path: l.path, Err: e}
+	}
+	return nil
+}
+
+// Path returns the path given to Register, or the first one linked.
+func (s *Server) Path() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.first == nil {
+		return ""
+	}
+	return s.first.path
+}
+
+// Close removes every path, cancels the requests in progress and waits
+// for their replies (new requests get EBADF meanwhile), destroys the
+// channel, which ends Serve and releases every client still waiting (with
+// ESRCH), and closes the Files still open.
 func (s *Server) Close() error {
 	s.closeOnce.Do(func() {
 		defer close(s.done)
-		if e := nto.Close(s.link); e != 0 {
-			s.closeErr = &os.PathError{Op: "close link", Path: s.path, Err: e}
-		}
 		s.mu.Lock()
 		s.closed = true
+		var ids []*link
+		for h, l := range s.links {
+			delete(s.links, h)
+			if l.id >= 0 {
+				ids = append(ids, &link{path: l.path, id: l.id})
+				l.id = -1
+			}
+		}
 		s.mu.Unlock()
+		for _, l := range ids {
+			if e := nto.Close(l.id); e != 0 && s.closeErr == nil {
+				s.closeErr = &os.PathError{Op: "close link", Path: l.path, Err: e}
+			}
+		}
 		s.cancel()
 		s.wg.Wait()
 		if err := s.ch.Close(); err != nil && s.closeErr == nil {
@@ -192,7 +379,20 @@ func (s *Server) Close() error {
 }
 
 // Serve receives and answers requests until Close, then returns nil once
-// Close has finished.
+// Close has finished. It may be called on several goroutines at once, like
+// the threads of a C server's pool: each receives on the Server's channel
+// (each blocked receive holds an OS thread). Whatever the number, every
+// request is handled on a goroutine of its own, so one slow request does
+// not hold up the others; more receiving goroutines only shorten the time a
+// request waits to be received while the others are busy taking requests
+// in.
+//
+// What a Handler can rely on, with any number of Serve goroutines: the
+// requests on one open file (one File, shared by all descriptors that dup
+// made from it) are handled one at a time, and those a client thread sends
+// in the order it sends them (it waits for each reply). Nothing else is
+// ordered: the methods of Handlers, DirHandlers and different Files run
+// concurrently.
 func (s *Server) Serve() error {
 	buf := make([]byte, 2048)
 	var m neutrino.Message
@@ -223,7 +423,9 @@ func (s *Server) pulse(p neutrino.Pulse) {
 	switch p.Code {
 	case neutrino.PulseDisconnect:
 		// The client process has no connection to us left (it closed
-		// them or it ended). neutrino has detached the scoid.
+		// them or it ended). Its state is dropped before the scoid is
+		// detached: until then the kernel cannot give the scoid to a new
+		// client, whose messages another Serve goroutine could receive.
 		s.tracef("pulse disconnect scoid=%#x", p.SCOID)
 		s.mu.Lock()
 		var opens []*openFile
@@ -248,6 +450,7 @@ func (s *Server) pulse(p neutrino.Pulse) {
 			}
 		}
 		s.mu.Unlock()
+		p.SCOID.Detach()
 		if closed {
 			for _, o := range opens {
 				s.closeFile(o)
@@ -283,12 +486,49 @@ func (s *Server) closeFile(o *openFile) error {
 		return nil
 	}
 	o.closed = true
+	if o.f == nil {
+		return nil
+	}
 	return o.f.Close()
+}
+
+// bind makes o the open file of the client's connection key, replacing
+// (and closing, if it was the last reference) the one it had.
+func (s *Server) bind(key bindKey, pid int, o *openFile) {
+	s.mu.Lock()
+	old, had := s.binds[key]
+	s.binds[key] = binding{o, pid}
+	var drop *openFile
+	if had {
+		if old.o.refs--; old.o.refs == 0 {
+			drop = old.o
+		}
+	}
+	s.mu.Unlock()
+	if drop != nil {
+		s.closeFile(drop)
+	}
+}
+
+// unbind undoes bind(key, _, o) when the open's reply could not be sent:
+// the client has gone, or detached the connection while it waited.
+func (s *Server) unbind(key bindKey, o *openFile) {
+	s.mu.Lock()
+	last := false
+	if b, ok := s.binds[key]; ok && b.o == o {
+		delete(s.binds, key)
+		o.refs--
+		last = o.refs == 0
+	}
+	s.mu.Unlock()
+	if last {
+		s.closeFile(o)
+	}
 }
 
 // start registers a request so that an unblock pulse can cancel it and
 // runs fn on a new goroutine; fn's result is the reply. It must be called
-// from the receive loop.
+// from a receive loop.
 func (s *Server) start(rcvid neutrino.ReceiveID, fn func(ctx context.Context) reply) {
 	s.mu.Lock()
 	if s.closed {
@@ -307,23 +547,26 @@ func (s *Server) start(rcvid neutrino.ReceiveID, fn func(ctx context.Context) re
 		delete(s.reqs, rcvid)
 		s.mu.Unlock()
 		cancel()
-		r.send(rcvid)
+		if err := r.send(rcvid); err != nil && r.undo != nil {
+			r.undo()
+		}
 	}()
 }
 
-// reply is the answer to a request: an error, or a status and data.
+// reply is the answer to a request: an error, or a status and data. undo,
+// if not nil, is called when the reply cannot be sent.
 type reply struct {
 	errno  syscall.Errno
 	status int
 	data   []byte
+	undo   func()
 }
 
-func (r reply) send(rcvid neutrino.ReceiveID) {
+func (r reply) send(rcvid neutrino.ReceiveID) error {
 	if r.errno != 0 {
-		rcvid.Error(r.errno)
-		return
+		return rcvid.Error(r.errno)
 	}
-	rcvid.Reply(r.status, r.data)
+	return rcvid.Reply(r.status, r.data)
 }
 
 func fail(e syscall.Errno) reply { return reply{errno: e} }
@@ -422,87 +665,6 @@ func (s *Server) dispatch(m *neutrino.Message, msg []byte) {
 	}
 }
 
-func (s *Server) connect(m *neutrino.Message, msg []byte) {
-	rcvid := m.RcvID
-	var c nto.IoConnect
-	hdr := unsafe.Offsetof(c.Path)
-	if !decode(msg, &c, hdr) {
-		rcvid.Error(syscall.EINVAL)
-		return
-	}
-	// The path is relative to the registered one: only "" is ours.
-	pathLen := int(c.Path_len)
-	if pathLen > 1 && int(hdr) < len(msg) && msg[hdr] != 0 {
-		s.tracef("connect subtype=%d path=%q: ENOENT", c.Subtype, cstr(msg[hdr:]))
-		rcvid.Error(syscall.ENOENT)
-		return
-	}
-	switch c.Subtype {
-	case nto.IO_CONNECT_OPEN:
-		access := c.Ioflag & (nto.IO_FLAG_RD | nto.IO_FLAG_WR)
-		req := &OpenRequest{
-			Read:   access&nto.IO_FLAG_RD != 0,
-			Write:  access&nto.IO_FLAG_WR != 0,
-			Flags:  int(c.Ioflag &^ nto.IO_FLAG_MASK),
-			Client: m.Info,
-		}
-		s.tracef("connect open ioflag=%#x (read=%v write=%v) mode=%#o", c.Ioflag, req.Read, req.Write, c.Mode)
-		switch {
-		case req.Flags&nto.O_DIRECTORY != 0 || c.Eflag&nto.IO_CONNECT_EFLAG_DIR != 0:
-			rcvid.Error(syscall.ENOTDIR)
-			return
-		case req.Flags&nto.O_CREAT != 0 && req.Flags&nto.O_EXCL != 0:
-			rcvid.Error(syscall.EEXIST)
-			return
-		}
-		key := bindKey{m.Info.SCOID, m.Info.COID}
-		pid := m.Info.PID
-		s.start(rcvid, func(ctx context.Context) reply {
-			f, err := s.h.Open(ctx, req)
-			if err != nil {
-				return fail(errnoOf(err))
-			}
-			o := &openFile{f: f, read: req.Read, write: req.Write, flags: req.Flags, refs: 1}
-			s.mu.Lock()
-			old, had := s.binds[key]
-			s.binds[key] = binding{o, pid}
-			var drop *openFile
-			if had {
-				if old.o.refs--; old.o.refs == 0 {
-					drop = old.o
-				}
-			}
-			s.mu.Unlock()
-			if drop != nil {
-				s.closeFile(drop)
-			}
-			return reply{}
-		})
-	case nto.IO_CONNECT_COMBINE, nto.IO_CONNECT_COMBINE_CLOSE:
-		// The I/O message follows the path, 8-byte aligned (observed:
-		// facts.c "combine"), and is extra_len bytes long.
-		at := (int(hdr) + pathLen + 7) &^ 7
-		if at+int(c.Extra_len) > len(msg) || c.Extra_len < 2 {
-			rcvid.Error(syscall.EINVAL)
-			return
-		}
-		sub := msg[at : at+int(c.Extra_len)]
-		t := *(*uint16)(unsafe.Pointer(&sub[0]))
-		if c.Subtype != nto.IO_CONNECT_COMBINE_CLOSE || t != nto.IO_STAT {
-			s.tracef("connect combine subtype=%d with message %#x: ENOSYS", c.Subtype, t)
-			rcvid.Error(syscall.ENOSYS)
-			return
-		}
-		var st nto.IoStat
-		decode(sub, &st, size(&st))
-		s.tracef("connect combine-close + stat format=%d", st.Zero)
-		s.start(rcvid, func(ctx context.Context) reply { return s.stat(ctx, st.Zero) })
-	default:
-		s.tracef("connect subtype=%d: ENOSYS", c.Subtype)
-		rcvid.Error(syscall.ENOSYS)
-	}
-}
-
 func (s *Server) dup(m *neutrino.Message, msg []byte) {
 	var d nto.IoDup
 	if !decode(msg, &d, size(&d)) {
@@ -549,6 +711,12 @@ func (s *Server) ioMsg(m *neutrino.Message, msg []byte, t uint16, o *openFile) {
 			return
 		}
 		xtype := r.Xtype & nto.IO_XTYPE_MASK
+		n := min(int(r.Nbytes), maxIO)
+		if o.dir != nil || xtype == nto.IO_XTYPE_READDIR {
+			s.tracef("read nbytes=%d xtype=%d", r.Nbytes, xtype)
+			s.start(m.RcvID, func(ctx context.Context) reply { return s.readDir(ctx, o, xtype, n) })
+			return
+		}
 		pread, at := false, int64(0)
 		switch xtype {
 		case nto.IO_XTYPE_NONE:
@@ -563,7 +731,6 @@ func (s *Server) ioMsg(m *neutrino.Message, msg []byte, t uint16, o *openFile) {
 			m.RcvID.Error(syscall.ENOSYS)
 			return
 		}
-		n := min(int(r.Nbytes), maxIO)
 		s.tracef("read nbytes=%d xtype=%d", r.Nbytes, xtype)
 		s.start(m.RcvID, func(ctx context.Context) reply {
 			o.mu.Lock()
@@ -648,7 +815,7 @@ func (s *Server) ioMsg(m *neutrino.Message, msg []byte, t uint16, o *openFile) {
 		var st nto.IoStat
 		decode(msg, &st, size(&st))
 		s.tracef("stat format=%d", st.Zero)
-		s.start(m.RcvID, func(ctx context.Context) reply { return s.stat(ctx, st.Zero) })
+		s.start(m.RcvID, func(ctx context.Context) reply { return s.stat(ctx, o.h, o.ino, st.Zero) })
 	case nto.IO_LSEEK:
 		var l nto.IoLseek
 		if !decode(msg, &l, size(&l)) {
@@ -659,13 +826,16 @@ func (s *Server) ioMsg(m *neutrino.Message, msg []byte, t uint16, o *openFile) {
 		s.start(m.RcvID, func(ctx context.Context) reply {
 			o.mu.Lock()
 			defer o.mu.Unlock()
+			if o.dir != nil {
+				return o.dir.seek(int(l.Whence), int64(l.Offset))
+			}
 			var base int64
 			switch int(l.Whence) {
 			case nto.SEEK_SET:
 			case nto.SEEK_CUR:
 				base = o.offset
 			case nto.SEEK_END:
-				info, err := s.h.Stat(ctx)
+				info, err := o.h.Stat(ctx)
 				if err != nil {
 					return fail(errnoOf(err))
 				}
@@ -686,27 +856,42 @@ func (s *Server) ioMsg(m *neutrino.Message, msg []byte, t uint16, o *openFile) {
 
 // stat answers _IO_STAT with a struct stat in the form the client asked
 // for. 64-bit clients ask for _STAT_FORM_T64_2008, which is the layout of
-// struct stat on 64-bit QNX 8.0 (sys/stat.h); other forms are refused.
-func (s *Server) stat(ctx context.Context, format uint32) reply {
+// struct stat on 64-bit QNX 8.0 (sys/stat.h); other forms are refused. ino
+// is the inode the Server derived for the path.
+func (s *Server) stat(ctx context.Context, h Handler, ino uint64, format uint32) reply {
 	if format != nto.STAT_FORM_T64_2008 && format != nto.STAT_FORM_UNSET {
 		return fail(syscall.ENOTSUP)
 	}
-	info, err := s.h.Stat(ctx)
+	info, err := h.Stat(ctx)
 	if err != nil {
 		return fail(errnoOf(err))
 	}
+	_, isDir := h.(DirHandler)
+	isDir = isDir || info.Mode&os.ModeDir != 0
 	var st nto.Stat
-	st.Ino = 1
+	st.Ino = ino
+	if info.Ino != 0 {
+		st.Ino = info.Ino
+	}
 	st.Size = info.Size
 	st.Uid = int32(info.UID)
 	st.Gid = int32(info.GID)
 	st.Mode = uint32(info.Mode.Perm())
-	if info.Mode&os.ModeCharDevice != 0 {
+	switch {
+	case isDir:
+		st.Mode |= nto.S_IFDIR
+	case info.Mode&os.ModeCharDevice != 0:
 		st.Mode |= nto.S_IFCHR
-	} else {
+	default:
 		st.Mode |= nto.S_IFREG
 	}
-	st.Nlink = 1
+	st.Nlink = uint32(info.Nlink)
+	if info.Nlink <= 0 {
+		st.Nlink = 1
+		if isDir {
+			st.Nlink = 2
+		}
+	}
 	st.Blksize = 4096
 	st.Blocksize = 512
 	st.Nblocks = int32((info.Size + 511) / 512)
@@ -715,6 +900,21 @@ func (s *Server) stat(ctx context.Context, format uint32) reply {
 	st.Mtime, st.Atime, st.Ctime = sec, sec, sec
 	st.X__old_st_mtime, st.X__old_st_atime, st.X__old_st_ctime = uint32(sec), uint32(sec), uint32(sec)
 	return reply{data: asBytes(&st)}
+}
+
+// inode derives the inode of the path rel below l: FNV-1a of the full
+// path name, never 0.
+func (l *link) inode(rel string) uint64 {
+	h := fnv.New64a()
+	h.Write([]byte(l.path))
+	if rel != "" {
+		h.Write([]byte{'/'})
+		h.Write([]byte(rel))
+	}
+	if v := h.Sum64(); v != 0 {
+		return v
+	}
+	return 1
 }
 
 func cstr(b []byte) string {

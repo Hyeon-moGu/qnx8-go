@@ -11,17 +11,30 @@
  * cgo -godefs.
  *
  * Output: "size STRUCT BYTES" and "offset STRUCT MEMBER BYTES" lines.
+ *
+ * Compiled with -DLAYOUT_ASM -S, the same lines appear in the assembly
+ * output instead, as comments with the compiler's constants, so that the
+ * layouts of an architecture can be read without running a program on
+ * it: scripts/gen-neutrino.sh does this for x86_64 and aarch64le and
+ * compares them with the Go types (TestCrossLayout).
  */
 #include <stddef.h>
 #include <stdio.h>
+#include <dirent.h>
 #include <signal.h>
 #include <sys/dispatch.h>
 #include <sys/iomsg.h>
 #include <sys/neutrino.h>
 #include <sys/stat.h>
+#include <sys/uio.h>
 
+#ifdef LAYOUT_ASM
+#define SIZE(t) __asm__ volatile("/* layout: size " #t " %c0 */" ::"n"(sizeof(t)))
+#define OFF(t, m) __asm__ volatile("/* layout: offset " #t " " #m " %c0 */" ::"n"(offsetof(t, m)))
+#else
 #define SIZE(t) printf("size %s %zu\n", #t, sizeof(t))
 #define OFF(t, m) printf("offset %s %s %zu\n", #t, #m, offsetof(t, m))
+#endif
 
 int main(void) {
 	SIZE(struct _msg_info);
@@ -141,5 +154,24 @@ int main(void) {
 	OFF(struct __stat_t64_2008, st_size);
 	OFF(struct __stat_t64_2008, st_mtim);
 	OFF(struct __stat_t64_2008, st_ctim);
+
+	SIZE(struct sigevent);
+	OFF(struct sigevent, sigev_notify);
+	OFF(struct sigevent, sigev_coid);
+	OFF(struct sigevent, sigev_handle);
+	OFF(struct sigevent, sigev_value);
+	OFF(struct sigevent, sigev_code);
+	OFF(struct sigevent, sigev_priority);
+
+	SIZE(struct iovec);
+	OFF(struct iovec, iov_base);
+	OFF(struct iovec, iov_len);
+
+	SIZE(struct dirent);
+	OFF(struct dirent, d_ino);
+	OFF(struct dirent, d_offset);
+	OFF(struct dirent, d_reclen);
+	OFF(struct dirent, d_namelen);
+	OFF(struct dirent, d_name);
 	return 0;
 }

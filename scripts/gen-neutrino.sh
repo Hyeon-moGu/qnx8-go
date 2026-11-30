@@ -16,6 +16,14 @@
 # the SDP's libc.so.6 for both architectures (nm -D); the script fails if
 # one is missing.
 #
+# The layouts are then checked for both architectures without a target:
+# qnx/tests/neutrino/sizes.c, compiled with -DLAYOUT_ASM -S by the qcc of
+# each architecture, puts every size and offset it knows into the
+# assembly output, and TestCrossLayout (internal/nto, run on the build
+# host) compares them with the generated Go types laid out by go/types
+# as gc lays them out for that GOARCH. (TestLayout compares the same
+# lines printed by sizes.c on a target.)
+#
 # Usage: scripts/gen-neutrino.sh
 # Environment: QNX_SDP, QNX8GO_WORK (see lib.sh)
 set -euo pipefail
@@ -56,3 +64,14 @@ for arch in x86_64 aarch64le; do
 	fi
 done
 echo "all $(wc -l <"$tmp/want") imported symbols present in libc.so.6 (x86_64, aarch64le)"
+
+mkdir "$tmp/layout"
+for arch in x86_64 aarch64le; do
+	case $arch in
+		x86_64) variant=gcc_ntox86_64 ;;
+		aarch64le) variant=gcc_ntoaarch64le ;;
+	esac
+	qcc -V$variant -Wall -Wextra -Werror -DLAYOUT_ASM -S -o - "$QNX8GO_ROOT/qnx/tests/neutrino/sizes.c" |
+		sed -n 's#.*/\* layout: \(.*\) \*/.*#\1#p' >"$tmp/layout/$arch.txt"
+done
+GOOS= GOARCH= CGO_ENABLED=0 go test -count=1 -run '^TestCrossLayout$' -v . -clayout="$tmp/layout" | grep -e 'agree' -e '^--- '

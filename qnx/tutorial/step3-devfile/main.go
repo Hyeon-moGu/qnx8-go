@@ -5,12 +5,14 @@
 //go:build qnx
 
 // Step 3 is the hub of step 2 that also appears in the QNX path name
-// space, through a resource manager written in Go (package devfile):
+// space, as the directory /dev/hub, through a resource manager written in
+// Go (package devfile):
 //
 //	cat /dev/hub/sensors
 //	cat /dev/hub/temp
 //	echo 21.5 > /dev/hub/setpoint
 //	ls -l /dev/hub
+//	rm /dev/hub/setpoint
 //
 // HTTP and the files are two views of the same store: a value set
 // through one is read back through the other. Both are removed when the

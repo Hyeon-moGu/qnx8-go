@@ -5,8 +5,8 @@
  *
  * A C server for the protocol of qnx/neutrino/examples/msgserver (see
  * client.c), so that the Go client side (neutrino.Open and
- * Connection.Send, TestCServer) is also tested against C. It attaches
- * NAME with name_attach and exits after a quit request.
+ * Connection.Send, TestCServer, events) is also tested against C. It
+ * attaches NAME with name_attach and exits after a quit request.
  *
  * Usage: server [NAME]   (default c-msg-demo)
  */
@@ -19,7 +19,20 @@
 #include <sys/iomsg.h>
 #include <sys/neutrino.h>
 
-enum { MSG_UPPER = 0x201, MSG_STATS = 0x202, MSG_QUIT = 0x203 };
+enum { MSG_UPPER = 0x201, MSG_STATS = 0x202, MSG_QUIT = 0x203, MSG_SUBSCRIBE = 0x204, MSG_NOTIFY = 0x205 };
+
+/* A subscription: the event a client sent with MSG_SUBSCRIBE and the
+ * rcvid of that message, kept until the client disconnects. */
+static struct sub {
+	rcvid_t rcvid;
+	int scoid;
+	struct sigevent ev;
+} subs[64];
+static int nsubs;
+
+static void drop(int i) {
+	subs[i] = subs[--nsubs];
+}
 
 int main(int argc, char **argv) {
 	setvbuf(stdout, NULL, _IOLBF, 0);
@@ -47,9 +60,15 @@ int main(int argc, char **argv) {
 			return 1;
 		}
 		if (r == 0) {
-			if (m.pulse.code == _PULSE_CODE_DISCONNECT)
+			if (m.pulse.code == _PULSE_CODE_DISCONNECT) {
+				/* forget the client's rcvids before the scoid can be
+				 * reused: a rcvid outlives its connection (facts.c,
+				 * "events") */
+				for (int i = nsubs - 1; i >= 0; i--)
+					if (subs[i].scoid == m.pulse.scoid)
+						drop(i);
 				ConnectDetach(m.pulse.scoid);
-			else if (m.pulse.code >= 0)
+			} else if (m.pulse.code >= 0)
 				pulses++;
 			continue;
 		}
@@ -71,6 +90,40 @@ int main(int argc, char **argv) {
 		case MSG_STATS: {
 			uint64_t s[2] = { served, pulses };
 			MsgReply(r, 0, s, sizeof s);
+			break;
+		}
+		case MSG_SUBSCRIBE:
+			if ((size_t)info.msglen < 8 + sizeof(struct sigevent)) {
+				MsgError(r, EINVAL);
+				break;
+			}
+			if (nsubs == (int)(sizeof subs / sizeof subs[0])) {
+				MsgError(r, EAGAIN);
+				break;
+			}
+			subs[nsubs].rcvid = r;
+			subs[nsubs].scoid = info.scoid;
+			memcpy(&subs[nsubs].ev, m.buf + 8, sizeof(struct sigevent));
+			nsubs++;
+			MsgReply(r, 0, NULL, 0);
+			break;
+		case MSG_NOTIFY: {
+			int64_t v;
+			int n = 0;
+			if (info.msglen < 16) {
+				MsgError(r, EINVAL);
+				break;
+			}
+			memcpy(&v, m.buf + 8, sizeof v);
+			for (int i = nsubs - 1; i >= 0; i--) {
+				struct sigevent ev = subs[i].ev;
+				ev.sigev_value.sival_long = v; /* arrives if the client made it updateable */
+				if (MsgDeliverEvent(subs[i].rcvid, &ev) == 0)
+					n++;
+				else
+					drop(i);
+			}
+			MsgReply(r, n, NULL, 0);
 			break;
 		}
 		case MSG_QUIT:

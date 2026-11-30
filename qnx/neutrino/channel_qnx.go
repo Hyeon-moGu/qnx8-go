@@ -26,6 +26,7 @@ type Channel struct {
 	attach uintptr // name_attach_t * (C memory) for channels made by Attach
 	name   string
 	closed atomic.Bool
+	manual atomic.Bool // SetManualDetach
 }
 
 // NewChannel creates a channel with ChannelCreate(flags). Most servers
@@ -114,9 +115,10 @@ func (c *Channel) Close() error {
 // done the scoid stays allocated (facts.c, "disconnect"). Because the
 // scoid may be given to a new client as soon as it is detached, a server
 // that keeps per-client state by scoid should drop it before it receives
-// again. PulseUnblock needs no action: the client stays blocked until it
-// is replied to; replying early (for example ReceiveID(p.Value).Error(
-// syscall.EINTR)) lets it go sooner.
+// again; a server that receives on several goroutines cannot ensure that
+// and detaches itself instead (SetManualDetach). PulseUnblock needs no
+// action: the client stays blocked until it is replied to; replying early
+// (for example ReceiveID(p.Value).Error(syscall.EINTR)) lets it go sooner.
 //
 // Receive does not allocate.
 func (c *Channel) Receive(buf []byte, m *Message) (int, error) {
@@ -213,7 +215,31 @@ func (c *Channel) ReceivePulse(p *Pulse) error {
 }
 
 func (c *Channel) kernelPulse(p *Pulse) {
-	if p.Code == PulseDisconnect {
+	if p.Code == PulseDisconnect && !c.manual.Load() {
 		nto.ConnectDetach(int32(p.SCOID))
 	}
+}
+
+// SetManualDetach(true) makes Receive and ReceivePulse return
+// PulseDisconnect without detaching the server connection: the caller
+// must call p.SCOID.Detach() itself, after it has dropped what it keeps
+// for that client.
+//
+// A server that receives on several goroutines at once and keeps state per
+// client (open files, rcvids for DeliverEvent) needs this. Once the scoid
+// is detached the kernel may give it to a new client at once, and another
+// goroutine may receive that client's first message before the goroutine
+// that got the pulse has dropped the old client's state; the new client
+// would then find it. Detaching only after the state is gone closes that
+// window. A server with a single receiving goroutine does not need it.
+func (c *Channel) SetManualDetach(manual bool) { c.manual.Store(manual) }
+
+// Detach detaches the server connection (ConnectDetach(scoid)). It is for
+// servers that use Channel.SetManualDetach; until it is called after a
+// PulseDisconnect the scoid stays allocated (facts.c, "disconnect").
+func (id ServerConnectionID) Detach() error {
+	if e := nto.ConnectDetach(int32(id)); e != 0 {
+		return errnoErr("ConnectDetach", e)
+	}
+	return nil
 }

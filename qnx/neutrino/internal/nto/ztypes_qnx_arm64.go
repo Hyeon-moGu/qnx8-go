@@ -51,6 +51,28 @@ type NameAttach struct {
 
 type Sigset uint64
 
+type Sigevent struct {
+	Notify       int32
+	Pad_cgo_0    [4]byte
+	X__sigev_un1 [8]byte
+	Value        [8]byte
+	X__sigev_un2 [8]byte
+}
+
+type Iovec struct {
+	Base *byte
+	Len  uint64
+}
+
+type Dirent struct {
+	Ino       uint64
+	Offset    int64
+	Reclen    int16
+	Namelen   int16
+	Name      [1]int8
+	Pad_cgo_0 [3]byte
+}
+
 type IoConnect struct {
 	Type       uint16
 	Subtype    uint16
@@ -193,6 +215,20 @@ const (
 	SIG_BLOCK   = 0x0
 	SIG_SETMASK = 0x2
 
+	SIGEV_PULSE                   = 0x4
+	SIGEV_TYPE_MASK               = 0xff
+	SIGEV_FLAG_UPDATEABLE         = 0x400
+	SIGEV_FLAG_CODE_UPDATEABLE    = 0x4000
+	SIGEV_FLAG_HANDLE             = 0x2000
+	SIGEV_PULSE_PRIO_INHERIT      = -0x1
+	NTO_REGEVENT_ALLOW_ANY_SERVER = -0x1
+	SIGEV_NOTIFY_OFF              = 0x0
+	SIGEV_COID_OFF                = 0x8
+	SIGEV_HANDLE_OFF              = 0x8
+	SIGEV_VALUE_OFF               = 0x10
+	SIGEV_CODE_OFF                = 0x18
+	SIGEV_PRIORITY_OFF            = 0x1a
+
 	PULSE_CODE_UNBLOCK       = -0x20
 	PULSE_CODE_DISCONNECT    = -0x21
 	PULSE_CODE_THREADDEATH   = -0x22
@@ -218,13 +254,23 @@ const (
 	IO_CONNECT_COMBINE       = 0x0
 	IO_CONNECT_COMBINE_CLOSE = 0x1
 	IO_CONNECT_OPEN          = 0x2
+	IO_CONNECT_UNLINK        = 0x3
+	IO_CONNECT_RENAME        = 0x4
+	IO_CONNECT_MKNOD         = 0x5
+	IO_CONNECT_READLINK      = 0x6
+	IO_CONNECT_LINK          = 0x7
+	IO_CONNECT_EXTRA_RENAME  = 0x9
 	IO_FLAG_RD               = 0x1
 	IO_FLAG_WR               = 0x2
 	IO_FLAG_MASK             = 0x7
 	IO_XTYPE_NONE            = 0x0
 	IO_XTYPE_OFFSET          = 0x5
+	IO_XTYPE_READDIR         = 0x9
 	IO_XTYPE_MASK            = 0xff
 	IO_CONNECT_EFLAG_DIR     = 0x1
+	IO_CONNECT_EFLAG_DOT     = 0x2
+	IO_CONNECT_EFLAG_DOTDOT  = 0x4
+	DIRENT_NAME_OFF          = 0x14
 	STAT_FORM_UNSET          = 0x0
 	STAT_FORM_T64_2008       = 0x3
 	DCMD_CHR_ISATTY          = 0x318
@@ -246,6 +292,7 @@ const (
 	S_IFMT      = 0xf000
 	S_IFREG     = 0x8000
 	S_IFCHR     = 0x2000
+	S_IFDIR     = 0x4000
 	SEEK_SET    = 0x0
 	SEEK_CUR    = 0x1
 	SEEK_END    = 0x2

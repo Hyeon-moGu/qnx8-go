@@ -9,20 +9,18 @@
 //
 //	cat /dev/hub/sensors           every reading, one line each
 //	cat /dev/hub/temp              the value of one sensor
-//	echo 21.5 > /dev/hub/setpoint  sets the value of an existing sensor
+//	echo 21.5 > /dev/hub/setpoint  sets the value of a sensor, creating it
 //	echo out=3 > /dev/hub/sensors  sets (and creates) sensors, NAME=VALUE lines
+//	rm /dev/hub/out                removes a sensor
 //	ls -l /dev/hub                 the sensors, with the time of their last update
 //
-// A resmgr.Server serves exactly one path name, a file: it cannot be a
-// directory and opens of names below it fail with ENOENT. So /dev/hub is
-// not served by this package: Serve registers one path per sensor,
-// /dev/hub/NAME, plus /dev/hub/sensors, and the process manager, which
-// keeps the path name space, shows /dev/hub as a directory holding them.
-// Each registered path has its own channel and a goroutine receiving on
-// it, which holds an OS thread while it waits. Sensors are never removed
-// from the hub, so their paths stay until Serve returns.
+// /dev/hub is one directory served by one resmgr.Server on one channel:
+// its entries are the sensors of the hub at the moment a program lists or
+// opens them, so a sensor's file appears when the sensor is created, by
+// whichever interface, and disappears when it is removed. Two goroutines
+// receive on the channel, like the threads of a C server's pool.
 //
-// Registering paths needs root. The paths disappear when the process
+// Registering a path needs root. The path disappears when the process
 // ends, however it ends.
 package devfile
 
@@ -32,9 +30,9 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"os"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -46,70 +44,99 @@ import (
 // that name gets no file of its own.
 const ListName = "sensors"
 
-// Serve registers dir/sensors and dir/NAME for every sensor in s, and for
-// every sensor created later, until ctx is cancelled; then it removes
-// them all and returns.
-//
-// The process must not open these paths itself (with package os, for
-// example): its clients are other processes. resmgr registers the paths
-// so that the server's own opens reach it, but at GOMAXPROCS=1 such an
-// open can deadlock with the server in the current Go tree.
-func Serve(ctx context.Context, dir string, s hub.Sensors) (err error) {
-	servers := make(map[string]*resmgr.Server)
-	failed := make(chan error, 1) // a resmgr.Server that stopped by itself
-	var wg sync.WaitGroup
-	defer func() {
-		// Remove every path, also when Serve returns an error, and wait
-		// for the receiving goroutines to finish.
-		for _, srv := range servers {
-			err = errors.Join(err, srv.Close())
-		}
-		wg.Wait()
-		if len(servers) > 0 {
-			log.Printf("devfile: removed %d paths in %s", len(servers), dir)
-		}
-	}()
-	register := func(name string, h resmgr.Handler) error {
-		srv, err := resmgr.Register(dir+"/"+name, h, nil)
-		if err != nil {
-			return err
-		}
-		servers[name] = srv
-		wg.Go(func() {
-			// Serve returns nil after Close; anything else is a failure.
-			if err := srv.Serve(); err != nil {
-				select {
-				case failed <- fmt.Errorf("%s: %w", srv.Path(), err):
-				default: // one failure is enough to report
-				}
-			}
-		})
-		return nil
-	}
+// receivers is the number of goroutines that receive on the channel.
+const receivers = 2
 
-	if err := register(ListName, listHandler{s}); err != nil {
+// Serve registers dir as a directory of the sensors in s and serves it
+// until ctx is cancelled; then it removes it and returns.
+//
+// The process may open these paths itself (with package os, for example)
+// with a toolchain whose network poller does not hold its P while it asks
+// the server about I/O notification; its clients are normally other
+// processes.
+func Serve(ctx context.Context, dir string, s hub.Sensors) (err error) {
+	srv, err := resmgr.Register(dir, dirHandler{s}, nil)
+	if err != nil {
 		return err
 	}
-	log.Printf("devfile: serving %s/%s", dir, ListName)
-	for {
-		names, added := s.Names()
-		for _, name := range names {
-			if _, ok := servers[name]; ok || name == ListName {
-				continue
-			}
-			if err := register(name, sensorHandler{s, name}); err != nil {
-				return err
-			}
-			log.Printf("devfile: serving %s/%s", dir, name)
-		}
-		select {
-		case <-added: // a new sensor: register it
-		case err := <-failed:
-			return err
-		case <-ctx.Done():
-			return nil
+	log.Printf("devfile: serving %s, %d receiving goroutines", dir, receivers)
+	served := make(chan error, receivers)
+	for range receivers {
+		go func() { served <- srv.Serve() }()
+	}
+	running := receivers
+	select {
+	case err = <-served: // Serve returns before Close only after a failure
+		err = fmt.Errorf("%s: %w", dir, err)
+		running--
+	case <-ctx.Done():
+	}
+	// Close removes the path and ends every Serve, which then returns nil.
+	err = errors.Join(err, srv.Close())
+	for range running {
+		err = errors.Join(err, <-served)
+	}
+	log.Printf("devfile: removed %s", dir)
+	return err
+}
+
+// dirHandler serves /dev/hub itself: a resmgr.DirHandler whose entries
+// are the sensors, and which creates and removes them.
+type dirHandler struct{ s hub.Sensors }
+
+func (d dirHandler) Stat(ctx context.Context) (resmgr.Info, error) {
+	return resmgr.Info{Mode: os.ModeDir | 0755, ModTime: time.Now()}, nil
+}
+
+// Open is called when a program opens the directory to list it; the
+// Server lists it with ReadDir, so no File is needed.
+func (d dirHandler) Open(ctx context.Context, req *resmgr.OpenRequest) (resmgr.File, error) {
+	return nil, nil
+}
+
+func (d dirHandler) Lookup(ctx context.Context, name string) (resmgr.Handler, error) {
+	if name == ListName {
+		return listHandler{d.s}, nil
+	}
+	if _, ok := d.s.Get(name); !ok {
+		return nil, syscall.ENOENT
+	}
+	return sensorHandler{d.s, name}, nil
+}
+
+// ReadDir lists the sensors as they are now. resmgr calls it once for each
+// pass of a program over the directory, so a listing is consistent even
+// while sensors come and go.
+func (d dirHandler) ReadDir(ctx context.Context) ([]resmgr.DirEntry, error) {
+	names, _ := d.s.Names()
+	ents := []resmgr.DirEntry{{Name: ListName}}
+	for _, n := range names {
+		if n != ListName {
+			ents = append(ents, resmgr.DirEntry{Name: n})
 		}
 	}
+	return ents, nil
+}
+
+// Create is called for an open with O_CREAT of a name that is not there,
+// as "echo 3 > /dev/hub/new" makes: the sensor is created by the write
+// that follows.
+func (d dirHandler) Create(ctx context.Context, name string, perm os.FileMode) (resmgr.Handler, error) {
+	if !hub.ValidName(name) || name == ListName {
+		return nil, syscall.EINVAL
+	}
+	return sensorHandler{d.s, name}, nil
+}
+
+// Remove is called for rm /dev/hub/NAME.
+func (d dirHandler) Remove(ctx context.Context, name string) error {
+	if name == ListName {
+		return syscall.EPERM
+	}
+	if !d.s.Remove(name) {
+		return syscall.ENOENT
+	}
+	return nil
 }
 
 // sensorHandler serves /dev/hub/NAME: the value as text, one line.

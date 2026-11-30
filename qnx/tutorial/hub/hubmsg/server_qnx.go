@@ -10,6 +10,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"sync"
 	"syscall"
 
 	"github.com/Hyeon-moGu/qnx8-go/qnx/neutrino"
@@ -49,8 +50,21 @@ func ServeName(ctx context.Context, name string, s hub.Sensors) error {
 // program on other threads. Several goroutines may call Serve on the same
 // channel, like the threads of a C server's pool; one is plenty for an
 // in-memory store.
+//
+// A client that sent HUB_MSG_WATCH is notified of every change of its
+// sensor: the store calls back on every change, from whichever goroutine
+// made it (an HTTP request, a write to /dev/hub, a message), and the
+// callback delivers the client's event with the rcvid of the watch
+// message, which stays usable after the reply. When the client goes, its
+// watches are dropped before its server connection is detached: once
+// detached, the scoid can be given to another client, which the old
+// rcvids would then reach.
 func Serve(ch *neutrino.Channel, s hub.Sensors) error {
-	buf := make([]byte, 64) // larger than any request, and than a pulse
+	w := &watches{by: make(map[neutrino.ServerConnectionID][]watch)}
+	stop := s.Watch(w.changed)
+	defer stop()
+	ch.SetManualDetach(true) // this loop detaches, after dropping the watches
+	buf := make([]byte, 128) // larger than any request, and than a pulse
 	out := make([]byte, ReplySize)
 	var m neutrino.Message
 	for {
@@ -62,13 +76,20 @@ func Serve(ch *neutrino.Channel, s hub.Sensors) error {
 			return err
 		}
 		if m.IsPulse() {
-			// Kernel pulses (a client process went away) need nothing
-			// more: Receive has already done what the kernel requires.
-			if m.Pulse.Code == PulseEvent {
+			switch m.Pulse.Code {
+			case neutrino.PulseDisconnect:
+				// A client process has no connection left to the hub.
+				w.drop(m.Pulse.SCOID)
+				m.Pulse.SCOID.Detach()
+			case PulseEvent:
 				// A pulse has no reply, so an error has nobody to go to;
 				// Add fails only for values that are not finite.
 				_, _ = s.Add(EventsSensor, float64(m.Pulse.Value))
 			}
+			continue
+		}
+		if Type(buf[:n]) == TypeWatch {
+			w.watch(&m, buf[:n], s, out)
 			continue
 		}
 		answer(&m, buf[:n], s, out)
@@ -101,6 +122,10 @@ func answer(m *neutrino.Message, msg []byte, s hub.Sensors, out []byte) {
 		_ = m.Error(syscall.ENOSYS)
 		return
 	}
+	reply(m, r, out)
+}
+
+func reply(m *neutrino.Message, r hub.Reading, out []byte) {
 	rep := ReplyOf(r)
 	b, err := rep.Encode(out)
 	if err != nil { // cannot happen: out is ReplySize bytes
@@ -108,4 +133,75 @@ func answer(m *neutrino.Message, msg []byte, s hub.Sensors, out []byte) {
 		return
 	}
 	_ = m.Reply(0, b)
+}
+
+// A watch is one HUB_MSG_WATCH: the sensor, the rcvid of the message and
+// the client's event.
+type watch struct {
+	name  string
+	rcvid neutrino.ReceiveID
+	ev    neutrino.Event
+}
+
+// watches are the watches of all clients, by server connection; mu
+// protects by. Events are delivered with mu held, so that drop cannot
+// return while a delivery with a client's rcvid is under way.
+type watches struct {
+	mu sync.Mutex
+	by map[neutrino.ServerConnectionID][]watch
+}
+
+// watch answers HUB_MSG_WATCH: it keeps the watch and replies with the
+// sensor's reading (all zero if there is none yet).
+func (w *watches) watch(m *neutrino.Message, msg []byte, s hub.Sensors, out []byte) {
+	req, err := DecodeWatch(msg)
+	if err != nil || !hub.ValidName(req.Name) {
+		_ = m.Error(syscall.EINVAL)
+		return
+	}
+	ev, err := neutrino.EventFromBytes(req.Event[:])
+	if err != nil || !ev.IsPulse() {
+		_ = m.Error(syscall.EINVAL)
+		return
+	}
+	w.mu.Lock()
+	w.by[m.Info.SCOID] = append(w.by[m.Info.SCOID], watch{req.Name, m.RcvID, ev})
+	w.mu.Unlock()
+	r, _ := s.Get(req.Name)
+	reply(m, r, out)
+}
+
+// changed is the store's callback: it delivers the event of every watch
+// of the sensor, with the update count as the value (which arrives if
+// the client made the event updateable). A watch whose delivery fails
+// (the client did not register the event for the hub, EACCES, or has
+// gone, ESRCH) is dropped.
+func (w *watches) changed(r hub.Reading) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for scoid, l := range w.by {
+		kept := l[:0]
+		for _, x := range l {
+			if x.name == r.Name {
+				x.ev.SetValue(int64(r.Updates))
+				if err := x.rcvid.DeliverEvent(&x.ev); err != nil {
+					log.Printf("messages: watch of %s dropped: %v", x.name, err)
+					continue
+				}
+			}
+			kept = append(kept, x)
+		}
+		if len(kept) == 0 {
+			delete(w.by, scoid)
+		} else {
+			w.by[scoid] = kept
+		}
+	}
+}
+
+// drop forgets the watches of a client that has gone.
+func (w *watches) drop(scoid neutrino.ServerConnectionID) {
+	w.mu.Lock()
+	delete(w.by, scoid)
+	w.mu.Unlock()
 }

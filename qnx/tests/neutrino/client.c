@@ -7,14 +7,23 @@
  * qnx/neutrino/examples/msgserver (a Go server) and of server.c here:
  *
  *   request = uint16 type, then the payload
- *   0x201 upper   status len(payload), data the payload upper-cased
- *   0x202 stats   status 0, data uint64 messages served, uint64 pulses
- *   0x203 quit    status 0; the server exits
+ *   0x201 upper      status len(payload), data the payload upper-cased
+ *   0x202 stats      status 0, data uint64 messages served, uint64 pulses
+ *   0x203 quit       status 0; the server exits
+ *   0x204 subscribe  at offset 8 a struct sigevent, registered for the
+ *                    server (MsgRegisterEvent); status 0. The server keeps
+ *                    the event, with the rcvid of the message, until the
+ *                    client disconnects.
+ *   0x205 notify     at offset 8 an int64 value; the server delivers every
+ *                    kept event (MsgDeliverEvent) with that value, which
+ *                    arrives if the event is updateable; status the number
+ *                    of events delivered
  *
  * It finds the server with name_open, checks every reply byte for byte,
- * sends pulses with MsgSendPulse, measures the round-trip time of 10,000
- * small requests, and finally sends quit. It prints one line per step and
- * exits 1 at the first mismatch.
+ * sends pulses with MsgSendPulse, subscribes to the server and has it
+ * deliver three events, measures the round-trip time of 10,000 small
+ * requests, and finally sends quit. It prints one line per step and exits
+ * 1 at the first mismatch.
  *
  * Usage: client [NAME]   (default go-msg-demo)
  */
@@ -28,7 +37,7 @@
 #include <sys/dispatch.h>
 #include <sys/neutrino.h>
 
-enum { MSG_UPPER = 0x201, MSG_STATS = 0x202, MSG_QUIT = 0x203, MSG_UNKNOWN = 0x2ff };
+enum { MSG_UPPER = 0x201, MSG_STATS = 0x202, MSG_QUIT = 0x203, MSG_SUBSCRIBE = 0x204, MSG_NOTIFY = 0x205, MSG_UNKNOWN = 0x2ff };
 
 static int coid;
 
@@ -66,6 +75,50 @@ static void stats(uint64_t *served, uint64_t *pulses) {
 		fail("stats", strerror(errno));
 	*served = r[0];
 	*pulses = r[1];
+}
+
+/* subscribe subscribes to the server with a pulse event to a channel of
+ * this process, asks the server three times to notify, and checks each
+ * pulse. */
+static void subscribe(void) {
+	int ch = ChannelCreate(0);
+	int self = ConnectAttach(0, 0, ch, _NTO_SIDE_CHANNEL, 0);
+	if (ch == -1 || self == -1)
+		fail("subscribe", strerror(errno));
+	struct {
+		uint16_t type;
+		uint16_t zero[3];
+		struct sigevent ev;
+	} s;
+	memset(&s, 0, sizeof s);
+	s.type = MSG_SUBSCRIBE;
+	SIGEV_PULSE_INIT(&s.ev, self, SIGEV_PULSE_PRIO_INHERIT, 7, 0);
+	s.ev.sigev_notify |= SIGEV_FLAG_UPDATEABLE; /* the server chooses the value */
+	if (MsgRegisterEvent(&s.ev, coid) == -1)
+		fail("subscribe: MsgRegisterEvent", strerror(errno));
+	if (MsgSend(coid, &s, sizeof s, NULL, 0) == -1)
+		fail("subscribe", strerror(errno));
+	for (int i = 1; i <= 3; i++) {
+		struct {
+			uint16_t type;
+			uint16_t zero[3];
+			int64_t value;
+		} n = { MSG_NOTIFY, { 0, 0, 0 }, 1000 + i };
+		long st = MsgSend(coid, &n, sizeof n, NULL, 0);
+		if (st < 1)
+			fail("notify", st == -1 ? strerror(errno) : "no event delivered");
+		struct _pulse p;
+		uint64_t t = 2000000000u;
+		TimerTimeout(CLOCK_MONOTONIC, _NTO_TIMEOUT_RECEIVE, NULL, &t, NULL);
+		if (MsgReceivePulse(ch, &p, sizeof p, NULL) == -1)
+			fail("notify", "no pulse within 2 s");
+		if (p.code != 7 || p.value.sival_long != 1000 + i)
+			fail("notify", "wrong pulse");
+	}
+	printf("client: subscribe: ok (3 events delivered by the server after its reply to the subscription, values 1001-1003)\n");
+	MsgUnregisterEvent(&s.ev);
+	ConnectDetach(self);
+	ChannelDestroy(ch);
 }
 
 static int cmp(const void *a, const void *b) {
@@ -115,6 +168,8 @@ int main(int argc, char **argv) {
 	if (MsgSend(coid, &unknown, sizeof unknown, NULL, 0) != -1 || errno != ENOSYS)
 		fail("unknown request", "want ENOSYS");
 	printf("client: unknown request: ok (ENOSYS)\n");
+
+	subscribe();
 
 	enum { N = 10000 };
 	static long ns[N];

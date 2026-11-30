@@ -115,6 +115,48 @@ func TestNamesAdded(t *testing.T) {
 	}
 }
 
+func TestRemove(t *testing.T) {
+	s := NewStore()
+	if _, err := s.Set("temp", 1); err != nil {
+		t.Fatal(err)
+	}
+	if !s.Remove("temp") {
+		t.Fatal("Remove of an existing sensor: false")
+	}
+	if _, ok := s.Get("temp"); ok {
+		t.Error("Get after Remove: ok")
+	}
+	if names, _ := s.Names(); len(names) != 0 {
+		t.Errorf("Names after Remove = %v", names)
+	}
+	if s.Remove("temp") {
+		t.Error("second Remove: true")
+	}
+	if r, err := s.Set("temp", 2); err != nil || r.Updates != 1 {
+		t.Errorf("Set after Remove = %+v, %v: a new sensor", r, err)
+	}
+}
+
+func TestWatch(t *testing.T) {
+	s := NewStore()
+	var got []Reading
+	stop := s.Watch(func(r Reading) {
+		got = append(got, r)
+		s.Get(r.Name) // the store may be used from the callback
+	})
+	s.Set("temp", 1)
+	s.Add("temp", 2)
+	s.Set("other", 5)
+	if _, err := s.Set("temp", math.NaN()); err == nil {
+		t.Fatal("Set(NaN) succeeded")
+	}
+	stop()
+	s.Set("temp", 9)
+	if len(got) != 3 || got[0].Value != 1 || got[1].Value != 3 || got[1].Updates != 2 || got[2].Name != "other" {
+		t.Errorf("watched %+v, want temp 1, temp 3 (update 2), other 5", got)
+	}
+}
+
 // TestConcurrent updates and reads the store from many goroutines; run
 // it with -race (on a system that has the race detector) to check the
 // locking.

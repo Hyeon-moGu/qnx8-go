@@ -59,6 +59,36 @@ func TestRequestErrors(t *testing.T) {
 	}
 }
 
+// TestWatchBytes checks the encoding of hub_watch_t against hubmsg.h.
+func TestWatchBytes(t *testing.T) {
+	w := Watch{Name: "setpoint"}
+	for i := range w.Event {
+		w.Event[i] = byte(0xa0 + i)
+	}
+	b, err := w.Encode(make([]byte, 64))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b) != WatchSize || Type(b) != TypeWatch || !bytes.Equal(b[:2], []byte{0x03, 0x48}) ||
+		string(b[8:16]) != "setpoint" || b[16] != 0 || b[24] != 0xa0 || b[55] != 0xa0+31 {
+		t.Errorf("Encode: % x", b)
+	}
+	got, err := DecodeWatch(b)
+	if err != nil || got != w {
+		t.Errorf("DecodeWatch = %+v, %v", got, err)
+	}
+	b[2] = 1
+	if _, err := DecodeWatch(b); err != ErrFormat {
+		t.Errorf("DecodeWatch with a non-zero reserved field: %v", err)
+	}
+	if _, err := DecodeWatch(b[:WatchSize-1]); err != ErrFormat {
+		t.Errorf("DecodeWatch of a short message: %v", err)
+	}
+	if Type([]byte{1}) != 0 {
+		t.Errorf("Type of one byte")
+	}
+}
+
 func TestReply(t *testing.T) {
 	r := Reply{Value: -3.25, Updates: 7, Time: time.Unix(1764583200, 123456789)}
 	b, err := r.Encode(make([]byte, ReplySize))

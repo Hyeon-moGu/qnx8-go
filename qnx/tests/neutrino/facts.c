@@ -26,6 +26,9 @@
  *   disconnect           the scoid stays allocated until ConnectDetach
  *   pathmgr              pathmgr_link: privilege, removal, own process
  *   combine              where a combined I/O message follows the path
+ *   pathmgr-handle       pathmgr_link's handle arrives in every connect message
+ *   events               MsgDeliverEvent: which events reach a client, and
+ *                        for how long a rcvid can be used to deliver one
  *
  * Run as root (pathmgr_link needs it). Build: qcc -Wall -Wextra -o facts facts.c
  */
@@ -35,6 +38,7 @@
 #include <sched.h>
 #include <signal.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -133,6 +137,20 @@ static void r_convention(void) {
 	CHECK("r-convention", destroy == ESRCH && detach == EINVAL && error == ESRCH && pulse == EBADF && info == ESRCH,
 		"positive errno: ChannelDestroy_r %d ConnectDetach_r %d MsgError_r %d MsgSendPulse_r %d MsgInfo_r %d",
 		destroy, detach, error, pulse, info);
+	/* the vectored calls and the event calls */
+	struct iovec iov;
+	SETIOV(&iov, b, 1);
+	struct sigevent ev;
+	memset(&ev, 0, sizeof ev);
+	SIGEV_PULSE_INIT(&ev, 0x40001234, SIGEV_PULSE_PRIO_INHERIT, 1, 0);
+	long sendv = MsgSendv_r(0x40001234, &iov, 1, &iov, 1);
+	long readv = MsgReadv_r(12345, &iov, 1, 0), writev = MsgWritev_r(12345, &iov, 1, 0);
+	int replyv = MsgReplyv_r(12345, 0, &iov, 1);
+	int deliver = MsgDeliverEvent_r(12345, &ev), reg = MsgRegisterEvent_r(&ev, 0x40001234);
+	int unreg = MsgUnregisterEvent_r(&ev);
+	CHECK("r-convention", sendv == -EBADF && readv == -ESRCH && writev == -ESRCH && replyv == -ESRCH && deliver == ESRCH && reg == EINVAL && unreg == EINVAL,
+		"vectored and event calls: MsgSendv_r %ld MsgReadv_r %ld MsgWritev_r %ld MsgReplyv_r %d (negative errno); MsgDeliverEvent_r %d, MsgRegisterEvent_r(bad coid) %d, MsgUnregisterEvent_r(an event never registered) %d (positive errno)",
+		sendv, readv, writev, replyv, deliver, reg, unreg);
 	/* A negative reply status is indistinguishable from an error. */
 	setup(0);
 	long statuses[] = { -5, 7 };
@@ -588,7 +606,7 @@ static void combine(void) {
 	snprintf(path, sizeof path, "/dev/m7-facts-dir-%d", getpid());
 	snprintf(sub, sizeof sub, "%s/abcdefgh", path);
 	setup(_NTO_CHF_DISCONNECT | _NTO_CHF_UNBLOCK);
-	int id = pathmgr_link(path, 0, 0, chid, 0, _FTYPE_ANY, PATHMGR_FLAG_DIR);
+	int id = pathmgr_link(path, 0, 0, chid, 7, _FTYPE_ANY, PATHMGR_FLAG_DIR);
 	pid_t pid = fork();
 	if (pid == 0) {
 		struct stat st;
@@ -599,6 +617,7 @@ static void combine(void) {
 	struct _msg_info mi;
 	size_t at = 0, hdr = offsetof(struct _io_connect, path);
 	int sub_type = 0, subtype = -1, plen = 0, elen = 0;
+	unsigned handle = 0;
 	for (;;) {
 		rcvid_t r = recv_to(&m, sizeof m, &mi, 3000);
 		if (r == -1)
@@ -616,6 +635,7 @@ static void combine(void) {
 			subtype = m.c.subtype;
 			plen = m.c.path_len;
 			elen = m.c.extra_len;
+			handle = m.c.handle;
 			at = (hdr + plen + 7) & ~(size_t)7;
 			sub_type = *(uint16_t *)(m.b + at);
 		}
@@ -628,6 +648,186 @@ static void combine(void) {
 	CHECK("combine", subtype == _IO_CONNECT_COMBINE_CLOSE && plen == 9 && sub_type == _IO_STAT && elen == (int)sizeof(struct _io_stat) && at == 56,
 		"stat() of a path 8 bytes below a directory registration: _IO_CONNECT subtype %d, path_len %d, extra_len %d, message type %#x at offset %zu = header %zu + path_len rounded up to 8",
 		subtype, plen, elen, sub_type, at, hdr);
+	CHECK("pathmgr-handle", handle == 7,
+		"the connect message carries the handle given to pathmgr_link (7): %u", handle);
+}
+
+/* events: a client process passes a pulse sigevent in a message and the
+ * server delivers it with MsgDeliverEvent after replying. Each step sends
+ * an event with its own value; the client then waits 300 ms and reports
+ * the pulses that arrived in its next message. */
+enum { EV_STEP = 0x0301, EV_REPORT = 0x0302 };
+struct evmsg {
+	uint16_t type;
+	uint16_t step;
+	int32_t got;    /* EV_REPORT: pulses received in the step */
+	int32_t code;   /* EV_REPORT: code of the last one */
+	int32_t pad;
+	int64_t value;  /* EV_REPORT: its value */
+	struct sigevent ev; /* EV_STEP: the event */
+};
+
+enum {
+	EV_UNREG = 1, /* not registered */
+	EV_SELF,      /* registered for this server */
+	EV_OTHER,     /* registered for another server process */
+	EV_ANY,       /* registered for any server */
+	EV_FIXED,     /* registered; the server changes the value */
+	EV_UPD,       /* registered updateable; the server changes the value */
+	EV_OLD,       /* registered; delivered later, in step EV_NEXT */
+	EV_NEXT,      /* the server delivers EV_OLD's event with EV_OLD's rcvid */
+	EV_DETACHED,  /* the client detaches the connection it sent the event on */
+	EV_STALE,     /* on a new connection: the server delivers with EV_DETACHED's rcvid */
+	EV_NSTEPS
+};
+
+static void ev_client(int chid_server) {
+	int ch = ChannelCreate(0);
+	int self = ConnectAttach(0, 0, ch, _NTO_SIDE_CHANNEL, 0);
+	int srv = ConnectAttach(0, getppid(), chid_server, _NTO_SIDE_CHANNEL, 0);
+	int other = open("/dev/null", O_RDONLY); /* a connection to procnto */
+	for (int step = EV_UNREG; step < EV_NSTEPS; step++) {
+		struct evmsg m, r;
+		memset(&m, 0, sizeof m);
+		m.type = EV_STEP;
+		m.step = (uint16_t)step;
+		SIGEV_PULSE_INIT(&m.ev, self, SIGEV_PULSE_PRIO_INHERIT, 1, 0x10 + step);
+		if (step == EV_UPD)
+			m.ev.sigev_notify |= SIGEV_FLAG_UPDATEABLE;
+		if (step == EV_OTHER)
+			MsgRegisterEvent(&m.ev, other);
+		else if (step == EV_ANY)
+			MsgRegisterEvent(&m.ev, _NTO_REGEVENT_ALLOW_ANY_SERVER);
+		else if (step != EV_UNREG)
+			MsgRegisterEvent(&m.ev, srv);
+		MsgSend(srv, &m, sizeof m, NULL, 0);
+		if (step == EV_DETACHED) {
+			ConnectDetach(srv); /* this process's only connection to the server */
+			srv = -1;
+		}
+		memset(&r, 0, sizeof r);
+		r.type = EV_REPORT;
+		r.step = (uint16_t)step;
+		for (;;) {
+			struct _pulse p;
+			uint64_t t = 300000000u;
+			TimerTimeout(CLOCK_MONOTONIC, _NTO_TIMEOUT_RECEIVE, NULL, &t, NULL);
+			if (MsgReceivePulse(ch, &p, sizeof p, NULL) == -1)
+				break;
+			r.got++;
+			r.code = p.code;
+			r.value = p.value.sival_long;
+		}
+		if (srv == -1)
+			srv = ConnectAttach(0, getppid(), chid_server, _NTO_SIDE_CHANNEL, 0);
+		MsgSend(srv, &r, sizeof r, NULL, 0);
+	}
+	_exit(0);
+}
+
+static void events(void) {
+	setup(_NTO_CHF_UNBLOCK | _NTO_CHF_DISCONNECT);
+	pid_t pid = fork();
+	if (pid == 0)
+		ev_client(chid);
+	int rc[EV_NSTEPS], got[EV_NSTEPS], code[EV_NSTEPS];
+	long long val[EV_NSTEPS];
+	rcvid_t first = 0, old = 0, stale = 0;
+	struct sigevent firstev, oldev;
+	for (int i = 0; i < EV_NSTEPS; i++)
+		rc[i] = -999, got[i] = code[i] = 0, val[i] = 0;
+	memset(&firstev, 0, sizeof firstev);
+	memset(&oldev, 0, sizeof oldev);
+	int reported = 0, discs = 0;
+	for (;;) {
+		union { struct evmsg m; struct _pulse p; } u;
+		struct _msg_info mi;
+		rcvid_t r = recv_to(&u, sizeof u, &mi, 5000);
+		if (r == -1)
+			break;
+		if (r == 0) {
+			if (u.p.code == _PULSE_CODE_DISCONNECT) {
+				ConnectDetach(u.p.scoid);
+				discs++;
+				if (reported == EV_NSTEPS - 1)
+					break; /* the client has ended */
+			}
+			continue;
+		}
+		int s = u.m.step;
+		if (s <= 0 || s >= EV_NSTEPS || (u.m.type != EV_STEP && u.m.type != EV_REPORT)) {
+			MsgError(r, EINVAL);
+			continue;
+		}
+		MsgReply(r, 0, NULL, 0);
+		if (u.m.type == EV_REPORT) {
+			got[s] = u.m.got;
+			code[s] = u.m.code;
+			val[s] = u.m.value;
+			reported = s;
+			continue;
+		}
+		/* every delivery below is made after the reply */
+		struct sigevent ev = u.m.ev;
+		switch (s) {
+		case EV_SELF:
+			first = r;
+			firstev = ev;
+			break;
+		case EV_FIXED:
+		case EV_UPD:
+			ev.sigev_value.sival_long = 0x50 + s;
+			break;
+		case EV_OLD:
+			old = r;
+			oldev = ev;
+			continue;
+		case EV_NEXT:
+			rc[EV_OLD] = MsgDeliverEvent_r(old, &oldev);
+			continue;
+		case EV_DETACHED:
+			stale = r;
+			msleep(100); /* the client detaches its connection meanwhile */
+			break;
+		case EV_STALE:
+			rc[s] = MsgDeliverEvent_r(stale, &ev);
+			continue;
+		}
+		rc[s] = MsgDeliverEvent_r(r, &ev);
+	}
+	int status;
+	waitpid(pid, &status, 0);
+	/* the client has ended: the rcvid of step EV_SELF again */
+	int after = MsgDeliverEvent_r(first, &firstev);
+	teardown();
+	static const char *what[EV_NSTEPS] = { "", "not registered", "registered for this server",
+		"registered for another server (procnto, through a descriptor of /dev/null)", "registered with _NTO_REGEVENT_ALLOW_ANY_SERVER",
+		"registered; value changed by the server, no SIGEV_FLAG_UPDATEABLE", "registered with SIGEV_FLAG_UPDATEABLE; value changed by the server",
+		"registered; not delivered now", "the server delivers the previous step's event with the previous step's rcvid",
+		"registered; the client then detaches the only connection it has to the server, which delivers 100 ms later",
+		"on a new connection: the server delivers this event with the previous step's rcvid" };
+	for (int s = EV_UNREG; s < EV_NSTEPS; s++) {
+		printf("  (events %d, %s: ", s, what[s]);
+		if (rc[s] != -999)
+			printf("MsgDeliverEvent_r -> %d; ", rc[s]);
+		printf("the client received %d pulse(s)", got[s]);
+		if (got[s])
+			printf(", code %d value %#llx", code[s], val[s]);
+		printf(")\n");
+	}
+	CHECK("events", rc[EV_UNREG] == EACCES && got[EV_UNREG] == 0 && rc[EV_SELF] == 0 && got[EV_SELF] == 1 && val[EV_SELF] == 0x10 + EV_SELF &&
+		rc[EV_OTHER] == EACCES && got[EV_OTHER] == 0 && rc[EV_ANY] == 0 && got[EV_ANY] == 1,
+		"MsgDeliverEvent_r of a pulse event to another process, after the reply: not registered -> %d (EACCES %d), %d pulses; registered for this server -> %d, %d pulse; for another server -> %d, %d pulses; for any server -> %d, %d pulse",
+		rc[EV_UNREG], EACCES, got[EV_UNREG], rc[EV_SELF], got[EV_SELF], rc[EV_OTHER], got[EV_OTHER], rc[EV_ANY], got[EV_ANY]);
+	CHECK("events", got[EV_FIXED] == 1 && val[EV_FIXED] == 0x10 + EV_FIXED && got[EV_UPD] == 1 && val[EV_UPD] == 0x50 + EV_UPD,
+		"value changed by the server before delivery: without SIGEV_FLAG_UPDATEABLE the registered value arrives (%#llx), with it the server's (%#llx)",
+		val[EV_FIXED], val[EV_UPD]);
+	CHECK("events", got[EV_OLD] == 0 && rc[EV_OLD] == 0 && got[EV_NEXT] == 1 && val[EV_NEXT] == 0x10 + EV_OLD,
+		"the rcvid of a message replied to earlier still delivers after the client has sent other messages (-> %d, %d pulse, value %#llx)",
+		rc[EV_OLD], got[EV_NEXT], val[EV_NEXT]);
+	CHECK("events", rc[EV_DETACHED] == ESRCH && got[EV_DETACHED] == 0 && rc[EV_STALE] == 0 && got[EV_STALE] == 1 && after == ESRCH && discs == 2,
+		"after the client detached its only connection -> %d (ESRCH %d), %d pulses; that stale rcvid once the client has connected again -> %d, %d pulse (it reached the new connection); after the client ended -> %d",
+		rc[EV_DETACHED], ESRCH, got[EV_DETACHED], rc[EV_STALE], got[EV_STALE], after);
 }
 
 int main(void) {
@@ -652,6 +852,7 @@ int main(void) {
 	name_open_fact();
 	pathmgr();
 	combine();
+	events();
 	printf("facts: %s\n", failed ? "FAIL" : "all ok");
 	return failed;
 }

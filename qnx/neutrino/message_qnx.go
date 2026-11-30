@@ -41,6 +41,18 @@ func (m *Message) Read(p []byte, off int) (int, error) { return m.RcvID.Read(p, 
 // Write writes reply bytes at offset off (MsgWrite); see ReceiveID.Write.
 func (m *Message) Write(p []byte, off int) (int, error) { return m.RcvID.Write(p, off) }
 
+// ReplyV replies with data in several parts (MsgReplyv); see
+// ReceiveID.ReplyV.
+func (m *Message) ReplyV(status int, parts [][]byte) error { return m.RcvID.ReplyV(status, parts) }
+
+// ReadV reads message bytes into several buffers (MsgReadv); see
+// ReceiveID.ReadV.
+func (m *Message) ReadV(parts [][]byte, off int) (int, error) { return m.RcvID.ReadV(parts, off) }
+
+// WriteV writes reply bytes from several buffers (MsgWritev); see
+// ReceiveID.WriteV.
+func (m *Message) WriteV(parts [][]byte, off int) (int, error) { return m.RcvID.WriteV(parts, off) }
+
 // Reply replies to the client with status and data (MsgReply). The
 // client's Send returns status and the data is copied into its reply
 // buffer, truncated to the buffer's size. status must not be negative:

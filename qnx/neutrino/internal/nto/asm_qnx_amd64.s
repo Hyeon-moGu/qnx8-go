@@ -158,6 +158,41 @@ TEXT libc_MsgInfo_r_trampoline<>(SB),NOSPLIT,$0-0
 GLOBL	·libc_MsgInfo_r_trampoline_addr(SB), RODATA, $8
 DATA	·libc_MsgInfo_r_trampoline_addr(SB)/8, $libc_MsgInfo_r_trampoline<>(SB)
 
+TEXT libc_MsgSendv_r_trampoline<>(SB),NOSPLIT,$0-0
+	JMP	libc_MsgSendv_r(SB)
+GLOBL	·libc_MsgSendv_r_trampoline_addr(SB), RODATA, $8
+DATA	·libc_MsgSendv_r_trampoline_addr(SB)/8, $libc_MsgSendv_r_trampoline<>(SB)
+
+TEXT libc_MsgReplyv_r_trampoline<>(SB),NOSPLIT,$0-0
+	JMP	libc_MsgReplyv_r(SB)
+GLOBL	·libc_MsgReplyv_r_trampoline_addr(SB), RODATA, $8
+DATA	·libc_MsgReplyv_r_trampoline_addr(SB)/8, $libc_MsgReplyv_r_trampoline<>(SB)
+
+TEXT libc_MsgReadv_r_trampoline<>(SB),NOSPLIT,$0-0
+	JMP	libc_MsgReadv_r(SB)
+GLOBL	·libc_MsgReadv_r_trampoline_addr(SB), RODATA, $8
+DATA	·libc_MsgReadv_r_trampoline_addr(SB)/8, $libc_MsgReadv_r_trampoline<>(SB)
+
+TEXT libc_MsgWritev_r_trampoline<>(SB),NOSPLIT,$0-0
+	JMP	libc_MsgWritev_r(SB)
+GLOBL	·libc_MsgWritev_r_trampoline_addr(SB), RODATA, $8
+DATA	·libc_MsgWritev_r_trampoline_addr(SB)/8, $libc_MsgWritev_r_trampoline<>(SB)
+
+TEXT libc_MsgDeliverEvent_r_trampoline<>(SB),NOSPLIT,$0-0
+	JMP	libc_MsgDeliverEvent_r(SB)
+GLOBL	·libc_MsgDeliverEvent_r_trampoline_addr(SB), RODATA, $8
+DATA	·libc_MsgDeliverEvent_r_trampoline_addr(SB)/8, $libc_MsgDeliverEvent_r_trampoline<>(SB)
+
+TEXT libc_MsgRegisterEvent_r_trampoline<>(SB),NOSPLIT,$0-0
+	JMP	libc_MsgRegisterEvent_r(SB)
+GLOBL	·libc_MsgRegisterEvent_r_trampoline_addr(SB), RODATA, $8
+DATA	·libc_MsgRegisterEvent_r_trampoline_addr(SB)/8, $libc_MsgRegisterEvent_r_trampoline<>(SB)
+
+TEXT libc_MsgUnregisterEvent_r_trampoline<>(SB),NOSPLIT,$0-0
+	JMP	libc_MsgUnregisterEvent_r(SB)
+GLOBL	·libc_MsgUnregisterEvent_r_trampoline_addr(SB), RODATA, $8
+DATA	·libc_MsgUnregisterEvent_r_trampoline_addr(SB)/8, $libc_MsgUnregisterEvent_r_trampoline<>(SB)
+
 TEXT libc_name_attach_trampoline<>(SB),NOSPLIT,$0-0
 	JMP	libc_name_attach(SB)
 GLOBL	·libc_name_attach_trampoline_addr(SB), RODATA, $8

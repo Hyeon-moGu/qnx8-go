@@ -20,8 +20,10 @@ the same layouts from C and TestLayout compares them on the target.
 package nto
 
 /*
+#include <dirent.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <stddef.h>
 #include <time.h>
 #include <unistd.h>
 #include <sys/dispatch.h>
@@ -31,7 +33,20 @@ package nto
 #include <sys/netmgr.h>
 #include <sys/pathmgr.h>
 #include <sys/stat.h>
+#include <sys/uio.h>
 #include <sys/dcmd_chr.h>
+
+// The members of struct sigevent that are in unions, which cgo turns into
+// byte arrays: their offsets, for the code that reads and writes them.
+enum {
+	sigev_notify_off   = offsetof(struct sigevent, sigev_notify),
+	sigev_coid_off     = offsetof(struct sigevent, sigev_coid),
+	sigev_handle_off   = offsetof(struct sigevent, sigev_handle),
+	sigev_value_off    = offsetof(struct sigevent, sigev_value),
+	sigev_code_off     = offsetof(struct sigevent, sigev_code),
+	sigev_priority_off = offsetof(struct sigevent, sigev_priority),
+	dirent_name_off    = offsetof(struct dirent, d_name),
+};
 */
 import "C"
 
@@ -52,6 +67,19 @@ type NameAttach C.name_attach_t
 
 // Sigset is sigset_t.
 type Sigset C.sigset_t
+
+// Sigevent is struct sigevent (sys/siginfo.h). Its members after
+// sigev_notify are in unions; they are reached with the SIGEV_*_OFF
+// offsets below.
+type Sigevent C.struct_sigevent
+
+// Iovec is struct iovec (iov_t), an element of the message vectors of
+// MsgSendv, MsgReplyv, MsgReadv and MsgWritev.
+type Iovec C.struct_iovec
+
+// Dirent is struct dirent, the record a directory read
+// (_IO_XTYPE_READDIR) returns; d_name follows at DIRENT_NAME_OFF.
+type Dirent C.struct_dirent
 
 // Resource-manager messages (sys/iomsg.h) and replies.
 
@@ -104,6 +132,21 @@ const (
 	SIG_BLOCK   = C.SIG_BLOCK
 	SIG_SETMASK = C.SIG_SETMASK
 
+	// Events (sys/siginfo.h, sys/neutrino.h).
+	SIGEV_PULSE                   = C.SIGEV_PULSE
+	SIGEV_TYPE_MASK               = C.SIGEV_TYPE_MASK
+	SIGEV_FLAG_UPDATEABLE         = C.SIGEV_FLAG_UPDATEABLE
+	SIGEV_FLAG_CODE_UPDATEABLE    = C.SIGEV_FLAG_CODE_UPDATEABLE
+	SIGEV_FLAG_HANDLE             = C.SIGEV_FLAG_HANDLE
+	SIGEV_PULSE_PRIO_INHERIT      = C.SIGEV_PULSE_PRIO_INHERIT
+	NTO_REGEVENT_ALLOW_ANY_SERVER = C._NTO_REGEVENT_ALLOW_ANY_SERVER
+	SIGEV_NOTIFY_OFF              = C.sigev_notify_off
+	SIGEV_COID_OFF                = C.sigev_coid_off
+	SIGEV_HANDLE_OFF              = C.sigev_handle_off
+	SIGEV_VALUE_OFF               = C.sigev_value_off
+	SIGEV_CODE_OFF                = C.sigev_code_off
+	SIGEV_PRIORITY_OFF            = C.sigev_priority_off
+
 	// Pulse codes.
 	PULSE_CODE_UNBLOCK       = C._PULSE_CODE_UNBLOCK
 	PULSE_CODE_DISCONNECT    = C._PULSE_CODE_DISCONNECT
@@ -132,13 +175,23 @@ const (
 	IO_CONNECT_COMBINE       = C._IO_CONNECT_COMBINE
 	IO_CONNECT_COMBINE_CLOSE = C._IO_CONNECT_COMBINE_CLOSE
 	IO_CONNECT_OPEN          = C._IO_CONNECT_OPEN
+	IO_CONNECT_UNLINK        = C._IO_CONNECT_UNLINK
+	IO_CONNECT_RENAME        = C._IO_CONNECT_RENAME
+	IO_CONNECT_MKNOD         = C._IO_CONNECT_MKNOD
+	IO_CONNECT_READLINK      = C._IO_CONNECT_READLINK
+	IO_CONNECT_LINK          = C._IO_CONNECT_LINK
+	IO_CONNECT_EXTRA_RENAME  = C._IO_CONNECT_EXTRA_RENAME
 	IO_FLAG_RD               = C._IO_FLAG_RD
 	IO_FLAG_WR               = C._IO_FLAG_WR
 	IO_FLAG_MASK             = C._IO_FLAG_MASK
 	IO_XTYPE_NONE            = C._IO_XTYPE_NONE
 	IO_XTYPE_OFFSET          = C._IO_XTYPE_OFFSET
+	IO_XTYPE_READDIR         = C._IO_XTYPE_READDIR
 	IO_XTYPE_MASK            = C._IO_XTYPE_MASK
 	IO_CONNECT_EFLAG_DIR     = C._IO_CONNECT_EFLAG_DIR
+	IO_CONNECT_EFLAG_DOT     = C._IO_CONNECT_EFLAG_DOT
+	IO_CONNECT_EFLAG_DOTDOT  = C._IO_CONNECT_EFLAG_DOTDOT
+	DIRENT_NAME_OFF          = C.dirent_name_off
 	STAT_FORM_UNSET          = C._STAT_FORM_UNSET
 	STAT_FORM_T64_2008       = C._STAT_FORM_T64_2008
 	DCMD_CHR_ISATTY          = C.DCMD_CHR_ISATTY
@@ -162,6 +215,7 @@ const (
 	S_IFMT      = C.S_IFMT
 	S_IFREG     = C.S_IFREG
 	S_IFCHR     = C.S_IFCHR
+	S_IFDIR     = C.S_IFDIR
 	SEEK_SET    = C.SEEK_SET
 	SEEK_CUR    = C.SEEK_CUR
 	SEEK_END    = C.SEEK_END

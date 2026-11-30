@@ -135,6 +135,13 @@ func CString(s string) (*byte, error) {
 //go:cgo_import_dynamic libc_MsgWrite_r MsgWrite_r "libc.so.6"
 //go:cgo_import_dynamic libc_MsgSendPulse_r MsgSendPulse_r "libc.so.6"
 //go:cgo_import_dynamic libc_MsgInfo_r MsgInfo_r "libc.so.6"
+//go:cgo_import_dynamic libc_MsgSendv_r MsgSendv_r "libc.so.6"
+//go:cgo_import_dynamic libc_MsgReplyv_r MsgReplyv_r "libc.so.6"
+//go:cgo_import_dynamic libc_MsgReadv_r MsgReadv_r "libc.so.6"
+//go:cgo_import_dynamic libc_MsgWritev_r MsgWritev_r "libc.so.6"
+//go:cgo_import_dynamic libc_MsgDeliverEvent_r MsgDeliverEvent_r "libc.so.6"
+//go:cgo_import_dynamic libc_MsgRegisterEvent_r MsgRegisterEvent_r "libc.so.6"
+//go:cgo_import_dynamic libc_MsgUnregisterEvent_r MsgUnregisterEvent_r "libc.so.6"
 //go:cgo_import_dynamic libc_TimerTimeout TimerTimeout "libc.so.6"
 //go:cgo_import_dynamic libc_name_attach name_attach "libc.so.6"
 //go:cgo_import_dynamic libc_name_detach name_detach "libc.so.6"
@@ -152,28 +159,35 @@ func CString(s string) (*byte, error) {
 
 // Trampoline addresses, set by asm_qnx_$GOARCH.s.
 var (
-	libc_ChannelCreate_r_trampoline_addr   uintptr
-	libc_ChannelDestroy_r_trampoline_addr  uintptr
-	libc_ConnectAttach_r_trampoline_addr   uintptr
-	libc_ConnectDetach_r_trampoline_addr   uintptr
-	libc_MsgSend_r_trampoline_addr         uintptr
-	libc_MsgReceive_r_trampoline_addr      uintptr
-	libc_MsgReceivePulse_r_trampoline_addr uintptr
-	libc_MsgReply_r_trampoline_addr        uintptr
-	libc_MsgError_r_trampoline_addr        uintptr
-	libc_MsgRead_r_trampoline_addr         uintptr
-	libc_MsgWrite_r_trampoline_addr        uintptr
-	libc_MsgSendPulse_r_trampoline_addr    uintptr
-	libc_MsgInfo_r_trampoline_addr         uintptr
-	libc_name_attach_trampoline_addr       uintptr
-	libc_name_detach_trampoline_addr       uintptr
-	libc_name_open_trampoline_addr         uintptr
-	libc_name_close_trampoline_addr        uintptr
-	libc_pathmgr_link_trampoline_addr      uintptr
-	libc_close_trampoline_addr             uintptr
-	libc_memcpy_trampoline_addr            uintptr
-	libc_sigfillset_trampoline_addr        uintptr
-	libc_sigdelset_trampoline_addr         uintptr
-	libc_pthread_self_trampoline_addr      uintptr
-	libc_pthread_kill_trampoline_addr      uintptr
+	libc_ChannelCreate_r_trampoline_addr      uintptr
+	libc_ChannelDestroy_r_trampoline_addr     uintptr
+	libc_ConnectAttach_r_trampoline_addr      uintptr
+	libc_ConnectDetach_r_trampoline_addr      uintptr
+	libc_MsgSend_r_trampoline_addr            uintptr
+	libc_MsgReceive_r_trampoline_addr         uintptr
+	libc_MsgReceivePulse_r_trampoline_addr    uintptr
+	libc_MsgReply_r_trampoline_addr           uintptr
+	libc_MsgError_r_trampoline_addr           uintptr
+	libc_MsgRead_r_trampoline_addr            uintptr
+	libc_MsgWrite_r_trampoline_addr           uintptr
+	libc_MsgSendPulse_r_trampoline_addr       uintptr
+	libc_MsgInfo_r_trampoline_addr            uintptr
+	libc_MsgSendv_r_trampoline_addr           uintptr
+	libc_MsgReplyv_r_trampoline_addr          uintptr
+	libc_MsgReadv_r_trampoline_addr           uintptr
+	libc_MsgWritev_r_trampoline_addr          uintptr
+	libc_MsgDeliverEvent_r_trampoline_addr    uintptr
+	libc_MsgRegisterEvent_r_trampoline_addr   uintptr
+	libc_MsgUnregisterEvent_r_trampoline_addr uintptr
+	libc_name_attach_trampoline_addr          uintptr
+	libc_name_detach_trampoline_addr          uintptr
+	libc_name_open_trampoline_addr            uintptr
+	libc_name_close_trampoline_addr           uintptr
+	libc_pathmgr_link_trampoline_addr         uintptr
+	libc_close_trampoline_addr                uintptr
+	libc_memcpy_trampoline_addr               uintptr
+	libc_sigfillset_trampoline_addr           uintptr
+	libc_sigdelset_trampoline_addr            uintptr
+	libc_pthread_self_trampoline_addr         uintptr
+	libc_pthread_kill_trampoline_addr         uintptr
 )

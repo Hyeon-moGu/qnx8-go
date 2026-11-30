@@ -85,3 +85,87 @@ func TestServe(t *testing.T) {
 		t.Errorf("Serve after Close: %v", err)
 	}
 }
+
+// TestEventSize checks the size of struct sigevent that hubmsg.h fixes
+// against the one package neutrino has from the SDP headers.
+func TestEventSize(t *testing.T) {
+	if EventSize != neutrino.EventSize {
+		t.Errorf("EventSize %d, neutrino.EventSize %d", EventSize, neutrino.EventSize)
+	}
+}
+
+// TestWatch watches a sensor from this process with an event registered
+// for any server, and changes the sensor three times: through the store
+// as HTTP or /dev/hub would, with a message, and through the store again
+// after the watch's client connection was closed.
+func TestWatch(t *testing.T) {
+	ch, err := neutrino.NewChannel(neutrino.ServerFlags)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := hub.NewStore()
+	served := make(chan error)
+	go func() { served <- Serve(ch, st) }()
+	conn, err := neutrino.Connect(neutrino.LocalNode, 0, ch.ID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pulses, err := neutrino.NewChannel(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pulses.Close()
+	self, err := neutrino.Connect(neutrino.LocalNode, 0, pulses.ID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer self.Close()
+	ev := neutrino.PulseEvent(self, neutrino.SenderPriority, PulseChanged, 0)
+	ev.SetUpdateable()
+	if err := ev.RegisterAnyServer(); err != nil {
+		t.Fatal(err)
+	}
+	defer ev.Unregister()
+	w := Watch{Name: "setpoint"}
+	b, _ := ev.AppendBinary(nil)
+	copy(w.Event[:], b)
+	msg, err := w.Encode(make([]byte, WatchSize))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Send(msg, make([]byte, ReplySize)); err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 64)
+	var m neutrino.Message
+	next := func() int64 {
+		t.Helper()
+		if _, err := pulses.ReceiveTimeout(buf, &m, 2*time.Second); err != nil || m.Pulse.Code != PulseChanged {
+			t.Fatalf("no pulse: %v %+v", err, m.Pulse)
+		}
+		return m.Pulse.Value
+	}
+	st.Set("setpoint", 20)
+	if v := next(); v != 1 {
+		t.Errorf("first change: pulse value %d, want update 1", v)
+	}
+	req := Request{Type: TypeSet, Name: "setpoint", Value: 21}
+	rb, _ := req.Encode(make([]byte, RequestSize))
+	if _, err := conn.Send(rb, make([]byte, ReplySize)); err != nil {
+		t.Fatal(err)
+	}
+	if v := next(); v != 2 {
+		t.Errorf("second change, by a message: pulse value %d, want update 2", v)
+	}
+	st.Set("other", 1) // another sensor: no pulse
+	conn.Close()       // the watch goes with the client's last connection
+	time.Sleep(100 * time.Millisecond)
+	st.Set("setpoint", 22)
+	if _, err := pulses.ReceiveTimeout(buf, &m, 200*time.Millisecond); !errors.Is(err, syscall.ETIMEDOUT) {
+		t.Errorf("a pulse after the watcher's connection was closed: %v %+v", err, m.Pulse)
+	}
+	ch.Close()
+	if err := <-served; err != nil {
+		t.Errorf("Serve after Close: %v", err)
+	}
+}

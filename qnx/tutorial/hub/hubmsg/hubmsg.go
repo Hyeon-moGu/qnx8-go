@@ -26,12 +26,16 @@ const (
 	Name         = "sensorhub" // HUB_NAME: /dev/name/local/sensorhub
 	TypeSet      = 0x4801      // HUB_MSG_SET
 	TypeGet      = 0x4802      // HUB_MSG_GET
+	TypeWatch    = 0x4803      // HUB_MSG_WATCH
 	PulseEvent   = 0           // HUB_PULSE_EVENT (_PULSE_CODE_MINAVAIL)
+	PulseChanged = 1           // HUB_PULSE_CHANGED (_PULSE_CODE_MINAVAIL + 1)
 	EventsSensor = "events"    // HUB_EVENTS_SENSOR
 	nameSize     = 16          // HUB_NAME_SIZE
 
 	RequestSize = 32 // sizeof(hub_msg_t)
 	ReplySize   = 24 // sizeof(hub_reply_t)
+	WatchSize   = 56 // sizeof(hub_watch_t)
+	EventSize   = 32 // sizeof(struct sigevent); on QNX, server_qnx_test.go checks it against package neutrino
 )
 
 // The fields are little-endian (hubmsg.h).
@@ -66,16 +70,63 @@ func DecodeRequest(b []byte) (Request, error) {
 	if len(b) < RequestSize || le.Uint16(b[2:]) != 0 || le.Uint32(b[4:]) != 0 {
 		return Request{}, ErrFormat
 	}
-	name := b[8 : 8+nameSize]
-	n := 0
-	for n < len(name) && name[n] != 0 {
-		n++
-	}
 	return Request{
 		Type:  le.Uint16(b[0:]),
-		Name:  string(name[:n]),
+		Name:  cname(b[8 : 8+nameSize]),
 		Value: math.Float64frombits(le.Uint64(b[24:])),
 	}, nil
+}
+
+// Type returns the type of the message in b (the uint16 at offset 0 of
+// every message of hubmsg.h), or 0 if b is too short.
+func Type(b []byte) uint16 {
+	if len(b) < 2 {
+		return 0
+	}
+	return le.Uint16(b)
+}
+
+// A Watch is a hub_watch_t: a request to be notified of every change of
+// the sensor Name. Event holds the bytes of the client's struct sigevent,
+// registered for the hub; this file does not look inside it (on QNX,
+// package neutrino reads it with EventFromBytes).
+type Watch struct {
+	Name  string
+	Event [EventSize]byte
+}
+
+// Encode writes w into b, which must be at least WatchSize bytes, and
+// returns b[:WatchSize]. The name must be valid (hub.ValidName).
+func (w *Watch) Encode(b []byte) ([]byte, error) {
+	if len(b) < WatchSize || !hub.ValidName(w.Name) {
+		return nil, ErrFormat
+	}
+	b = b[:WatchSize]
+	clear(b)
+	le.PutUint16(b[0:], TypeWatch) // type
+	copy(b[8:8+nameSize], w.Name)  // name, NUL-padded
+	copy(b[24:], w.Event[:])       // event
+	return b, nil
+}
+
+// DecodeWatch reads a hub_watch_t from b.
+func DecodeWatch(b []byte) (Watch, error) {
+	if len(b) < WatchSize || le.Uint16(b[0:]) != TypeWatch || le.Uint16(b[2:]) != 0 || le.Uint32(b[4:]) != 0 {
+		return Watch{}, ErrFormat
+	}
+	var w Watch
+	w.Name = cname(b[8 : 8+nameSize])
+	copy(w.Event[:], b[24:24+EventSize])
+	return w, nil
+}
+
+// cname returns the NUL-padded name in b.
+func cname(b []byte) string {
+	n := 0
+	for n < len(b) && b[n] != 0 {
+		n++
+	}
+	return string(b[:n])
 }
 
 // A Reply is a hub_reply_t.
