@@ -1,0 +1,50 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Mon, 30 Nov 2026 11:33:31 +0900
+Subject: [PATCH 46/47] cmd/internal/osinfo: support qnx
+
+On qnx only doc.go was built, so Version was missing: the package's
+test (version_unix_test.go, built for every unix system) did not
+compile for qnx, and neither would cmd/internal/metadata, which
+cmd/dist runs with go run.
+
+QNX 8.0 has uname(3) in libc and struct utsname with char arrays, as
+the other systems that use os_uname.go. Package syscall for qnx does
+not provide Uname, so take it from golang.org/x/sys/unix, whose qnx
+Utsname is generated from the SDP 8.0 headers; cmd/go's telemetrystats
+uses the same function.
+
+diff --git a/src/cmd/internal/osinfo/os_qnx.go b/src/cmd/internal/osinfo/os_qnx.go
+new file mode 100644
+index 00000000..6fdce0dd
+--- /dev/null
++++ b/src/cmd/internal/osinfo/os_qnx.go
+@@ -0,0 +1,15 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++// Supporting definitions for os_uname.go on QNX.
++
++package osinfo
++
++import "golang.org/x/sys/unix"
++
++type utsname = unix.Utsname
++
++func uname(buf *utsname) error {
++	return unix.Uname(buf)
++}
+diff --git a/src/cmd/internal/osinfo/os_uname.go b/src/cmd/internal/osinfo/os_uname.go
+index 8066bd25..cdd3a8dc 100644
+--- a/src/cmd/internal/osinfo/os_uname.go
++++ b/src/cmd/internal/osinfo/os_uname.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || linux || solaris
++//go:build aix || linux || qnx || solaris
+ 
+ package osinfo
+ 

@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Mon, 30 Nov 2026 11:31:39 +0900
+Subject: [PATCH 44/47] cmd/vendor: disable golang.org/x/telemetry on qnx
+
+The counter files of golang.org/x/telemetry are shared between
+processes through MAP_SHARED mappings of a regular file, written with
+pwrite where the file is created or grown, and read with read(2) by the
+uploader (os.ReadFile in internal/upload). That assumes that a mapping
+and the file are the same pages, as with a unified page cache. On QNX
+8.0 they are not, on the qnx6 file system that holds /data and /tmp on
+the test targets:
+
+- stores through a MAP_SHARED mapping are seen by every mapping of the
+  file, in this process and in others (two processes making 50,000
+  atomic adds each to one word get 100,000), and reach the file at
+  msync, munmap or exit of the process, but pread through another
+  descriptor returns the old contents until then;
+- a pwrite into a mapped range is not seen by the mapping, and the next
+  write-back (msync here) replaces it with the mapping's contents.
+
+Disable telemetry on qnx the way it is disabled on openbsd and solaris,
+rather than rely on the subset of the expected behaviour that holds.
+Shown by qnx/tests/facts/filelock.c (step 7) of this port on amd64 and
+arm64.
+
+diff --git a/src/cmd/vendor/golang.org/x/telemetry/internal/telemetry/dir.go b/src/cmd/vendor/golang.org/x/telemetry/internal/telemetry/dir.go
+index 0673be56..687c1249 100644
+--- a/src/cmd/vendor/golang.org/x/telemetry/internal/telemetry/dir.go
++++ b/src/cmd/vendor/golang.org/x/telemetry/internal/telemetry/dir.go
+@@ -156,6 +156,7 @@ const DisabledOnPlatform = false ||
+ 	runtime.GOOS == "solaris" || // #60968 #60970
+ 	runtime.GOOS == "android" || // #60967
+ 	runtime.GOOS == "illumos" || // #65544
++	runtime.GOOS == "qnx" || // mappings of a file are not coherent with read and write
+ 	// These platforms fundamentally can't be supported:
+ 	runtime.GOOS == "js" || // #60971
+ 	runtime.GOOS == "wasip1" || // #60971

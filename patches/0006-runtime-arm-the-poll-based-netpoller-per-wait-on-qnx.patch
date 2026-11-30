@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Thu, 26 Nov 2026 09:20:45 +0900
-Subject: [PATCH 06/41] runtime: arm the poll-based netpoller per wait on qnx
+Subject: [PATCH 06/47] runtime: arm the poll-based netpoller per wait on qnx
 
 The qnx netpoller is poll()-based and level-triggered like the AIX one:
 a descriptor is armed with netpollarm before each wait and disarmed when

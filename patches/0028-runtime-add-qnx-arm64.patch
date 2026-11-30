@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Thu, 26 Nov 2026 13:26:07 +0900
-Subject: [PATCH 28/41] runtime: add qnx/arm64
+Subject: [PATCH 28/47] runtime: add qnx/arm64
 
 rt0 calls _init_libc as crt1.o does on aarch64 (exit function in R0,
 argc read as 32 bits, auxv after envp). Trampolines follow

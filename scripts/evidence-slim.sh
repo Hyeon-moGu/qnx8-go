@@ -42,6 +42,7 @@ if ! head -1 "$summary" | grep -q '^#'; then
 		grep -h -m1 '^# upstream: ' "${logs[@]}" | sort -u
 		grep -h -m1 '^# target: ' "${logs[@]}" | sort -u
 		grep -h -m1 '^# test binary args: ' "${logs[@]}" | sort -u
+		grep -h -m1 '^# go command on the target: ' "${logs[@]}" | sort -u
 		echo "# full logs are kept for packages that did not pass; skipped tests are listed in SKIPS.txt"
 		cat "$summary"
 	} > "$tmp"

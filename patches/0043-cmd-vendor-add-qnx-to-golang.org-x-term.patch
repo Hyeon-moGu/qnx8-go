@@ -1,0 +1,59 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Mon, 30 Nov 2026 11:31:03 +0900
+Subject: [PATCH 43/47] cmd/vendor: add qnx to golang.org/x/term
+
+Without a qnx build tag golang.org/x/term selected term_unsupported.go
+on qnx, so IsTerminal always reported false and MakeRaw, GetState and
+GetSize failed; cmd/pprof and the other users in cmd could not use the
+terminal.
+
+Select the termios implementation with the BSD ioctl names. On QNX 8.0
+<sys/ioctl.h> defines both TIOCGETA/TIOCSETA ('t' 19 and 20) and the
+System V TCGETS/TCSETS ('T' 13 and 14), and <sys/dcmd_chr.h> defines
+the devctl that tcgetattr sends, DCMD_CHR_TCGETATTR, as 't' 19 with the
+comment TIOCGETA, so the BSD names are the native ones; TIOCGWINSZ is
+the BSD value as well. The qnx tests of golang.org/x/sys/unix read and
+set the termios of a pseudo terminal with TIOCGETA and TIOCSETA, set and
+read its window size with TIOCSWINSZ and TIOCGWINSZ, and get ENOTTY for
+a pipe; they pass on QNX 8.0 for amd64 and arm64.
+
+diff --git a/src/cmd/vendor/golang.org/x/term/term_unix.go b/src/cmd/vendor/golang.org/x/term/term_unix.go
+index 1ad0ddfe..472936a1 100644
+--- a/src/cmd/vendor/golang.org/x/term/term_unix.go
++++ b/src/cmd/vendor/golang.org/x/term/term_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris || zos
++//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris || zos
+ 
+ package term
+ 
+diff --git a/src/cmd/vendor/golang.org/x/term/term_unix_bsd.go b/src/cmd/vendor/golang.org/x/term/term_unix_bsd.go
+index 9dbf5462..485b8194 100644
+--- a/src/cmd/vendor/golang.org/x/term/term_unix_bsd.go
++++ b/src/cmd/vendor/golang.org/x/term/term_unix_bsd.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || netbsd || openbsd
++//go:build darwin || dragonfly || freebsd || netbsd || openbsd || qnx
+ 
+ package term
+ 
+diff --git a/src/cmd/vendor/golang.org/x/term/term_unsupported.go b/src/cmd/vendor/golang.org/x/term/term_unsupported.go
+index 3c409e58..50f3543a 100644
+--- a/src/cmd/vendor/golang.org/x/term/term_unsupported.go
++++ b/src/cmd/vendor/golang.org/x/term/term_unsupported.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !aix && !darwin && !dragonfly && !freebsd && !linux && !netbsd && !openbsd && !zos && !windows && !solaris && !plan9
++//go:build !aix && !darwin && !dragonfly && !freebsd && !linux && !netbsd && !openbsd && !qnx && !zos && !windows && !solaris && !plan9
+ 
+ package term
+ 

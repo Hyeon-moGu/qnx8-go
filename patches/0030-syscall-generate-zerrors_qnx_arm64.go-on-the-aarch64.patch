@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Thu, 26 Nov 2026 13:50:33 +0900
-Subject: [PATCH 30/41] syscall: generate zerrors_qnx_arm64.go on the aarch64
+Subject: [PATCH 30/47] syscall: generate zerrors_qnx_arm64.go on the aarch64
  target
 
 Replaces the provisional copy of the amd64 file: mkerrors.sh ran its

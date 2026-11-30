@@ -4,7 +4,10 @@
 # Usage: scripts/gate-m3.sh
 # Environment: QNX_ARCH, QNX8GO_WORK (see lib.sh); QNX8GO_TEST_TIMEOUT
 #   (default 10m, see qnx-test.sh) can be raised for the emulated aarch64
-#   target.
+#   target; QNX8GO_GOTOOL (default 1): the tests run with a go command on
+#   the target, which scripts/gotool-pack.sh builds and ships first, so
+#   that the tests that build and run programs run too; 0: no go command
+#   on the target, those tests skip.
 #
 #   - go test -short -v for runtime, sync, time, os, syscall, os/exec
 #     (scripts/qnx-test.sh; SUMMARY.txt has one line per package with
@@ -31,6 +34,10 @@ mkdir -p "$ev"
 for p in $pkgs; do rm -f "$ev/${p//\//_}.txt"; done
 rm -f "$ev/SUMMARY.txt" "$ev/SKIPS.txt" "$ev/os-run2.txt" "$ev/os-run3.txt" "$ev/dirstress.txt"
 qnx_ssh 'rm -rf /data/tmp/qnx8go-test.* /data/var/dumper/*.core' || true
+export QNX8GO_GOTOOL=${QNX8GO_GOTOOL:-1}
+if [ "$QNX8GO_GOTOOL" = 1 ]; then
+	"$here/gotool-pack.sh" --cmd-src --ship >&2 || exit 1
+fi
 
 QNX8GO_TEST_TIMEOUT=${QNX8GO_TEST_TIMEOUT:-10m} "$here/qnx-test.sh" -v -out "$ev" $pkgs | tee "$ev/SUMMARY.txt"
 rc=${PIPESTATUS[0]}

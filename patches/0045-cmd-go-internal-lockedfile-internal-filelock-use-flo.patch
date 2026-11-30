@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Mon, 30 Nov 2026 11:32:55 +0900
+Subject: [PATCH 45/47] cmd/go/internal/lockedfile/internal/filelock: use flock
+ on qnx
+
+The package had no implementation for qnx, so cmd/go did not build.
+
+QNX 8.0 has flock(2) in libc (syscall.Flock on qnx calls it), and on
+the qnx6 file system it behaves like flock on the BSDs and Linux: the
+lock belongs to the open file description. A LOCK_EX taken through one
+description makes LOCK_EX and LOCK_SH through a second description of
+the same file fail with EAGAIN (EWOULDBLOCK has the same value), in the
+same process and in another one; shared locks coexist; the lock
+survives the close of another descriptor of the file and of one of two
+duplicates of the locking descriptor, and goes away with the last
+duplicate and when the holding process is killed.
+
+fcntl(F_SETLK) locks, by contrast, have the POSIX semantics that
+filelock_fcntl.go works around: a second description in the same
+process gets the lock too, and closing any descriptor of the file drops
+the process's locks.
+
+QNX has no SA_RESTART, so a blocked lock call is interrupted by a
+signal: flock(LOCK_EX) and fcntl(F_SETLKW) waiting for another process
+return EINTR when SIGALRM arrives, and the call then succeeds when
+retried. The Go runtime's preemption signals interrupt them the same
+way; lock in filelock_unix.go already retries on EINTR.
+
+Shown by qnx/tests/facts/filelock.c (steps 2 to 4) of this port on amd64
+and arm64.
+
+diff --git a/src/cmd/go/internal/lockedfile/internal/filelock/filelock_unix.go b/src/cmd/go/internal/lockedfile/internal/filelock/filelock_unix.go
+index 6f73b1bf..965f8580 100644
+--- a/src/cmd/go/internal/lockedfile/internal/filelock/filelock_unix.go
++++ b/src/cmd/go/internal/lockedfile/internal/filelock/filelock_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || illumos || linux || netbsd || openbsd
++//go:build darwin || dragonfly || freebsd || illumos || linux || netbsd || openbsd || qnx
+ 
+ package filelock
+ 

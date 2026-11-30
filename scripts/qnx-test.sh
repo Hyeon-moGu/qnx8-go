@@ -6,7 +6,7 @@
 # directory to a scratch directory on the target, run it there with
 # -test.short, and save the full output to a log file.
 #
-# Usage: scripts/qnx-test.sh [-out DIR] [-run REGEXP] [-v] [-goroot] PACKAGE...
+# Usage: scripts/qnx-test.sh [-out DIR] [-run REGEXP] [-v] [-goroot] [-gotool] PACKAGE...
 #   -out DIR     where logs go (default: evidence/$QNX_ARCH/tests/YYYY-MM-DD)
 #   -run REGEXP  passed as -test.run
 #   -v           passed as -test.v; the summary line then also counts the
@@ -14,12 +14,22 @@
 #   -goroot      ship the whole GOROOT/src tree to the target first (about
 #                40 MB compressed): needed when tests read files of other
 #                packages, as many std tests do; used for std-wide runs
+#   -gotool      run the tests with a go command on the target: the GOROOT
+#                that scripts/gotool-pack.sh --cmd-src --ship put on the
+#                target, made from the same checkout, becomes the tree the
+#                tests run in, with its bin in PATH and GOCACHE, GOPATH and
+#                HOME in the scratch directory. Nothing else is shipped (the
+#                tree has the whole source, so -goroot is implied). Tests
+#                that build and run programs (testenv.MustHaveGoBuild) then
+#                run instead of skipping. Off by default.
 # Environment:
 #   QNX_ARCH, QNX8GO_WORK  see lib.sh
 #   QNX8GO_TEST_TIMEOUT  -test.timeout value (default 10m)
 #   QNX8GO_TEST_ARGS     extra arguments for the test binary
 #   QNX8GO_TMPDIR        TMPDIR for the tests (default: the real path behind
 #                        /tmp, see below)
+#   QNX8GO_GOTOOL        1: as -gotool (so that the gates can pass it on)
+#   QNX8GO_GOTOOL_DIR    the shipped GOROOT (default /data/qnx8go/goroot)
 #
 # Prints one summary line per package: ok, FAIL (exit N), BUILD-FAIL or
 # no-tests, and exits non-zero if any package did not pass. A package is ok
@@ -36,18 +46,21 @@ out=$QNX8GO_ROOT/evidence/$QNX_ARCH/tests/$(date -u +%Y-%m-%d)
 run=""
 verbose=""
 fullsrc=""
+gotool=""
+[ "${QNX8GO_GOTOOL:-}" = 1 ] && gotool=1
 while [ $# -gt 0 ]; do
 	case "$1" in
 	-out) out=$2; shift 2 ;;
 	-run) run=$2; shift 2 ;;
 	-v) verbose=1; shift ;;
 	-goroot) fullsrc=1; shift ;;
+	-gotool) gotool=1; shift ;;
 	-*) echo "unknown flag $1" >&2; exit 2 ;;
 	*) break ;;
 	esac
 done
 if [ $# -eq 0 ]; then
-	echo "usage: $0 [-out DIR] [-run REGEXP] [-v] [-goroot] PACKAGE..." >&2
+	echo "usage: $0 [-out DIR] [-run REGEXP] [-v] [-goroot] [-gotool] PACKAGE..." >&2
 	exit 2
 fi
 mkdir -p "$out"
@@ -83,6 +96,21 @@ dirty=$(cd "$QNX8GO_GOROOT" && [ -n "$(git status --porcelain --untracked-files=
 # exported as ZONEINFO.
 rroot=$QNX8GO_GOROOT
 trap 'rm -rf "$tmp"; qnx_ssh "rm -f $rroot; rm -rf $rbase" >/dev/null 2>&1' EXIT
+gtenv=""
+if [ -n "$gotool" ]; then
+	# The shipped GOROOT must come from this checkout: the test binaries
+	# and the go command on the target then see the same sources.
+	gt=${QNX8GO_GOTOOL_DIR:-/data/qnx8go/goroot}
+	want="$(cd "$QNX8GO_GOROOT" && git rev-parse HEAD)$( [ -z "$dirty" ] || echo ' dirty')"
+	have=$(qnx_ssh "cat $gt/.qnx8go-checkout 2>/dev/null")
+	if [ "$have" != "$want" ] || ! qnx_ssh "[ -x $gt/bin/go ] && [ -d $gt/src/cmd ]"; then
+		echo "-gotool: $gt on the target is from '${have:-nothing}', not '$want', or lacks bin/go or src/cmd; run scripts/gotool-pack.sh --cmd-src --ship" >&2
+		exit 1
+	fi
+	fullsrc=1
+	gtenv=" PATH=$rroot/bin:\$PATH GOCACHE=$rbase/gocache GOPATH=$rbase/gopath HOME=$rbase/home GOTOOLCHAIN=local GOPROXY=off"
+	qnx_ssh "mkdir -p $rbase/gocache $rbase/gopath $rbase/home && rm -f $rroot && ln -sP $gt $rroot" || exit 1
+else
 qnx_ssh "mkdir -p $rbase/goroot/lib/time && rm -f $rroot && ln -sP $rbase/goroot $rroot" || exit 1
 qnx_ssh "cat > $rroot/lib/time/zoneinfo.zip" < "$QNX8GO_GOROOT/lib/time/zoneinfo.zip"
 if [ -n "$fullsrc" ]; then
@@ -92,6 +120,7 @@ if [ -n "$fullsrc" ]; then
 else
 	# Shared test data used by several packages (net reads ../testdata).
 	tar -C "$QNX8GO_GOROOT/src" -cf - testdata | qnx_ssh "mkdir -p $rroot/src && tar -C $rroot/src -xf -"
+fi
 fi
 
 # Temporary files go to the real path behind /tmp (a symlink to
@@ -120,6 +149,11 @@ for pkg in "$@"; do
 		echo "# upstream: $(upstream_get tag), checkout $checkout$dirty"
 		echo "# target: $(qnx_ssh uname -a)"
 		echo "# test binary args: $args"
+		if [ -n "$gotool" ]; then
+			echo "# go command on the target: yes (GOROOT shipped by scripts/gotool-pack.sh)"
+		else
+			echo "# go command on the target: no (tests that need it skip)"
+		fi
 		echo
 	} > "$log"
 
@@ -148,10 +182,13 @@ for pkg in "$@"; do
 	subdirs=$(cd "$src" && find . -mindepth 1 -maxdepth 1 -type d ! -name testdata -printf '%f ')
 	[ -n "$subdirs" ] && [ -z "$fullsrc" ] && qnx_ssh "cd $rdir && mkdir -p $subdirs"
 
+	# With -gotool the programs that tests build and crash on purpose
+	# leave core files; those written during the run are removed after it.
+	[ -n "$gotool" ] && qnx_ssh "ls /data/var/dumper 2>/dev/null" | sort > "$tmp/dump0"
 	runstart=$(wc -l < "$log")
 	timeout -k 30 "$hostlimit" \
 		bash -c '. "$1/lib.sh"; qnx_ssh "$2"' _ "$here" \
-		"cd $rdir && TMPDIR=$tmpdir GOROOT=$rroot ZONEINFO=$rroot/lib/time/zoneinfo.zip ./test $args" >> "$log" 2>&1
+		"cd $rdir && TMPDIR=$tmpdir GOROOT=$rroot ZONEINFO=$rroot/lib/time/zoneinfo.zip$gtenv ./test $args" >> "$log" 2>&1
 	rc=$?
 	[ $rc -eq 124 ] && echo "host timeout after ${hostlimit}s" >> "$log"
 	output=$(tail -n +$((runstart + 1)) "$log")
@@ -160,6 +197,11 @@ for pkg in "$@"; do
 		qnx_ssh "rm -f $rdir/test /data/var/dumper/test.core" >/dev/null 2>&1 || true
 	else
 		qnx_ssh "rm -rf $rdir; rm -f /data/var/dumper/test.core" >/dev/null 2>&1 || true
+	fi
+	if [ -n "$gotool" ]; then
+		qnx_ssh "ls /data/var/dumper 2>/dev/null" | sort > "$tmp/dump1"
+		cores=$(comm -13 "$tmp/dump0" "$tmp/dump1" | tr '\n' ' ')
+		[ -n "$cores" ] && qnx_ssh "cd /data/var/dumper && rm -f $cores" >/dev/null 2>&1
 	fi
 	echo "exit status: $rc" >> "$log"
 	qnx8go_scrub "$log"
