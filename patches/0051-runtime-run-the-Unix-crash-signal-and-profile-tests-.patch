@@ -1,0 +1,70 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Mon, 30 Nov 2026 16:14:48 +0900
+Subject: [PATCH 51/61] runtime: run the Unix crash, signal and profile tests
+ on qnx
+
+Three tests skipped on qnx only because qnx was not in their list of
+systems:
+
+  - TestCrashDumpsAllThreads (SIGQUIT with GOTRACEBACK=crash must show
+    the stack of every thread);
+  - TestSignalDuringExec (SIGWINCH sent to a process group while its
+    members start processes); its program in testprognet was not built
+    for qnx either;
+  - TestGoroutineProfile (runtime_unix_test.go, goroutine profiles while
+    goroutines enter and leave system calls).
+
+All three now run and pass unchanged on QNX 8.0 x86_64 with the go
+command on the target.
+
+diff --git a/src/runtime/crash_unix_test.go b/src/runtime/crash_unix_test.go
+index f9c12d54..2a33d418 100644
+--- a/src/runtime/crash_unix_test.go
++++ b/src/runtime/crash_unix_test.go
+@@ -60,7 +60,7 @@ func TestCrashDumpsAllThreads(t *testing.T) {
+ 	}
+ 
+ 	switch runtime.GOOS {
+-	case "darwin", "dragonfly", "freebsd", "linux", "netbsd", "openbsd", "illumos", "solaris":
++	case "darwin", "dragonfly", "freebsd", "linux", "netbsd", "openbsd", "illumos", "qnx", "solaris":
+ 	default:
+ 		t.Skipf("skipping; not supported on %v", runtime.GOOS)
+ 	}
+@@ -276,7 +276,7 @@ func TestSignalIgnoreSIGTRAP(t *testing.T) {
+ 
+ func TestSignalDuringExec(t *testing.T) {
+ 	switch runtime.GOOS {
+-	case "darwin", "dragonfly", "freebsd", "linux", "netbsd", "openbsd":
++	case "darwin", "dragonfly", "freebsd", "linux", "netbsd", "openbsd", "qnx":
+ 	default:
+ 		t.Skipf("skipping test on %s", runtime.GOOS)
+ 	}
+diff --git a/src/runtime/runtime_unix_test.go b/src/runtime/runtime_unix_test.go
+index 642a9462..19f36364 100644
+--- a/src/runtime/runtime_unix_test.go
++++ b/src/runtime/runtime_unix_test.go
+@@ -6,7 +6,7 @@
+ // We need a fast system call to provoke the race,
+ // and Close(-1) is nearly universally fast.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || plan9
++//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || plan9 || qnx
+ 
+ package runtime_test
+ 
+diff --git a/src/runtime/testdata/testprognet/signalexec.go b/src/runtime/testdata/testprognet/signalexec.go
+index 7e7591e8..bed9671e 100644
+--- a/src/runtime/testdata/testprognet/signalexec.go
++++ b/src/runtime/testdata/testprognet/signalexec.go
+@@ -2,8 +2,8 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || linux || netbsd || openbsd
+-// +build darwin dragonfly freebsd linux netbsd openbsd
++//go:build darwin || dragonfly || freebsd || linux || netbsd || openbsd || qnx
++// +build darwin dragonfly freebsd linux netbsd openbsd qnx
+ 
+ // This is in testprognet instead of testprog because testprog
+ // must not import anything (like net, but also like os/signal)

@@ -1,0 +1,53 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Mon, 30 Nov 2026 16:14:48 +0900
+Subject: [PATCH 48/61] internal/routebsd: run the tests on qnx
+
+The package parses the routing messages that net.Interfaces reads on
+qnx, but its test files listed only the BSDs and darwin, so none of its
+tests was compiled for qnx.
+
+TestParseAddrs, TestFetchRIBMessages (NET_RT_DUMP and NET_RT_IFLIST
+fetched from io-sock and every message validated) and
+TestParseRIBWithFuzz now run, and pass unchanged on QNX 8.0 x86_64.
+message_freebsd_test.go stays FreeBSD-only (file name).
+
+diff --git a/src/internal/routebsd/address_test.go b/src/internal/routebsd/address_test.go
+index 29de22b4..614e9db2 100644
+--- a/src/internal/routebsd/address_test.go
++++ b/src/internal/routebsd/address_test.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || netbsd || openbsd
++//go:build darwin || dragonfly || freebsd || netbsd || openbsd || qnx
+ 
+ package routebsd
+ 
+diff --git a/src/internal/routebsd/message_test.go b/src/internal/routebsd/message_test.go
+index 958f2010..506e1cde 100644
+--- a/src/internal/routebsd/message_test.go
++++ b/src/internal/routebsd/message_test.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || netbsd || openbsd
++//go:build darwin || dragonfly || freebsd || netbsd || openbsd || qnx
+ 
+ package routebsd
+ 
+diff --git a/src/internal/routebsd/route_test.go b/src/internal/routebsd/route_test.go
+index 613175e3..8d65887f 100644
+--- a/src/internal/routebsd/route_test.go
++++ b/src/internal/routebsd/route_test.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || netbsd || openbsd
++//go:build darwin || dragonfly || freebsd || netbsd || openbsd || qnx
+ 
+ package routebsd
+ 

@@ -7,7 +7,7 @@ archive/zip	TestZip64DirectoryOffset	skipping in short mode
 archive/zip	TestZip64ManyRecords	skipping in short mode
 archive/zip	TestZip64LargeDirectory	skipping in short mode
 compress/flate	TestVeryLongSparseChunk	skipping sparse chunk during short test
-compress/flate	TestDeflateInflateString	#1: write 6-11
+compress/flate	TestDeflateInflateString	#1: write 4-8
 compress/gzip	TestGZIPFilesHaveZeroMTimes	skipping test on non-builder
 crypto/dsa	TestParameterGeneration	skipping parameter generation test in short mode
 crypto/dsa	TestDSAWycheproof	skipping test: no external network in -short mode
@@ -18,7 +18,7 @@ crypto/ecdh	TestX25519ECDHWycheproof	skipping test: no external network in -shor
 crypto/ecdsa	TestECDSAWycheproof	skipping test: no external network in -short mode
 crypto/ed25519	TestEd25519Wycheproof	skipping test: no external network in -short mode
 crypto/ed25519	TestEd25519Vectors	skipping test: no external network in -short mode
-crypto/elliptic	TestMarshalCompressed	(no message)
+crypto/elliptic	TestMarshalCompressed	skipping other curves on short test
 crypto/hkdf	TestHKDFWycheproof	skipping test: no external network in -short mode
 crypto/hmac	TestHMACWycheproof	skipping test: no external network in -short mode
 crypto/internal/cryptotest	TestChaCha20Poly1305Wycheproof	skipping test: no external network in -short mode
@@ -117,10 +117,8 @@ internal/coverage/cfile	TestCoverageApis	skipping test: too long for short mode
 internal/coverage/cfile	TestApisOnNocoverBinary	skipping test: too long for short mode
 internal/coverage/cfile	TestIssue56006EmitDataRaceCoverRunningGoroutine	skipping test: too long for short mode
 internal/coverage/cfile	TestIssue59563TruncatedCoverPkgAll	skipping test: too long for short mode
-internal/cpu	TestDisableAllCapabilities	skipping test: cpu feature options not supported by OS
-internal/cpu	TestAllCapabilitiesDisabled	skipping test: cpu feature options not supported by OS
-internal/cpu	TestDisableSSE3	skipping test: cpu feature options not supported by OS
-internal/cpu	TestSSE3DebugOption	skipping test: cpu feature options not supported by OS
+internal/cpu	TestAllCapabilitiesDisabled	skipping test: GODEBUG=cpu.all=off not set
+internal/cpu	TestSSE3DebugOption	skipping test: GODEBUG=cpu.sse3=off not set
 internal/godebug	TestPanicNilRace	Skipping test intended for use with -race.
 internal/nettest	TestPacketConnWriteAddressErrors	TODO: figure out if these should be errors
 internal/reflectlite	TestAllocations	skipping malloc count in short mode
@@ -133,7 +131,6 @@ internal/runtime/wasitest	TestNonblock	(no message)
 internal/runtime/wasitest	TestTCPEcho	(no message)
 internal/trace	TestMMUTrace	skipping in -short mode
 internal/trace	TestTraceCgoCallback	skipping test: no cgo
-internal/trace	TestTraceWaitOnPipe	no applicable syscall.Pipe on qnx
 internal/trace/testtrace	TestConvertDump	Set -convert to convert a trace text file
 internal/zstd	TestLargeXXHash	skipping expensive test in short mode
 internal/zstd	TestLarge	skipping expensive test in short mode
@@ -161,6 +158,9 @@ net	TestCancelAfterDial	avoiding time.Sleep
 net	TestDialClosedPortFailFast	skipping windows only test
 net	TestResolveGoogle	skipping test: no external network in -short mode
 net	TestDialGoogle	skipping test: no external network in -short mode
+net	TestPointToPointInterface	avoid external network
+net	TestInterfaceArrivalAndDeparture	avoid external network
+net	TestInterfaceArrivalAndDepartureZoneCache	avoid external network
 net	TestWildWildcardListener	skipping test: no external network in -short mode
 net	TestIPv4MulticastListener	skipping test: no external network in -short mode
 net	TestIPv6MulticastListener	skipping test: no external network in -short mode
@@ -184,7 +184,6 @@ net	TestLookupNoData	skipping test: no external network in -short mode
 net	TestLookupNoSuchHost	skipping test: no external network in -short mode
 net	TestForceCgoDNS	cgo resolver not available
 net	TestSendfileWithLargeFile	Skip it during short testing
-net	TestCopyFromTTY	skipping test because pty open failed: testpty.Open not implemented on this platform
 net	TestTCPListenerName	skipping test: no external network in -short mode
 net	TestIPv6LinkLocalUnicastTCP	skipping test: no external network in -short mode
 net	TestTCPBig	test disabled; use -tcpbig to enable
@@ -195,8 +194,8 @@ net	TestVariousDeadlines4Proc	skipping in short mode
 net	TestUDPConnLocalName	skipping test: no external network in -short mode
 net	TestIPv6LinkLocalUnicastUDP	skipping test: no external network in -short mode
 net	TestLookupGoogleSRV	skipping test: no external network in -short mode
-net	TestLookupGmailNS	skipping test: no external network in -short mode
 net	TestLookupGmailTXT	skipping test: no external network in -short mode
+net	TestLookupGmailNS	skipping test: no external network in -short mode
 net	TestLookupGmailMX	skipping test: no external network in -short mode
 net/http	TestHeaderWriteSubsetAllocs	skipping alloc test in short mode
 net/http	TestWriteDeadlineEnforcedPerStream	skipping in short mode
@@ -204,8 +203,8 @@ net/http	TestNoWriteDeadline	skipping in short mode
 net/http	TestRequestBodyTimeoutClosesConnection	skipping in -short mode
 net/http	TestTransportPoolConnHTTP2StrictMaxConcurrentRequests	skipped until h2_bundle.go includes support for StrictMaxConcurrentRequests
 net/http	TestTransportTLSHandshakeTimeout	skipping in short mode
-net/http	TestHandlerBodyClose	skipping in -short mode
 net/http	TestLinuxSendfile	skipping; linux-only test
+net/http	TestHandlerBodyClose	skipping in short mode
 net/http/internal	TestChunkReaderAllocs	skipping in short mode
 net/http/internal/http2	TestTransportExternal	skipping external network test
 net/http/internal/http2	TestTransportFailureErrorForHTTP1Response	test is racy
@@ -215,6 +214,7 @@ net/http/internal/http2	TestExtendedConnectClientWithoutServerSupport	https://go
 net/http/pprof	TestDeltaProfileEmptyBase	skipping in -short mode
 net/rpc	TestCountMallocs	skipping malloc count in short mode
 net/rpc	TestCountMallocsOverHTTP	skipping malloc count in short mode
+os	TestNonPollable	skipping test with tight loops in short mode
 os	TestGetwdDeep	QNX limits paths to PATH_MAX: mkdir aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: filename too long
 os	TestGetwdDeepWithPWDSet	QNX limits paths to PATH_MAX: mkdir aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: filename too long
 os	TestReaddirNValues	test.short; skipping
@@ -224,7 +224,6 @@ os	TestMkdirAllAtSlash	skipping non-hermetic test outside of Go builders
 os	TestReadOnlyWriteFile	Root can write to read-only files anyway, so skip the read-only test.
 os	TestReadDirFD	skipping on qnx: stat /dev/fd: no such file or directory
 os	TestRemoveAllLarge	skipping in short mode
-os	TestRemoveAllLongPath	skipping for not implemented platforms
 os	TestRemoveAllButReadOnlyAndPathError	skipping test: running as root (which ignores file permissions)
 os	TestRemoveUnreadableDir	skipping test when running as root
 os	TestRemoveAllWithMoreErrorThanReqSize	skipping in short mode
@@ -232,7 +231,6 @@ os	TestRemoveAllNoFcntl	skipping in short mode
 os	TestRemoveAllSymlinkRemovalFailure	skipping test: running as root (which ignores file permissions)
 os	TestRootRenameAfterOpen	QNX does not track renamed directories
 os	TestStatConsole	skipping on non-Windows
-os	TestNonpollableDeadline	skipping on qnx
 os	TestVariousDeadlines1Proc	skipping in short mode
 os	TestVariousDeadlines4Proc	skipping in short mode
 os	TestTTYClose	skipping because opening /dev/tty failed: open /dev/tty: no such device or address
@@ -254,9 +252,7 @@ runtime	TestCoroCgoCallback	skipping test: no cgo
 runtime	TestConcurrentMapWrites	skipping without -run_concurrent_map_tests
 runtime	TestConcurrentMapReadWrite	skipping without -run_concurrent_map_tests
 runtime	TestConcurrentMapIterateWrite	skipping without -run_concurrent_map_tests
-runtime	TestCrashDumpsAllThreads	skipping; not supported on qnx
 runtime	TestPanicSystemstack	Skipping in short mode (GOTRACEBACK=crash is slow)
-runtime	TestSignalDuringExec	skipping test on qnx
 runtime	TestDecorateMappings	decoratemappings is only supported on Linux
 runtime	TestExitHooks	skipping due to -short
 runtime	TestGcSys	skipping known-flaky test; golang.org/issue/37331

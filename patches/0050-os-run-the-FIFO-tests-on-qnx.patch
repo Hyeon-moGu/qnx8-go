@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Mon, 30 Nov 2026 16:14:48 +0900
+Subject: [PATCH 50/61] os: run the FIFO tests on qnx
+
+fifo_test.go named the BSDs, darwin and linux only. QNX has mkfifo,
+FIFOs are served by the pipe server like pipes, and O_NONBLOCK opens
+work, so TestFifoEOF, TestOpenFileNonBlocking, TestNewFileNonBlocking
+and TestFIFONonBlockingEOF now run, and pass unchanged on QNX 8.0
+x86_64. TestNonPollable skips in short mode, and would skip anyway:
+there is no /dev/net/tun.
+
+diff --git a/src/os/fifo_test.go b/src/os/fifo_test.go
+index 111dd2aa..78984e34 100644
+--- a/src/os/fifo_test.go
++++ b/src/os/fifo_test.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || (linux && !android) || netbsd || openbsd
++//go:build darwin || dragonfly || freebsd || (linux && !android) || netbsd || openbsd || qnx
+ 
+ package os_test
+ 

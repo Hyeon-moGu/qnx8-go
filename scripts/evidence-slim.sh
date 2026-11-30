@@ -37,12 +37,14 @@ done
 if ! head -1 "$summary" | grep -q '^#'; then
 	tmp=$(mktemp)
 	{
-		echo "# go test -short on QNX, one line per package (scripts/qnx-test.sh); [pass skip fail] count top-level tests"
+		echo "# go test on QNX, one line per package (scripts/qnx-test.sh); [pass skip fail] count top-level tests"
 		echo "# first log: $(grep -h -m1 '^# date: ' "${logs[@]}" | sed 's/^# date: //' | sort | head -1), last log: $(grep -h -m1 '^# date: ' "${logs[@]}" | sed 's/^# date: //' | sort | tail -1)"
 		grep -h -m1 '^# upstream: ' "${logs[@]}" | sort -u
 		grep -h -m1 '^# target: ' "${logs[@]}" | sort -u
 		grep -h -m1 '^# test binary args: ' "${logs[@]}" | sort -u
 		grep -h -m1 '^# go command on the target: ' "${logs[@]}" | sort -u
+		grep -h -m1 '^# extra environment: ' "${logs[@]}" | sort -u || true
+		grep -h -m1 '^# target memory: ' "${logs[@]}" | sort -u
 		echo "# full logs are kept for packages that did not pass; skipped tests are listed in SKIPS.txt"
 		cat "$summary"
 	} > "$tmp"

@@ -26,6 +26,10 @@
 #   QNX_ARCH, QNX8GO_WORK  see lib.sh
 #   QNX8GO_TEST_TIMEOUT  -test.timeout value (default 10m)
 #   QNX8GO_TEST_ARGS     extra arguments for the test binary
+#   QNX8GO_TEST_ENV      extra environment for the test binary, as NAME=value
+#                        words; set after the harness's own variables, so it
+#                        can replace them (for example GOPROXY for tests
+#                        that download test vectors)
 #   QNX8GO_TMPDIR        TMPDIR for the tests (default: the real path behind
 #                        /tmp, see below)
 #   QNX8GO_GOTOOL        1: as -gotool (so that the gates can pass it on)
@@ -149,6 +153,8 @@ for pkg in "$@"; do
 		echo "# upstream: $(upstream_get tag), checkout $checkout$dirty"
 		echo "# target: $(qnx_ssh uname -a)"
 		echo "# test binary args: $args"
+		[ -z "${QNX8GO_TEST_ENV:-}" ] || echo "# extra environment: $QNX8GO_TEST_ENV"
+		echo "# target memory: $(qnx_ssh "pidin info | head -1" | grep -o 'FreeMem:[0-9]*MB/[0-9]*MB' | cut -d/ -f2)"
 		if [ -n "$gotool" ]; then
 			echo "# go command on the target: yes (GOROOT shipped by scripts/gotool-pack.sh)"
 		else
@@ -188,7 +194,7 @@ for pkg in "$@"; do
 	runstart=$(wc -l < "$log")
 	timeout -k 30 "$hostlimit" \
 		bash -c '. "$1/lib.sh"; qnx_ssh "$2"' _ "$here" \
-		"cd $rdir && TMPDIR=$tmpdir GOROOT=$rroot ZONEINFO=$rroot/lib/time/zoneinfo.zip$gtenv ./test $args" >> "$log" 2>&1
+		"cd $rdir && TMPDIR=$tmpdir GOROOT=$rroot ZONEINFO=$rroot/lib/time/zoneinfo.zip$gtenv ${QNX8GO_TEST_ENV:-} ./test $args" >> "$log" 2>&1
 	rc=$?
 	[ $rc -eq 124 ] && echo "host timeout after ${hostlimit}s" >> "$log"
 	output=$(tail -n +$((runstart + 1)) "$log")

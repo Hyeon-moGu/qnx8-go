@@ -1,0 +1,43 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Mon, 30 Nov 2026 16:14:48 +0900
+Subject: [PATCH 58/61] os: keep regular files out of the poller on qnx
+
+On qnx a regular file opened with os.Open was put into the network
+poller: its server accepts ionotify, but reports the file ready for
+reading and writing at once and never sends a notification (qnx8-go
+reproducer qnx/tests/facts/ionotify.c, step 1, "regular file"). This is
+what kqueue does on FreeBSD, where package os therefore keeps regular
+files and directories out of the poller. With the file in the poller,
+SetDeadline and friends returned nil although a read or write on the
+file cannot be interrupted, where os documents ErrNoDeadline for
+ordinary files; found by TestNonpollableDeadline, which got nil three
+times on QNX 8.0 x86_64.
+
+Apply the same check on qnx. Regular files and directories opened by
+OpenFile are no longer registered with the poller (directories were
+refused by their server anyway), are not switched to non-blocking
+mode, and SetDeadline returns ErrNoDeadline for them.
+
+diff --git a/src/os/file_unix.go b/src/os/file_unix.go
+index 6f9cab78..6f33d6aa 100644
+--- a/src/os/file_unix.go
++++ b/src/os/file_unix.go
+@@ -159,12 +159,16 @@ func newFile(fd int, name string, kind newFileKind, nonBlocking bool) *File {
+ 	// As a result, we should avoid adding those to the kqueue-based
+ 	// netpoller. Check out #19093, #24164, and #66239 for more contexts.
+ 	//
++	// QNX's I/O notification (ionotify) reports a regular file as ready
++	// for reading and writing at once and never sends a notification,
++	// as kqueue does on FreeBSD, so the same check applies on QNX.
++	//
+ 	// If the fd was passed to us via any path other than OpenFile,
+ 	// we assume those callers know what they were doing, so we won't
+ 	// perform this check and allow it to be added to the kqueue.
+ 	if kind == kindOpenFile {
+ 		switch runtime.GOOS {
+-		case "darwin", "ios", "dragonfly", "freebsd", "netbsd", "openbsd":
++		case "darwin", "ios", "dragonfly", "freebsd", "netbsd", "openbsd", "qnx":
+ 			var st syscall.Stat_t
+ 			err := ignoringEINTR(func() error {
+ 				return syscall.Fstat(fd, &st)

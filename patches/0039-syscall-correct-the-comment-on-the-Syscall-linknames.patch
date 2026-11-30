@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Mon, 30 Nov 2026 10:27:56 +0900
-Subject: [PATCH 39/47] syscall: correct the comment on the Syscall linknames
+Subject: [PATCH 39/61] syscall: correct the comment on the Syscall linknames
  on qnx
 
 The comment said that golang.org/x/sys/unix has no qnx port and that

@@ -1,0 +1,23 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Mon, 30 Nov 2026 16:14:48 +0900
+Subject: [PATCH 54/61] internal/trace: run TestTraceWaitOnPipe on qnx
+
+The test needs syscall.Pipe, which qnx has, but its list of systems did
+not name qnx. On QNX 8.0 x86_64 it now runs and passes unchanged: a
+goroutine blocked in read on a pipe for a whole trace generation gives
+a valid trace.
+
+diff --git a/src/internal/trace/trace_test.go b/src/internal/trace/trace_test.go
+index da7d2632..ab78c6f6 100644
+--- a/src/internal/trace/trace_test.go
++++ b/src/internal/trace/trace_test.go
+@@ -535,7 +535,7 @@ func TestTraceManyStartStop(t *testing.T) {
+ 
+ func TestTraceWaitOnPipe(t *testing.T) {
+ 	switch runtime.GOOS {
+-	case "dragonfly", "freebsd", "linux", "netbsd", "openbsd", "solaris":
++	case "dragonfly", "freebsd", "linux", "netbsd", "openbsd", "qnx", "solaris":
+ 		testTraceProg(t, "wait-on-pipe.go", nil)
+ 		return
+ 	}

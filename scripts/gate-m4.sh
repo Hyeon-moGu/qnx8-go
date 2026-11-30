@@ -10,6 +10,14 @@
 #   run with a go command on the target, which scripts/gotool-pack.sh
 #   builds and ships first, so that the tests that build and run programs
 #   run too; 0: no go command on the target, those tests skip.
+#   QNX8GO_LONG=1: the long form. The tests run without -test.short, the
+#   results go to evidence/$QNX_ARCH/m4-long/, and the default time limit
+#   per package is 60m. Several long tests need more than the 2 GB of the
+#   standard target (start it with QNX8GO_TARGET_RAM=6G), and the crypto
+#   packages download test vectors with the go command, which needs a CA
+#   bundle on the target and a module proxy, for example
+#   QNX8GO_TEST_ENV="SSL_CERT_FILE=/data/qnx8go/ca-certificates.crt
+#   GOPROXY=https://proxy.golang.org,direct GOFLAGS=-modcacherw".
 #
 # The toolchain must be built first (scripts/build-go.sh). The gate's own
 # old logs are removed before the run (other files are kept). After the run
@@ -19,6 +27,12 @@ set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
 ev=$QNX8GO_ROOT/evidence/$QNX_ARCH/m4
+deftimeout=10m
+if [ "${QNX8GO_LONG:-}" = 1 ]; then
+	ev=$QNX8GO_ROOT/evidence/$QNX_ARCH/m4-long
+	deftimeout=60m
+	export QNX8GO_TEST_ARGS="${QNX8GO_TEST_ARGS:+$QNX8GO_TEST_ARGS }-test.short=false"
+fi
 
 case "$QNX_ARCH" in
 	x86_64)    goarch=amd64 ;;
@@ -37,7 +51,7 @@ export QNX8GO_GOTOOL=${QNX8GO_GOTOOL:-1}
 if [ "$QNX8GO_GOTOOL" = 1 ]; then
 	"$here/gotool-pack.sh" --cmd-src --ship >&2 || exit 1
 fi
-QNX8GO_TEST_TIMEOUT=${QNX8GO_TEST_TIMEOUT:-10m} "$here/qnx-test.sh" -v -goroot -out "$ev" $pkgs | tee "$ev/SUMMARY.txt"
+QNX8GO_TEST_TIMEOUT=${QNX8GO_TEST_TIMEOUT:-$deftimeout} "$here/qnx-test.sh" -v -goroot -out "$ev" $pkgs | tee "$ev/SUMMARY.txt"
 rc=${PIPESTATUS[0]}
 "$here/evidence-slim.sh" "$ev"
 "$here/test-table.sh" "$ev/SUMMARY.txt"

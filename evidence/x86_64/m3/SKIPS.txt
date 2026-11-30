@@ -5,9 +5,7 @@ runtime	TestCoroCgoCallback	skipping test: no cgo
 runtime	TestConcurrentMapWrites	skipping without -run_concurrent_map_tests
 runtime	TestConcurrentMapReadWrite	skipping without -run_concurrent_map_tests
 runtime	TestConcurrentMapIterateWrite	skipping without -run_concurrent_map_tests
-runtime	TestCrashDumpsAllThreads	skipping; not supported on qnx
 runtime	TestPanicSystemstack	Skipping in short mode (GOTRACEBACK=crash is slow)
-runtime	TestSignalDuringExec	skipping test on qnx
 runtime	TestDecorateMappings	decoratemappings is only supported on Linux
 runtime	TestExitHooks	skipping due to -short
 runtime	TestGcSys	skipping known-flaky test; golang.org/issue/37331
@@ -42,14 +40,15 @@ runtime	TestSUID	unable to set permissions on test binary, likely no passwordles
 runtime	TestSyscallArgs	skipping test: GOARCH=amd64
 runtime	TestUnsafePointTailCall	test not enabled for amd64
 runtime	TestSmhasherWindowed	Skipping in short mode
-runtime	TestGdbAutotmpTypes	skipping: error executing gdb: exec: "gdb": executable file not found in $PATH
 runtime	TestGdbPanic	skipping: error executing gdb: exec: "gdb": executable file not found in $PATH
 runtime	TestGdbConst	skipping: error executing gdb: exec: "gdb": executable file not found in $PATH
+runtime	TestGdbAutotmpTypes	skipping: error executing gdb: exec: "gdb": executable file not found in $PATH
 runtime	TestGdbBacktrace	skipping: error executing gdb: exec: "gdb": executable file not found in $PATH
 runtime	TestGdbPython	skipping: error executing gdb: exec: "gdb": executable file not found in $PATH
 time	TestMultiWakeupTicker	-short
 time	TestMultiWakeupTimer	-short
 time	TestCountMallocs	skipping malloc count in short mode
+os	TestNonPollable	skipping test with tight loops in short mode
 os	TestGetwdDeep	QNX limits paths to PATH_MAX: mkdir aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: filename too long
 os	TestGetwdDeepWithPWDSet	QNX limits paths to PATH_MAX: mkdir aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: filename too long
 os	TestReaddirNValues	test.short; skipping
@@ -59,7 +58,6 @@ os	TestMkdirAllAtSlash	skipping non-hermetic test outside of Go builders
 os	TestReadOnlyWriteFile	Root can write to read-only files anyway, so skip the read-only test.
 os	TestReadDirFD	skipping on qnx: stat /dev/fd: no such file or directory
 os	TestRemoveAllLarge	skipping in short mode
-os	TestRemoveAllLongPath	skipping for not implemented platforms
 os	TestRemoveAllButReadOnlyAndPathError	skipping test: running as root (which ignores file permissions)
 os	TestRemoveUnreadableDir	skipping test when running as root
 os	TestRemoveAllWithMoreErrorThanReqSize	skipping in short mode
@@ -67,7 +65,6 @@ os	TestRemoveAllNoFcntl	skipping in short mode
 os	TestRemoveAllSymlinkRemovalFailure	skipping test: running as root (which ignores file permissions)
 os	TestRootRenameAfterOpen	QNX does not track renamed directories
 os	TestStatConsole	skipping on non-Windows
-os	TestNonpollableDeadline	skipping on qnx
 os	TestVariousDeadlines1Proc	skipping in short mode
 os	TestVariousDeadlines4Proc	skipping in short mode
 os	TestTTYClose	skipping because opening /dev/tty failed: open /dev/tty: no such device or address

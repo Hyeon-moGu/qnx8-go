@@ -150,10 +150,10 @@ index 7d07b5e..922d98f 100644
  
 diff --git a/unix/syscall_qnx_test.go b/unix/syscall_qnx_test.go
 new file mode 100644
-index 0000000..d222415
+index 0000000..15af876
 --- /dev/null
 +++ b/unix/syscall_qnx_test.go
-@@ -0,0 +1,402 @@
+@@ -0,0 +1,423 @@
 +// Copyright 2026 The Go Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style
 +// license that can be found in the LICENSE file.
@@ -365,6 +365,27 @@ index 0000000..d222415
 +			t.Errorf("Seek(0, 0) on a directory: %v", err)
 +		}
 +		unix.Close(dfd)
++	}
++}
++
++// Syncing a directory makes a new entry in it durable. QNX refuses fsync
++// on the O_DIRECTORY descriptor that Open returns for a directory; Fsync
++// and Fdatasync sync it through a plain descriptor.
++func TestFsyncDirectoryQNX(t *testing.T) {
++	dir := t.TempDir()
++	if err := os.WriteFile(filepath.Join(dir, "f"), []byte("data"), 0o644); err != nil {
++		t.Fatal(err)
++	}
++	fd, err := unix.Open(dir, unix.O_RDONLY|unix.O_CLOEXEC, 0)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer unix.Close(fd)
++	if err := unix.Fsync(fd); err != nil {
++		t.Errorf("Fsync of a directory: %v", err)
++	}
++	if err := unix.Fdatasync(fd); err != nil {
++		t.Errorf("Fdatasync of a directory: %v", err)
 +	}
 +}
 +

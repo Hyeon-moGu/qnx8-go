@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Mon, 30 Nov 2026 10:27:56 +0900
-Subject: [PATCH 40/47] runtime, internal/cpu: record auxv and detect arm64 CPU
+Subject: [PATCH 40/61] runtime, internal/cpu: record auxv and detect arm64 CPU
  features on qnx
 
 The runtime did not record the auxiliary vector on qnx (auxv_none.go),
