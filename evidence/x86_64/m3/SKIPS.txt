@@ -40,9 +40,9 @@ runtime	TestSUID	unable to set permissions on test binary, likely no passwordles
 runtime	TestSyscallArgs	skipping test: GOARCH=amd64
 runtime	TestUnsafePointTailCall	test not enabled for amd64
 runtime	TestSmhasherWindowed	Skipping in short mode
-runtime	TestGdbAutotmpTypes	skipping: error executing gdb: exec: "gdb": executable file not found in $PATH
 runtime	TestGdbPanic	skipping: error executing gdb: exec: "gdb": executable file not found in $PATH
 runtime	TestGdbConst	skipping: error executing gdb: exec: "gdb": executable file not found in $PATH
+runtime	TestGdbAutotmpTypes	skipping: error executing gdb: exec: "gdb": executable file not found in $PATH
 runtime	TestGdbBacktrace	skipping: error executing gdb: exec: "gdb": executable file not found in $PATH
 runtime	TestGdbPython	skipping: error executing gdb: exec: "gdb": executable file not found in $PATH
 time	TestMultiWakeupTicker	-short
@@ -74,4 +74,4 @@ syscall	TestForeground	Can't test Foreground. Couldn't open /dev/tty: open /dev/
 syscall	TestForegroundSignal	couldn't open /dev/tty: open /dev/tty: no such device or address
 syscall	TestRlimitRestored	skipping test because rlimit not adjusted at startup
 os/exec	TestExtraFiles	skipping test in short mode that would build a helper binary
-os/exec	TestCommandRelativeName	skipping; running test at root somehow
+os/exec	TestCommandRelativeName	(no message)

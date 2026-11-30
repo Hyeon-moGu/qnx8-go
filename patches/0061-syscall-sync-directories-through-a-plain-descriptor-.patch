@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Mon, 30 Nov 2026 16:55:34 +0900
-Subject: [PATCH 61/63] syscall: sync directories through a plain descriptor on
+Subject: [PATCH 61/68] syscall: sync directories through a plain descriptor on
  qnx
 
 os.Open(dir) followed by Sync, the usual way to make a new directory
@@ -38,10 +38,10 @@ FlushFileBuffers needs write access and Sync of a directory fails with
 The z-files are regenerated with scripts/gen-syscall.sh syscall.
 
 diff --git a/src/os/os_test.go b/src/os/os_test.go
-index 62c85443..624eea34 100644
+index 62c85443..2d2e92c9 100644
 --- a/src/os/os_test.go
 +++ b/src/os/os_test.go
-@@ -2859,6 +2859,35 @@ func TestKillFindProcess(t *testing.T) {
+@@ -2859,6 +2859,34 @@ func TestKillFindProcess(t *testing.T) {
  	})
  }
  
@@ -49,14 +49,13 @@ index 62c85443..624eea34 100644
 +// makes the new entry durable on most Unix systems.
 +func TestSyncDirectory(t *testing.T) {
 +	switch runtime.GOOS {
-+	case "aix":
-+		// fsync fails on a file that is not regular or not open
-+		// for writing.
-+		t.Skipf("syncing a directory is not supported on %s", runtime.GOOS)
-+	case "windows":
-+		// FlushFileBuffers needs a handle with write access, and Open
-+		// opens a directory read-only.
-+		t.Skipf("syncing a directory is not supported on %s", runtime.GOOS)
++	case "linux", "qnx":
++		// The systems the test was run on. Where the others stand:
++		// fsync of a directory is documented to fail on aix (not a
++		// regular file) and on windows (FlushFileBuffers needs write
++		// access); the remaining systems have not been tried.
++	default:
++		t.Skipf("syncing a directory has not been verified on %s", runtime.GOOS)
 +	}
 +	t.Parallel()
 +
@@ -78,10 +77,10 @@ index 62c85443..624eea34 100644
  	name string
  	f    func(*File) error
 diff --git a/src/syscall/dirfd_qnx.go b/src/syscall/dirfd_qnx.go
-index 81f762bb..2679884e 100644
+index 81f762bb..7d2286de 100644
 --- a/src/syscall/dirfd_qnx.go
 +++ b/src/syscall/dirfd_qnx.go
-@@ -206,7 +206,60 @@ func Seek(fd int, offset int64, whence int) (newoffset int64, err error) {
+@@ -206,7 +206,61 @@ func Seek(fd int, offset int64, whence int) (newoffset int64, err error) {
  	return newoffset, err
  }
  
@@ -114,9 +113,10 @@ index 81f762bb..2679884e 100644
 +}
 +
 +// dirSync calls sync on a descriptor opened without O_DIRECTORY for the
-+// directory fd refers to. It returns EINVAL if fd is not a directory or
-+// no such descriptor for the same directory can be opened (directory
-+// descriptors are path-based on QNX, so "." is checked to still be it).
++// directory fd refers to. It returns EINVAL, the error of the first
++// attempt, if fd is not a directory or "." no longer names the same
++// directory (directory descriptors are path-based on QNX), and the error
++// of the open if that descriptor cannot be opened.
 +func dirSync(fd int, sync func(int) error) error {
 +	var st Stat_t
 +	if fstatNoEINTR(fd, &st) != nil || st.Mode&S_IFMT != S_IFDIR {
@@ -124,7 +124,7 @@ index 81f762bb..2679884e 100644
 +	}
 +	pfd, err := openatNoEINTR(fd, ".", O_RDONLY|O_CLOEXEC)
 +	if err != nil {
-+		return EINVAL
++		return err
 +	}
 +	var pst Stat_t
 +	if fstatNoEINTR(pfd, &pst) != nil || pst.Dev != st.Dev || pst.Ino != st.Ino {
@@ -159,20 +159,23 @@ index 9164df9d..cc064f27 100644
  //sysnb	Getegid() (egid int)
  //sysnb	Geteuid() (uid int)
 diff --git a/src/syscall/syscall_unix_test.go b/src/syscall/syscall_unix_test.go
-index 8c6de432..6b5e722e 100644
+index 8c6de432..024eb7e8 100644
 --- a/src/syscall/syscall_unix_test.go
 +++ b/src/syscall/syscall_unix_test.go
-@@ -125,6 +125,28 @@ func TestFcntlFlock(t *testing.T) {
+@@ -125,6 +125,31 @@ func TestFcntlFlock(t *testing.T) {
  	}
  }
  
 +// TestFsyncDirectory checks that a directory can be synced, which is how a
 +// program makes a new entry in it durable.
 +func TestFsyncDirectory(t *testing.T) {
-+	if runtime.GOOS == "aix" {
-+		// fsync fails on a file that is not regular or not open
-+		// for writing.
-+		t.Skip("fsync of a directory is not supported on aix")
++	switch runtime.GOOS {
++	case "linux", "qnx":
++		// The systems the test was run on; fsync of a directory is
++		// documented to fail on aix, and the other systems have not
++		// been tried.
++	default:
++		t.Skipf("fsync of a directory has not been verified on %s", runtime.GOOS)
 +	}
 +	dir := t.TempDir()
 +	if err := os.WriteFile(filepath.Join(dir, "file"), []byte("data"), 0o644); err != nil {

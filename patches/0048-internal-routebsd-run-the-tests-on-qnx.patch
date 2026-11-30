@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Mon, 30 Nov 2026 16:14:48 +0900
-Subject: [PATCH 48/63] internal/routebsd: run the tests on qnx
+Subject: [PATCH 48/68] internal/routebsd: run the tests on qnx
 
 The package parses the routing messages that net.Interfaces reads on
 qnx, but its test files listed only the BSDs and darwin, so none of its

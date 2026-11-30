@@ -18,7 +18,7 @@ crypto/ecdh	TestX25519ECDHWycheproof	skipping test: no external network in -shor
 crypto/ecdsa	TestECDSAWycheproof	skipping test: no external network in -short mode
 crypto/ed25519	TestEd25519Wycheproof	skipping test: no external network in -short mode
 crypto/ed25519	TestEd25519Vectors	skipping test: no external network in -short mode
-crypto/elliptic	TestMarshalCompressed	skipping other curves on short test
+crypto/elliptic	TestMarshalCompressed	(no message)
 crypto/hkdf	TestHKDFWycheproof	skipping test: no external network in -short mode
 crypto/hmac	TestHMACWycheproof	skipping test: no external network in -short mode
 crypto/internal/cryptotest	TestChaCha20Poly1305Wycheproof	skipping test: no external network in -short mode
@@ -194,16 +194,16 @@ net	TestVariousDeadlines4Proc	skipping in short mode
 net	TestUDPConnLocalName	skipping test: no external network in -short mode
 net	TestIPv6LinkLocalUnicastUDP	skipping test: no external network in -short mode
 net	TestLookupGoogleSRV	skipping test: no external network in -short mode
+net	TestLookupGmailTXT	(no message)
 net	TestLookupGmailNS	skipping test: no external network in -short mode
-net	TestLookupGmailTXT	skipping test: no external network in -short mode
-net	TestLookupGmailMX	skipping test: no external network in -short mode
+net	TestLookupGmailMX	(no message)
 net/http	TestHeaderWriteSubsetAllocs	skipping alloc test in short mode
 net/http	TestWriteDeadlineEnforcedPerStream	skipping in short mode
 net/http	TestNoWriteDeadline	skipping in short mode
 net/http	TestRequestBodyTimeoutClosesConnection	skipping in -short mode
 net/http	TestTransportPoolConnHTTP2StrictMaxConcurrentRequests	skipped until h2_bundle.go includes support for StrictMaxConcurrentRequests
 net/http	TestTransportTLSHandshakeTimeout	skipping in short mode
-net/http	TestHandlerBodyClose	skipping in -short mode
+net/http	TestHandlerBodyClose	(no message)
 net/http	TestLinuxSendfile	skipping; linux-only test
 net/http/internal	TestChunkReaderAllocs	skipping in short mode
 net/http/internal/http2	TestTransportExternal	skipping external network test
@@ -237,7 +237,7 @@ os	TestTTYClose	skipping because opening /dev/tty failed: open /dev/tty: no such
 os	TestDirFSReadFileProc	(no message)
 os	TestReadFileProc	stat /proc/sys/fs/pipe-max-size: no such file or directory
 os/exec	TestExtraFiles	skipping test in short mode that would build a helper binary
-os/exec	TestCommandRelativeName	skipping; running test at root somehow
+os/exec	TestCommandRelativeName	(no message)
 os/signal	TestDetectNohup	cannot find nohup; skipping second half of test
 path	TestCleanMallocs	skipping malloc count in short mode
 path/filepath	TestWindowsGlob	skipping windows specific test

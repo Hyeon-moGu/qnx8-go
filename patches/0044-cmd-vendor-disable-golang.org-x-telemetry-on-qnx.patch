@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Mon, 30 Nov 2026 11:31:39 +0900
-Subject: [PATCH 44/63] cmd/vendor: disable golang.org/x/telemetry on qnx
+Subject: [PATCH 44/68] cmd/vendor: disable golang.org/x/telemetry on qnx
 
 The counter files of golang.org/x/telemetry are shared between
 processes through MAP_SHARED mappings of a regular file, written with

@@ -1,0 +1,69 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Tue, 1 Dec 2026 01:29:17 +0900
+Subject: [PATCH 68/68] runtime: claim the poller table entry atomically on qnx
+
+netpollopen checked that the descriptor's entry was free, sent the probe
+and then stored the pollDesc, so two registrations of one descriptor at
+the same time (os.NewFile called concurrently for it) could both succeed,
+the second replacing the first one's arms, against the rule that a
+descriptor has one pollDesc. The entry is now claimed with
+CompareAndSwap after the probe; the early check stays and saves the probe
+when the descriptor is known to be registered. Four goroutines calling
+os.NewFile at once on one non-blocking pipe descriptor, 500 rounds,
+three runs: 189, 222 and 186 rounds registered it more than once before,
+0 after.
+
+netpollIsPollDescriptor compared a descriptor number with the ID of
+netpollBreak's side-channel connection, which no descriptor can equal: it
+returns false now and says why (the poller owns no descriptor on qnx).
+
+qnx/tests/speed/roundtrip on the x86_64 target, six pairs of runs, the
+order alternating, microseconds per round trip (mean):
+  two goroutines over TCP, GOMAXPROCS=4: 190 220 225 205 228 199 -> 166
+    203 279 380 187 233; GOMAXPROCS=1: 234 231 234 334 239 262 -> 227 224
+    249 256 260 322; blocking sockets without the poller, as a control:
+    138 151 192 164 165 252 -> 128 161 244 217 159 155.
+The host was busy and the spread of repeated runs is larger than any
+difference; the change is on the path of opening a descriptor only.
+
+diff --git a/src/runtime/netpoll_qnx.go b/src/runtime/netpoll_qnx.go
+index 23e1928d..614c3d3c 100644
+--- a/src/runtime/netpoll_qnx.go
++++ b/src/runtime/netpoll_qnx.go
+@@ -154,11 +154,14 @@ func netpollinit() {
+ 	netpollChid = chid
+ }
+ 
+-// netpollIsPollDescriptor reports whether fd is the poller's. The poller
+-// owns no file descriptor: a channel ID is not one, and a side-channel
+-// connection ID (_NTO_SIDE_CHANNEL set) is outside the descriptor numbers.
++// netpollIsPollDescriptor reports whether fd is the poller's. On qnx the
++// poller owns no file descriptor: it receives on a channel, whose ID is
++// not a descriptor, and netpollBreak sends to that channel through a
++// side-channel connection, whose ID has _NTO_SIDE_CHANNEL set and is
++// therefore never a descriptor number (descriptors are connection IDs
++// without that bit). So no descriptor is the poller's.
+ func netpollIsPollDescriptor(fd uintptr) bool {
+-	return netpollCoid >= 0 && fd == uintptr(netpollCoid)
++	return false
+ }
+ 
+ // netpollFdLookup returns the table entry of fd, or nil if there is none.
+@@ -218,9 +221,15 @@ func netpollopen(fd uintptr, pd *pollDesc) int32 {
+ 			return -r
+ 		}
+ 	}
++	// Claim the entry. The check above only saves the message when the
++	// descriptor is known to be registered; two registrations of one
++	// descriptor that race past it are settled here, and the second
++	// gets EEXIST too. pd is not yet visible to anyone else.
+ 	pd.user = e.seq.Load()
++	if !e.pd.CompareAndSwap(0, uintptr(unsafe.Pointer(pd))) {
++		return _EEXIST
++	}
+ 	e.readArmed.Store(0)
+-	e.pd.Store(uintptr(unsafe.Pointer(pd)))
+ 	return 0
+ }
+ 

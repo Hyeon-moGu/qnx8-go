@@ -80,7 +80,7 @@ index f6ddee1..3d7ba76 100755
  	if [ -n "$mkasm" ]; then echo "$mkasm $GOOS $GOARCH"; fi
  ) | $run
 diff --git a/unix/mkerrors.sh b/unix/mkerrors.sh
-index fa74cfe..de42df7 100755
+index fa74cfe..99d134d 100755
 --- a/unix/mkerrors.sh
 +++ b/unix/mkerrors.sh
 @@ -35,6 +35,12 @@ if [[ "$GOOS" = "solaris" ]]; then
@@ -157,18 +157,27 @@ index fa74cfe..de42df7 100755
  	echo "${!indirect} $includes"
  	echo '*/'
  	echo 'import "C"'
-@@ -495,6 +539,10 @@ ccflags="$@"
+@@ -488,13 +532,18 @@ ccflags="$@"
+ 	# The gcc command line prints all the #defines
+ 	# it encounters while processing the input
+ 	echo "${!indirect} $includes" | $CC -x c - -E -dM $ccflags |
+-	awk '
++	awk -v uname="$uname" '
+ 		$1 != "#define" || $2 ~ /\(/ || $3 == "" {next}
+ 
+ 		$2 ~ /^E([ABCD]X|[BIS]P|[SD]I|S|FL)$/ {next}  # 386 registers
  		$2 ~ /^(SIGEV_|SIGSTKSZ|SIGRT(MIN|MAX))/ {next}
  		$2 ~ /^(SCM_SRCRT)$/ {next}
  		$2 ~ /^(MAP_FAILED)$/ {next}
-+		$2 ~ /^(ENOERROR|EKCALLRESTART)$/ {next}
-+		# QNX <sys/ioctl.h> still names old ioctls (sgtty, termio) whose argument structures
-+		# it no longer declares; cgo cannot evaluate them.
-+		$2 ~ /^(SIOCGETSGCNT|SIOCGETVIFCNT|TIOC(GETC|GETP|GLTC|SETC|SETN|SETP|SLTC)|TC(GETA|SETA|SETAF|SETAW))$/ {next}
++		# QNX: <errno.h> defines two names for internal use, and <sys/ioctl.h>
++		# still names old ioctls (sgtty, termio) whose argument structures it
++		# no longer declares, so cgo cannot evaluate them.
++		uname == "QNX" && $2 ~ /^(ENOERROR|EKCALLRESTART)$/ {next}
++		uname == "QNX" && $2 ~ /^(SIOCGETSGCNT|SIOCGETVIFCNT|TIOC(GETC|GETP|GLTC|SETC|SETN|SETP|SLTC)|TC(GETA|SETA|SETAF|SETAW))$/ {next}
  		$2 ~ /^ELF_.*$/ {next}# <asm/elf.h> contains ELF_ARCH, etc.
  
  		$2 ~ /^EXTATTR_NAMESPACE_NAMES/ ||
-@@ -670,6 +718,7 @@ ccflags="$@"
+@@ -670,6 +719,7 @@ ccflags="$@"
  errors=$(
  	echo '#include <errno.h>' | $CC -x c - -E -dM $ccflags |
  	awk '$1=="#define" && $2 ~ /^E[A-Z0-9_]+$/ { print $2 }' |
@@ -176,7 +185,7 @@ index fa74cfe..de42df7 100755
  	sort
  )
  
-@@ -683,7 +732,9 @@ signals=$(
+@@ -683,7 +733,9 @@ signals=$(
  
  # Again, writing regexps to a file.
  echo '#include <errno.h>' | $CC -x c - -E -dM $ccflags |
@@ -187,7 +196,7 @@ index fa74cfe..de42df7 100755
  	sort >_error.grep
  echo '#include <signal.h>' | $CC -x c - -E -dM $ccflags |
  	awk '$1=="#define" && $2 ~ /^SIG[A-Z0-9]+$/ { print "^\t" $2 "[ \t]*=" }' |
-@@ -696,6 +747,12 @@ echo
+@@ -696,6 +748,12 @@ echo
  echo "//go:build ${GOARCH} && ${GOOS}"
  echo
  go tool cgo -godefs -- "$@" _const.go >_error.out

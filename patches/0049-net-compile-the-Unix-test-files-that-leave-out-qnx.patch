@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Mon, 30 Nov 2026 16:14:48 +0900
-Subject: [PATCH 49/63] net: compile the Unix test files that leave out qnx
+Subject: [PATCH 49/68] net: compile the Unix test files that leave out qnx
 
 Nine test files name the systems they apply to and did not name qnx,
 although the code under test is built for qnx: address selection
