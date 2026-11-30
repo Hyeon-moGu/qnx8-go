@@ -19,7 +19,7 @@ crypto/ecdh	TestX25519ECDHWycheproof	skipping test: no external network in -shor
 crypto/ecdsa	TestECDSAWycheproof	skipping test: no external network in -short mode
 crypto/ed25519	TestEd25519Wycheproof	skipping test: no external network in -short mode
 crypto/ed25519	TestEd25519Vectors	skipping test: no external network in -short mode
-crypto/elliptic	TestMarshalCompressed	skipping other curves on short test
+crypto/elliptic	TestMarshalCompressed	(no message)
 crypto/hkdf	TestHKDFWycheproof	skipping test: no external network in -short mode
 crypto/hmac	TestHMACWycheproof	skipping test: no external network in -short mode
 crypto/internal/cryptotest	TestChaCha20Poly1305Wycheproof	skipping test: no external network in -short mode
@@ -150,7 +150,7 @@ hash/maphash	TestSmhasherSparse	Skipping in short mode
 hash/maphash	TestSmhasherPermutation	Skipping in short mode
 hash/maphash	TestSmhasherAvalanche	Skipping in short mode
 hash/maphash	TestSmhasherText	Skipping in short mode
-hash/maphash	TestSmhasherWindowed	Skipping in short mode
+hash/maphash	TestSmhasherWindowed	(no message)
 html/template	TestMaxExecDepth	skipping in -short mode
 html/template	TestIssue31810	broken in html/template
 html/template	TestTemplateLookUp	broken on html/template
@@ -261,8 +261,8 @@ net	TestVariousDeadlines4Proc	skipping in short mode
 net	TestUDPConnLocalName	skipping test: no external network in -short mode
 net	TestIPv6LinkLocalUnicastUDP	skipping test: no external network in -short mode
 net	TestLookupGoogleSRV	skipping test: no external network in -short mode
-net	TestLookupGmailNS	(no message)
-net	TestLookupGmailTXT	skipping test: no external network in -short mode
+net	TestLookupGmailNS	skipping test: no external network in -short mode
+net	TestLookupGmailTXT	(no message)
 net	TestLookupGmailMX	skipping test: no external network in -short mode
 net/http	TestHeaderWriteSubsetAllocs	skipping alloc test in short mode
 net/http	TestWriteDeadlineEnforcedPerStream	skipping in short mode
@@ -270,9 +270,9 @@ net/http	TestNoWriteDeadline	skipping in short mode
 net/http	TestRequestBodyTimeoutClosesConnection	skipping in -short mode
 net/http	TestTransportPoolConnHTTP2StrictMaxConcurrentRequests	skipped until h2_bundle.go includes support for StrictMaxConcurrentRequests
 net/http	TestTransportTLSHandshakeTimeout	skipping in short mode
-net/http	TestCmdGoNoHTTPServer	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
-net/http	TestLinuxSendfile	skipping; linux-only test
+net/http	TestCmdGoNoHTTPServer	(no message)
 net/http	TestHandlerBodyClose	skipping in -short mode
+net/http	TestLinuxSendfile	skipping; linux-only test
 net/http/internal	TestChunkReaderAllocs	skipping in short mode
 net/http/internal/http2	TestTransportExternal	skipping external network test
 net/http/internal/http2	TestTransportFailureErrorForHTTP1Response	test is racy
@@ -433,10 +433,10 @@ runtime	TestUnsafePoint	skipping test: 'go build' unavailable: exec: "go": execu
 runtime	TestUnsafePointTailCall	test not enabled for amd64
 runtime	TestSignalBogus	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
 runtime	TestSpuriousWakeupsNeverHangSemasleep	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
-runtime	TestBigGOMAXPROCS	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
-runtime	TestFakeTime	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestFakeTime	(no message)
 runtime	TestSmhasherWindowed	Skipping in short mode
 runtime	TestPanicTraceback	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestBigGOMAXPROCS	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
 runtime	TestNetpollWaiters	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
 runtime	TestRecoverBeforePanicAfterGoexit	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
 runtime	TestNetpollDeadlock	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH

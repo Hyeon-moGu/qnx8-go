@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Thu, 26 Nov 2026 09:20:45 +0900
-Subject: [PATCH 08/34] crypto/internal/sysrand: use /dev/urandom on qnx
+Subject: [PATCH 08/41] crypto/internal/sysrand: use /dev/urandom on qnx
 
 QNX 8.0 libc has no getrandom, getentropy or arc4random_buf; the
 random(8) service provides /dev/urandom.

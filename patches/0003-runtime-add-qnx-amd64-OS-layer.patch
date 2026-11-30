@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Thu, 26 Nov 2026 08:09:12 +0900
-Subject: [PATCH 03/34] runtime: add qnx/amd64 OS layer
+Subject: [PATCH 03/41] runtime: add qnx/amd64 OS layer
 
 Port the runtime to QNX OS 8.0 on x86_64. Like the openbsd, darwin,
 solaris and aix ports, every OS service is reached through the C library

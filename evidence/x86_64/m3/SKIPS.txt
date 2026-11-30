@@ -109,18 +109,18 @@ runtime	TestSetCgoTracebackNoCgo	skipping test: 'go build' unavailable: exec: "g
 runtime	TestTypelinksRace	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
 runtime	TestUnsafePoint	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
 runtime	TestUnsafePointTailCall	test not enabled for amd64
+runtime	TestNetpollWaiters	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestRecoverBeforePanicAfterGoexit2	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestRecoverBeforePanicAfterGoexit	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestVDSO	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestHasAVX	(no message)
+runtime	TestPanicTraceback	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestNetpollDeadlock	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestFakeTime	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
 runtime	TestSignalBogus	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
 runtime	TestSpuriousWakeupsNeverHangSemasleep	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
 runtime	TestBigGOMAXPROCS	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
-runtime	TestFakeTime	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
-runtime	TestSmhasherWindowed	(no message)
-runtime	TestPanicTraceback	(no message)
-runtime	TestNetpollWaiters	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
-runtime	TestRecoverBeforePanicAfterGoexit	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
-runtime	TestNetpollDeadlock	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
-runtime	TestRecoverBeforePanicAfterGoexit2	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
-runtime	TestHasAVX	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
-runtime	TestVDSO	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestSmhasherWindowed	Skipping in short mode
 time	TestMultiWakeupTicker	-short
 time	TestMultiWakeupTimer	-short
 time	TestCountMallocs	skipping malloc count in short mode

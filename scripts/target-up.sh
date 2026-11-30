@@ -61,9 +61,15 @@ case "$QNX_ARCH" in
         ;;
 esac
 
-rm -f "$out/qemu.out"
+# Two sockets are for a target that stops answering ssh: the serial console
+# (a root shell; "nc -U $out/qemu.ser", then e.g. "pidin") and the QEMU
+# monitor ("nc -U $out/qemu.mon", then "info registers -a"). The console
+# output is also logged to qemu.out.
+rm -f "$out/qemu.out" "$out/qemu.mon" "$out/qemu.ser"
 "${qemu[@]}" -pidfile "$out/qemu.pid" -display none \
-    -serial "file:$out/qemu.out" -daemonize
+    -chardev "socket,id=ser0,path=$out/qemu.ser,server=on,wait=off,logfile=$out/qemu.out" \
+    -serial chardev:ser0 \
+    -monitor "unix:$out/qemu.mon,server,nowait" -daemonize
 
 start=$SECONDS
 until qnx_target_alive; do

@@ -1,14 +1,14 @@
 # go test -short on QNX, one line per package (scripts/qnx-test.sh); [pass skip fail] count top-level tests
-# first log: 2026-11-27T00:43:04Z, last log: 2026-11-27T01:05:25Z
-# upstream: go1.27.4, checkout 0e0de1c2
+# first log: 2026-11-30T02:36:30Z, last log: 2026-11-30T03:27:20Z
+# upstream: go1.27.4, checkout 5d87f8c2
 # target: QNX qnx8go 8.0.0 2026/10/30-09:09:47EDT QEMU_virt aarch64le
-# test binary args: -test.short -test.timeout=10m -test.paniconexit0 -test.v
+# test binary args: -test.short -test.timeout=30m -test.paniconexit0 -test.v
 # full logs are kept for packages that did not pass; skipped tests are listed in SKIPS.txt
-ok         runtime (176s) [pass 385 skip 119 fail 0]
-ok         sync (26s) [pass 53 skip 0 fail 0]
-FAIL       time (exit 2, 679s, see evidence/aarch64le/m3/time.txt) [pass 139 skip 3 fail 0]
-ok         os (422s) [pass 241 skip 27 fail 0]
-ok         syscall (38s) [pass 21 skip 3 fail 0]
-ok         os/exec (26s) [pass 39 skip 3 fail 0]
-run 2: ok         os (437s)
-run 3: ok         os (293s)
+ok         runtime (304s) [pass 383 skip 121 fail 0]
+ok         sync (74s) [pass 53 skip 0 fail 0]
+FAIL       time (exit 2, 2058s, see evidence/aarch64le/m3/time.txt) [pass 139 skip 3 fail 0]
+ok         os (549s) [pass 241 skip 27 fail 0]
+ok         syscall (64s) [pass 21 skip 3 fail 0]
+ok         os/exec (21s) [pass 39 skip 3 fail 0]
+run 2: ok         os (626s)
+run 3: ok         os (356s)

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Thu, 26 Nov 2026 09:20:45 +0900
-Subject: [PATCH 07/34] syscall: QNX directory descriptors, ReadDirent and
+Subject: [PATCH 07/41] syscall: QNX directory descriptors, ReadDirent and
  sysctl
 
 QNX 8.0 has two kinds of directory descriptor, each supporting half of

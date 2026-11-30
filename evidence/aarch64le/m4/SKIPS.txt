@@ -7,7 +7,7 @@ archive/zip	TestZip64DirectoryOffset	skipping in short mode
 archive/zip	TestZip64ManyRecords	skipping in short mode
 archive/zip	TestZip64LargeDirectory	skipping in short mode
 compress/flate	TestVeryLongSparseChunk	skipping sparse chunk during short test
-compress/flate	TestDeflateInflateString	#1: write 6-11
+compress/flate	TestDeflateInflateString	skipping in short mode
 compress/gzip	TestGZIPFilesHaveZeroMTimes	skipping test on non-builder
 crypto	TestPureGoTag	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
 crypto/dsa	TestParameterGeneration	skipping parameter generation test in short mode
@@ -256,19 +256,19 @@ net	TestVariousDeadlines1Proc	skipping in short mode
 net	TestVariousDeadlines4Proc	skipping in short mode
 net	TestUDPConnLocalName	skipping test: no external network in -short mode
 net	TestIPv6LinkLocalUnicastUDP	skipping test: no external network in -short mode
-net	TestLookupGoogleSRV	skipping test: no external network in -short mode
+net	TestLookupGoogleSRV	(no message)
 net	TestLookupGmailTXT	skipping test: no external network in -short mode
-net	TestLookupGmailMX	skipping test: no external network in -short mode
 net	TestLookupGmailNS	skipping test: no external network in -short mode
+net	TestLookupGmailMX	skipping test: no external network in -short mode
 net/http	TestHeaderWriteSubsetAllocs	skipping alloc test in short mode
 net/http	TestWriteDeadlineEnforcedPerStream	skipping in short mode
 net/http	TestNoWriteDeadline	skipping in short mode
 net/http	TestRequestBodyTimeoutClosesConnection	skipping in -short mode
 net/http	TestTransportPoolConnHTTP2StrictMaxConcurrentRequests	skipped until h2_bundle.go includes support for StrictMaxConcurrentRequests
 net/http	TestTransportTLSHandshakeTimeout	skipping in short mode
-net/http	TestCmdGoNoHTTPServer	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
-net/http	TestHandlerBodyClose	(no message)
-net/http	TestLinuxSendfile	(no message)
+net/http	TestHandlerBodyClose	skipping in short mode
+net/http	TestCmdGoNoHTTPServer	(no message)
+net/http	TestLinuxSendfile	skipping; linux-only test
 net/http/internal	TestChunkReaderAllocs	skipping in short mode
 net/http/internal/http2	TestTransportExternal	skipping external network test
 net/http/internal/http2	TestTransportFailureErrorForHTTP1Response	test is racy
@@ -306,7 +306,7 @@ os	TestVariousDeadlines1Proc	skipping in short mode
 os	TestVariousDeadlines4Proc	skipping in short mode
 os	TestTTYClose	skipping because opening /dev/tty failed: open /dev/tty: no such device or address
 os	TestDirFSReadFileProc	(no message)
-os	TestReadFileProc	stat /proc/sys/fs/pipe-max-size: no such file or directory
+os	TestReadFileProc	(no message)
 os/exec	TestExtraFiles	skipping test in short mode that would build a helper binary
 os/exec	TestAbsPathExec	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
 os/exec	TestCommandRelativeName	skipping; running test at root somehow
@@ -377,6 +377,8 @@ runtime	TestMemoryLimit	stress test that takes time to run
 runtime	TestMemoryLimitNoGCPercent	stress test that takes time to run
 runtime	TestDetectFinalizerAndCleanupLeaks	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
 runtime	TestGoroutineLeakProfile	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestMemHash32Equality	skipping since AES hash implementation is used
+runtime	TestMemHash64Equality	skipping since AES hash implementation is used
 runtime	TestSmhasherTwoNonzero	Skipping in short mode
 runtime	TestSmhasherCyclic	Skipping in short mode
 runtime	TestSmhasherSparse	Skipping in short mode
@@ -426,11 +428,11 @@ runtime	TestSetCgoTracebackNoCgo	skipping test: 'go build' unavailable: exec: "g
 runtime	TestTypelinksRace	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
 runtime	TestUnsafePoint	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
 runtime	TestUnsafePointTailCall	test not enabled for arm64
-runtime	TestFakeTime	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestSmhasherWindowed	Skipping in short mode
 runtime	TestSignalBogus	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
 runtime	TestSpuriousWakeupsNeverHangSemasleep	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
-runtime	TestBigGOMAXPROCS	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
-runtime	TestSmhasherWindowed	Skipping in short mode
+runtime	TestBigGOMAXPROCS	(no message)
+runtime	TestFakeTime	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
 runtime	TestNetpollWaiters	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
 runtime	TestRecoverBeforePanicAfterGoexit2	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
 runtime	TestPanicTraceback	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
