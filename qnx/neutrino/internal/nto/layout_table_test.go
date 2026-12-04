@@ -60,6 +60,21 @@ var layoutStructs = []layoutStruct{
 	{"struct dirent", "Dirent", []layoutMember{
 		{"d_ino", "Ino", 0}, {"d_offset", "Offset", 0}, {"d_reclen", "Reclen", 0}, {"d_namelen", "Namelen", 0},
 		{"d_name", "Name", 0}}},
+	{"struct _io_notify", "IoNotify", []layoutMember{
+		{"type", "Type", 0}, {"action", "Action", 0}, {"flags", "Flags", 0}, {"event", "Event", 0}, {"mgr", "Mgr", 0},
+		{"flags_extra_mask", "Flags_extra_mask", 0}, {"flags_exten", "Flags_exten", 0}, {"nfds", "Nfds", 0},
+		{"fd_first", "Fd_first", 0}, {"nfds_ready", "Nfds_ready", 0}, {"timo", "Timo", 0}}},
+	{"struct _io_notify_reply", "IoNotifyReply", []layoutMember{
+		{"zero", "Zero", 0}, {"flags", "Flags", 0}, {"flags2", "Flags2", 0}, {"event", "Event", 0}, {"mgr", "Mgr", 0},
+		{"timo", "Timo", 0}}},
+	{"struct _io_devctl_reply", "IoDevctlReply", []layoutMember{{"ret_val", "Val", 0}, {"nbytes", "Nbytes", 0}}},
+	{"struct _io_chmod", "IoChmod", []layoutMember{{"type", "Type", 0}, {"mode", "Mode", 0}}},
+	{"struct _io_chown", "IoChown", []layoutMember{{"type", "Type", 0}, {"gid", "Gid", 0}, {"uid", "Uid", 0}}},
+	{"struct __utimbuf32", "Utimbuf32", []layoutMember{{"_actime", "X_actime", 0}, {"_modtime", "X_modtime", 0}}},
+	{"struct _io_utime", "IoUtime", []layoutMember{{"type", "Type", 0}, {"cur_flag", "Cur_flag", 0}, {"times", "Times", 0}}},
+	{"struct _io_utime64", "IoUtime64", []layoutMember{
+		{"type", "Type", 0}, {"atime_s", "Atime_s", 0}, {"atime_ns", "Atime_ns", 0}, {"mtime_s", "Mtime_s", 0},
+		{"mtime_ns", "Mtime_ns", 0}}},
 }
 
 type layoutStruct struct {

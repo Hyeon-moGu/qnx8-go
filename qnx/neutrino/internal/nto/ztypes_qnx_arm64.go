@@ -139,6 +139,71 @@ type IoLseek struct {
 type XtypeOffset struct {
 	Offset int64
 }
+type IoNotify struct {
+	Type             uint16
+	Combine_len      uint16
+	Action           int32
+	Flags            int32
+	Pad_cgo_0        [4]byte
+	Event            Sigevent
+	Mgr              [2]int32
+	Flags_extra_mask int32
+	Flags_exten      int32
+	Nfds             int32
+	Fd_first         int32
+	Nfds_ready       int32
+	Timo             int64
+}
+type IoNotifyReply struct {
+	Zero             uint32
+	Flags            uint32
+	Flags2           int32
+	Pad_cgo_0        [4]byte
+	Event            Sigevent
+	Mgr              [2]int32
+	Flags_extra_mask int32
+	Flags_exten      int32
+	Nfds             int32
+	Fd_first         int32
+	Nfds_ready       int32
+	Timo             int64
+}
+type IoDevctlReply struct {
+	Zero   uint32
+	Val    int32
+	Nbytes uint32
+	Zero2  int32
+}
+type IoChmod struct {
+	Type uint16
+	Len  uint16
+	Mode uint32
+}
+type IoChown struct {
+	Type uint16
+	Len  uint16
+	Gid  int32
+	Uid  int32
+}
+type Utimbuf32 struct {
+	X_actime  uint32
+	X_modtime uint32
+}
+type IoUtime struct {
+	Type        uint16
+	Combine_len uint16
+	Cur_flag    int32
+	Times       Utimbuf32
+}
+type IoUtime64 struct {
+	Type        uint16
+	Combine_len uint16
+	Zero        int32
+	Atime_s     int64
+	Atime_ns    int64
+	Mtime_s     int64
+	Mtime_ns    int64
+}
 
 type Stat struct {
 	Ino             uint64
@@ -251,6 +316,11 @@ const (
 	IO_CLOSE                 = 0x116
 	IO_READ64                = 0x11e
 	IO_WRITE64               = 0x11f
+	IO_NOTIFY                = 0x105
+	IO_CHMOD                 = 0x10a
+	IO_CHOWN                 = 0x10b
+	IO_UTIME                 = 0x10c
+	IO_UTIME64               = 0x121
 	IO_CONNECT_COMBINE       = 0x0
 	IO_CONNECT_COMBINE_CLOSE = 0x1
 	IO_CONNECT_OPEN          = 0x2
@@ -274,6 +344,22 @@ const (
 	STAT_FORM_UNSET          = 0x0
 	STAT_FORM_T64_2008       = 0x3
 	DCMD_CHR_ISATTY          = 0x318
+	DCMD_ALL_GETFLAGS        = 0x40040101
+	DCMD_ALL_SETFLAGS        = -0x7ffbfefe
+
+	NOTIFY_ACTION_TRANARM = 0x0
+	NOTIFY_ACTION_CONDARM = 0x1
+	NOTIFY_ACTION_POLL    = 0x2
+	NOTIFY_ACTION_POLLARM = 0x3
+	NOTIFY_ACTION_EDGEARM = 0x4
+	NOTIFY_ACTION_MASK    = 0x7
+	NOTIFY_COND_INPUT     = 0x10000000
+	NOTIFY_COND_OUTPUT    = 0x20000000
+	NOTIFY_COND_OBAND     = 0x40000000
+	NOTIFY_COND_EXTEN     = 0x80000000
+	NOTIFY_CONDE_RDNORM   = 0x1
+	NOTIFY_CONDE_WRNORM   = 0x2
+	SIGEV_NONE            = 0x0
 
 	FTYPE_ANY           = 0x0
 	PATHMGR_FLAG_SELF   = 0x200
@@ -285,6 +371,9 @@ const (
 	O_WRONLY    = 0x1
 	O_RDWR      = 0x2
 	O_APPEND    = 0x8
+	O_NONBLOCK  = 0x80
+	UTIME_NOW   = 0x40000001
+	UTIME_OMIT  = 0x40000002
 	O_CREAT     = 0x100
 	O_EXCL      = 0x400
 	O_TRUNC     = 0x200

@@ -207,16 +207,21 @@ func TestOS(t *testing.T) {
 	if _, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0); !errors.Is(err, syscall.EINVAL) {
 		t.Errorf("open refused by the Handler = %v, want EINVAL", err)
 	}
-	// chmod and unlink reach the server, which answers ENOSYS. The C
-	// library then tries the next server for the path (the one of /dev),
-	// so the caller sees that server's answer.
+	// chmod is accepted, as by the C framework's defaults, and changes
+	// nothing, since the Handler does not keep it (no AttrSetter). unlink
+	// reaches the server, which answers ENOSYS; the C library then tries
+	// the next server for the path (the one of /dev), so the caller sees
+	// that server's answer.
 	tr.take()
 	errChmod := os.Chmod(path, 0600)
 	errRemove := os.Remove(path)
 	lines := tr.take()
 	t.Logf("chmod: %v; unlink: %v; the server saw: %q", errChmod, errRemove, lines)
-	if errChmod == nil || errRemove == nil || len(lines) < 2 || !strings.Contains(strings.Join(lines, "\n"), "ENOSYS") {
+	if errChmod != nil || errRemove == nil || len(lines) < 2 || !strings.Contains(strings.Join(lines, "\n"), "ENOSYS") {
 		t.Errorf("chmod = %v, unlink = %v, trace %q", errChmod, errRemove, lines)
+	}
+	if fi, err := os.Stat(path); err != nil || fi.Mode() != 0640 {
+		t.Errorf("Stat after an accepted chmod = %v, %v; want the Handler's mode 0640", fi, err)
 	}
 	ro, err := os.Open(path)
 	if err != nil {

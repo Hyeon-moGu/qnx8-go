@@ -370,6 +370,11 @@ qnx_bg "./hubload -t 8" load.log
 host "curl -s -o cpu.prof 'localhost:$hport/debug/pprof/profile?seconds=5'"
 host "go tool pprof -top -nodecount=10 bin/step5-observe cpu.prof"
 expect "Total samples = [1-9]" "the profile has samples"
+# The ten nodes above are the ten with the most samples of their own, and
+# the frames of the receive loop have almost none of their own: whether
+# one of them makes that list varies from run to run. Sorted by the
+# samples below them, the loop comes first.
+host "go tool pprof -top -cum -nodecount=10 bin/step5-observe cpu.prof"
 expect "neutrino\.\(\*Channel\)\.Receive" "the message server's receive loop is in the profile"
 exited hubload
 qnx "cat load.log"
@@ -390,8 +395,9 @@ expect "^SIGQUIT: quit" "the runtime reports SIGQUIT"
 expect "^goroutine 1 " "and dumps the goroutines"
 qnx "grep -A1 'hubmsg.Serve(' step5.log"
 expect "hubmsg\.Serve\(" "the dump shows the message server's goroutine"
-echo "# two goroutines receive on the channel of /dev/hub:"
-qnx "grep -c 'resmgr.(\*Server).Serve(' step5.log"
+echo "# two goroutines receive on the channel of /dev/hub (counted outside \"goroutine 0\": when the"
+echo "# signal lands on a thread in a receive, that entry repeats the stack of the goroutine it runs):"
+qnx "awk '/^goroutine /{g=\$2} /resmgr[.][(][*]Server[)][.]Serve[(]/ && g != \"0\" {n++} END{print n+0}' step5.log"
 expect "^2$" "the resource manager's two receiving goroutines are in the dump"
 gone
 echo "# the process is gone, and with it its paths and name: start it again"

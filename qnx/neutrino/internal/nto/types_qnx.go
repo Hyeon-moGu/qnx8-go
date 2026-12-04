@@ -35,6 +35,8 @@ package nto
 #include <sys/stat.h>
 #include <sys/uio.h>
 #include <sys/dcmd_chr.h>
+#include <sys/dcmd_all.h>
+#include <sys/iomgr.h>
 
 // The members of struct sigevent that are in unions, which cgo turns into
 // byte arrays: their offsets, for the code that reads and writes them.
@@ -92,6 +94,14 @@ type IoDup C.struct__io_dup
 type IoDevctl C.struct__io_devctl
 type IoLseek C.struct__io_lseek
 type XtypeOffset C.struct__xtype_offset
+type IoNotify C.struct__io_notify
+type IoNotifyReply C.struct__io_notify_reply
+type IoDevctlReply C.struct__io_devctl_reply
+type IoChmod C.struct__io_chmod
+type IoChown C.struct__io_chown
+type Utimbuf32 C.struct___utimbuf32
+type IoUtime C.struct__io_utime
+type IoUtime64 C.struct__io_utime64
 
 // Stat is struct stat, which on QNX 8.0 64-bit targets is the
 // _STAT_FORM_T64_2008 layout (sys/stat.h).
@@ -172,6 +182,11 @@ const (
 	IO_CLOSE                 = C._IO_CLOSE
 	IO_READ64                = C._IO_READ64
 	IO_WRITE64               = C._IO_WRITE64
+	IO_NOTIFY                = C._IO_NOTIFY
+	IO_CHMOD                 = C._IO_CHMOD
+	IO_CHOWN                 = C._IO_CHOWN
+	IO_UTIME                 = C._IO_UTIME
+	IO_UTIME64               = C._IO_UTIME64
 	IO_CONNECT_COMBINE       = C._IO_CONNECT_COMBINE
 	IO_CONNECT_COMBINE_CLOSE = C._IO_CONNECT_COMBINE_CLOSE
 	IO_CONNECT_OPEN          = C._IO_CONNECT_OPEN
@@ -195,6 +210,23 @@ const (
 	STAT_FORM_UNSET          = C._STAT_FORM_UNSET
 	STAT_FORM_T64_2008       = C._STAT_FORM_T64_2008
 	DCMD_CHR_ISATTY          = C.DCMD_CHR_ISATTY
+	DCMD_ALL_GETFLAGS        = C.DCMD_ALL_GETFLAGS
+	DCMD_ALL_SETFLAGS        = C.DCMD_ALL_SETFLAGS
+
+	// I/O notification (sys/iomgr.h).
+	NOTIFY_ACTION_TRANARM = C._NOTIFY_ACTION_TRANARM
+	NOTIFY_ACTION_CONDARM = C._NOTIFY_ACTION_CONDARM
+	NOTIFY_ACTION_POLL    = C._NOTIFY_ACTION_POLL
+	NOTIFY_ACTION_POLLARM = C._NOTIFY_ACTION_POLLARM
+	NOTIFY_ACTION_EDGEARM = C._NOTIFY_ACTION_EDGEARM
+	NOTIFY_ACTION_MASK    = C._NOTIFY_ACTION_MASK
+	NOTIFY_COND_INPUT     = C._NOTIFY_COND_INPUT
+	NOTIFY_COND_OUTPUT    = C._NOTIFY_COND_OUTPUT
+	NOTIFY_COND_OBAND     = C._NOTIFY_COND_OBAND
+	NOTIFY_COND_EXTEN     = C._NOTIFY_COND_EXTEN
+	NOTIFY_CONDE_RDNORM   = C._NOTIFY_CONDE_RDNORM
+	NOTIFY_CONDE_WRNORM   = C._NOTIFY_CONDE_WRNORM
+	SIGEV_NONE            = C.SIGEV_NONE
 
 	// Path names (pathmgr_link).
 	FTYPE_ANY           = C._FTYPE_ANY
@@ -208,6 +240,9 @@ const (
 	O_WRONLY    = C.O_WRONLY
 	O_RDWR      = C.O_RDWR
 	O_APPEND    = C.O_APPEND
+	O_NONBLOCK  = C.O_NONBLOCK
+	UTIME_NOW   = C.UTIME_NOW
+	UTIME_OMIT  = C.UTIME_OMIT
 	O_CREAT     = C.O_CREAT
 	O_EXCL      = C.O_EXCL
 	O_TRUNC     = C.O_TRUNC

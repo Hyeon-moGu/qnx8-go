@@ -152,6 +152,15 @@ func (s *Server) connect(m *neutrino.Message, msg []byte) {
 		}
 		sub := msg[at : at+int(c.Extra_len)]
 		t := *(*uint16)(unsafe.Pointer(&sub[0]))
+		if c.Subtype == nto.IO_CONNECT_COMBINE_CLOSE &&
+			(t == nto.IO_CHMOD || t == nto.IO_CHOWN || t == nto.IO_UTIME || t == nto.IO_UTIME64) {
+			// chmod(), chown(), utime() of a path (dirfacts.c).
+			s.setAttr(rcvid, sub, func(ctx context.Context) (Handler, uint64, error) {
+				n, err := s.walk(ctx, l, comps)
+				return n.h, n.ino, err
+			}, inPath)
+			return
+		}
 		if c.Subtype != nto.IO_CONNECT_COMBINE_CLOSE || t != nto.IO_STAT {
 			s.tracef("connect combine subtype=%d%s with message %#x: ENOSYS", c.Subtype, inPath, t)
 			rcvid.Error(syscall.ENOSYS)
@@ -253,7 +262,8 @@ func (s *Server) open(ctx context.Context, l *link, comps []string, req *OpenReq
 	} else if req.Flags&nto.O_CREAT != 0 && req.Flags&nto.O_EXCL != 0 {
 		return fail(syscall.EEXIST)
 	}
-	o := &openFile{h: n.h, ino: n.ino, read: req.Read, write: req.Write, flags: req.Flags, refs: 1}
+	o := &openFile{h: n.h, ino: n.ino, read: req.Read, write: req.Write, refs: 1}
+	o.flags.Store(int32(req.Flags))
 	if d, ok := n.h.(DirHandler); ok {
 		if req.Write {
 			return fail(syscall.EISDIR)
@@ -274,6 +284,10 @@ func (s *Server) open(ctx context.Context, l *link, comps []string, req *OpenReq
 		return fail(syscall.EIO)
 	}
 	o.f = f
+	if _, ok := f.(Pollable); ok {
+		o.done = make(chan struct{})
+		o.kick = make(chan struct{}, 1)
+	}
 	s.bind(key, pid, o)
 	return reply{undo: func() { s.unbind(key, o) }}
 }

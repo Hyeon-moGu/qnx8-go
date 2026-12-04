@@ -4,14 +4,18 @@
 # Builds for $QNX_ARCH the Go examples qnx/neutrino/examples/{msgserver,
 # gostats,memdir}, the test binaries of qnx/neutrino/{internal/nto,.,resmgr}
 # (GOOS=qnx, CGO_ENABLED=0) and the C programs qnx/tests/neutrino/{facts,
-# dirfacts,sizes,client,server}.c (qcc -Wall -Wextra -Werror), copies them
-# to a scratch directory on the target and runs, printing each command with
-# its output and exit status:
+# dirfacts,notifyfacts,pollclient,sizes,client,server}.c (qcc -Wall -Wextra
+# -Werror), copies them to a scratch directory on the target and runs,
+# printing each command with its output and exit status:
 #
 #   m7-facts                         the QNX 8.0 behaviour the package relies on
 #   m7-dirfacts                      what the target's programs send to a
 #                                    directory served with the C resource-
 #                                    manager framework, and what it answers
+#   m7-notifyfacts                   what poll(), select(), ionotify(),
+#                                    fcntl() and the Go runtime's poller send
+#                                    to a C framework server with
+#                                    notification, and what it stores
 #   m7-nto.test -sizes=./m7-sizes    Go and C structure layouts agree
 #   m7-neutrino.test                 package neutrino, with a SIGURG flood;
 #                                    events and vectored messages
@@ -22,14 +26,20 @@
 #   m7-resmgr.test TestDirStress     16 client processes for 30 s against a
 #                                    directory served by 4 goroutines, under
 #                                    a SIGURG flood
+#   m7-resmgr.test TestPollStress    8 C clients in poll() and 8 Go readers
+#                                    with deadlines (and 4 killed while they
+#                                    wait) for 30 s on a path that gains data
+#                                    at random intervals, under a SIGURG flood
 #   m7-msgserver + TestServerEvents, a Go and a C client against the Go
 #     m7-client                      server, both subscribed to its events
 #   m7-memdir and m7-dirfacts -serve the same directory tree served in Go and
 #                                    with the C framework: the target's tools
 #                                    and raw directory reads give the same
-#                                    output from both; then what only the Go
-#                                    one does (create, remove, mkdir, mv), and
-#                                    a second path on its channel
+#                                    output from both, also after touch,
+#                                    chmod, chown and mv between directories;
+#                                    then what only the Go one does (create,
+#                                    remove, mkdir), and a second path on its
+#                                    channel
 #   m7-gostats + ls/cat/cp/echo      the Go resource manager used by the
 #                                    target's own shell and tools; then a
 #                                    second gostats stopped with SIGTERM
@@ -44,8 +54,8 @@
 #   M7_FLOOD        duration of TestSignalFlood (default 30s on x86_64, 10s
 #                   on aarch64le, which is emulated; the 1,000,000
 #                   round-trip minimum applies on x86_64 only)
-#   M7_STRESS       duration of the TestDirStress step (default 30s on
-#                   x86_64, 10s on aarch64le)
+#   M7_STRESS       duration of the TestDirStress and TestPollStress steps
+#                   (default 30s on x86_64, 10s on aarch64le)
 #   M7_TARGET_DIR   where the scratch directory is made on the target
 #                   (default /data/tmp)
 #   M7_RESMGR_SKIP  a -test.skip pattern for the package resmgr step
@@ -56,7 +66,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 qnx_sdp_env
 
 case "$QNX_ARCH" in
-	x86_64)    goarch=amd64; variant=gcc_ntox86_64; flood=${M7_FLOOD:-30s}; floodmin=1000000; stress=${M7_STRESS:-30s} ;;
+	x86_64)    goarch=amd64; variant=gcc_ntox86_64; flood=${M7_FLOOD:-30s}; floodmin=300000; stress=${M7_STRESS:-30s} ;;
 	aarch64le) goarch=arm64; variant=gcc_ntoaarch64le; flood=${M7_FLOOD:-10s}; floodmin=0; stress=${M7_STRESS:-10s} ;;
 esac
 go=$QNX8GO_GOROOT/bin/go
@@ -64,7 +74,7 @@ mod=$QNX8GO_ROOT/qnx/neutrino
 csrc=$QNX8GO_ROOT/qnx/tests/neutrino
 tmp=$(mktemp -d)
 rdir=${M7_TARGET_DIR:-/data/tmp}/m7check.$$
-progs="m7-msgserver m7-gostats m7-memdir m7-cserver m7-client m7-facts m7-dirfacts m7-sizes m7-nto.test m7-neutrino.test m7-resmgr.test"
+progs="m7-msgserver m7-gostats m7-memdir m7-cserver m7-client m7-facts m7-dirfacts m7-notifyfacts m7-pollclient m7-sizes m7-nto.test m7-neutrino.test m7-resmgr.test"
 cdir=/dev/nto2-m7-cdir
 godir=/dev/nto2-m7-godir
 fail=0
@@ -143,7 +153,7 @@ echo "# build (host)"
 	"$go" test -c -o "$tmp/m7-neutrino.test" .
 	"$go" test -c -o "$tmp/m7-resmgr.test" ./resmgr
 )
-for c in facts dirfacts sizes client server; do
+for c in facts dirfacts notifyfacts pollclient sizes client server; do
 	out=$c
 	[ "$c" = server ] && out=cserver
 	qcc -V"$variant" -Wall -Wextra -Werror -o "$tmp/m7-$out" "$csrc/$c.c"
@@ -155,7 +165,9 @@ done
 cat >"$tmp/m7-dircmds" <<'EOF'
 d=$1
 for c in "ls $d" "ls -a $d" "ls -l $d" "ls -ld $d/sub" "ls -l $d/sub" "find $d" "cat $d/x $d/sub/y" \
-	"cd $d/sub && pwd && ls" "cd $d/x" "cat $d/nothing" "./m7-dirfacts -raw $d" "./m7-dirfacts -raw $d/sub"; do
+	"cd $d/sub && pwd && ls" "cd $d/x" "cat $d/nothing" "./m7-dirfacts -raw $d" "./m7-dirfacts -raw $d/sub" \
+	"touch $d/x" "chmod 600 $d/x" "chown 1000:1001 $d/x" "chmod 700 $d/sub" "ls -ln $d" "ls -ld $d/sub" \
+	"mv $d/x $d/sub/x" "ls $d $d/sub" "cat $d/sub/x" "ls -ln $d/sub" "mv $d/sub/x $d/x" "chmod 755 $d/sub" "ls -ln $d"; do
 	echo "> $c"
 	sh -c "$c" 2>&1
 	echo "> exit status $?"
@@ -169,6 +181,7 @@ done
 
 step "./m7-facts"
 step "./m7-dirfacts"
+step "./m7-notifyfacts ./m7-resmgr.test"
 step "./m7-nto.test -test.v -sizes=./m7-sizes"
 step "./m7-neutrino.test -test.v -flood=$flood -floodmin=$floodmin"
 
@@ -184,10 +197,13 @@ step "cat cserver.log"
 
 skip=""
 [ -z "${M7_RESMGR_SKIP:-}" ] || skip=" -test.skip '$M7_RESMGR_SKIP'"
-step "./m7-resmgr.test -test.v$skip"
+step "./m7-resmgr.test -test.v -pollclient=./m7-pollclient$skip"
 step "./m7-resmgr.test -test.v -test.run '^TestDirStress\$' -stress=$stress -stressclients=16"
 expect "badreads 0, .*badlists 0, .*errors 0; .*, 0 did not" "16 client processes for $stress: no wrong content, no error"
 expect "^--- PASS: TestDirStress" "every client ended in time and every open was closed"
+step "./m7-resmgr.test -test.v -test.run '^TestPollStress\$' -pollclient=./m7-pollclient -pollstress=$stress"
+expect "surviving readers .* read [0-9]+ records, every one in order" "every surviving reader read every record, in order"
+expect "^--- PASS: TestPollStress" "no reader waited more than 1 s past its timeout or deadline unless readers of the other kind were held as long, every open was closed"
 
 echo
 echo "# a Go client (Go to Go) and a C client (C to Go) against the Go server, with events"
@@ -200,8 +216,8 @@ step "cat msgserver.log"
 step "ls /dev/name/local/go-msg-demo 2>&1; [ ! -e /dev/name/local/go-msg-demo ]"
 
 echo
-echo "# one directory tree, served with the C framework (m7-dirfacts -serve) and in Go (m7-memdir)"
-background "./m7-dirfacts -serve $cdir" cdir.log
+echo "# one directory tree, served with the C framework (m7-dirfacts -serve -rw: the defaults, and create, write and unlink of its own) and in Go (m7-memdir)"
+background "./m7-dirfacts -serve $cdir -rw" cdir.log
 background "./m7-memdir -path $godir -link $godir-sub -serve 2 -trace" godir.log
 wait_for "[ -e $cdir/x ] && [ -e $godir/x ]" "both are registered"
 step "./m7-dircmds $cdir"

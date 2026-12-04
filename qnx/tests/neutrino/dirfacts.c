@@ -34,8 +34,12 @@
  *                         readdir, rewinddir, unlink, ...) against it and prints
  *                         the messages each sent and what it got; then the
  *                         same C calls against QNX's own servers
- *   dirfacts -serve PATH  serves the tree at PATH until SIGTERM or SIGINT,
- *                         logging every message
+ *   dirfacts -serve PATH [-rw]
+ *                         serves the tree at PATH until SIGTERM or SIGINT,
+ *                         logging every message; with -rw it also creates
+ *                         files (open with O_CREAT), writes and unlinks them,
+ *                         as a C server that allows that does (the defaults
+ *                         answer ENOSYS)
  *   dirfacts -raw PATH    prints the directory records of PATH as
  *                         _readx(_IO_XTYPE_READDIR) returns them, byte for
  *                         byte, then the stat of PATH and of every entry
@@ -67,17 +71,21 @@
 
 struct node {
 	iofunc_attr_t attr; /* first: the framework's attr is the node */
-	const char *name;
-	const char *data;
+	char name[64];
+	char *data; /* a file's contents, len bytes */
+	size_t len;
 	struct node *parent;
-	struct node *kids[4];
+	struct node *kids[8];
 	int nkids;
 };
 
 static struct node root, nx, nsub, ny;
+static struct node pool[32]; /* the nodes -rw creates */
+static int npool;
 static resmgr_connect_funcs_t cfuncs, cdefault;
 static resmgr_io_funcs_t iofuncs, iodefault;
 static int quiet; /* do not log messages */
+static int rw;    /* -serve -rw: create, write and unlink files, as a C server would */
 static pthread_mutex_t logmu = PTHREAD_MUTEX_INITIALIZER;
 
 static void logf_(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
@@ -247,11 +255,42 @@ static struct node *lookup(const char *path, int *err) {
 	return n;
 }
 
+static void mknode(struct node *n, struct node *parent, const char *name, mode_t mode, const char *data, ino_t ino);
+
+/* parent finds the directory of path and the last component's name. */
+static struct node *parent(const char *path, const char **name, int *err) {
+	char dir[256];
+	const char *slash = strrchr(path, '/');
+	*name = slash ? slash + 1 : path;
+	snprintf(dir, sizeof dir, "%.*s", slash ? (int)(slash - path) : 0, path);
+	struct node *d = lookup(dir, err);
+	if (d && !S_ISDIR(d->attr.mode)) {
+		*err = ENOTDIR;
+		return NULL;
+	}
+	return d;
+}
+
 static int c_open(resmgr_context_t *ctp, io_open_t *msg, RESMGR_HANDLE_T *handle, void *extra) {
 	int err;
 	(void)handle;
 	struct node *n = lookup(msg->connect.path, &err);
+	if (!n && err == ENOENT && rw && (msg->connect.ioflag & O_CREAT)) {
+		/* create the file, as a C server that allows it does */
+		const char *name;
+		struct node *d = parent(msg->connect.path, &name, &err);
+		if (d && (npool == (int)(sizeof pool / sizeof pool[0]) || d->nkids == (int)(sizeof d->kids / sizeof d->kids[0])))
+			d = NULL, err = ENOSPC;
+		if (d) {
+			n = &pool[npool++];
+			mknode(n, d, name, S_IFREG | (msg->connect.mode & 07777), "", (ino_t)(100 + npool));
+		}
+	}
 	int r = n ? iofunc_open_default(ctp, msg, &n->attr, extra) : err;
+	if (r == EOK && n && S_ISREG(n->attr.mode) && (msg->connect.ioflag & O_TRUNC) && (msg->connect.ioflag & _IO_FLAG_WR)) {
+		n->len = 0;
+		n->attr.nbytes = 0;
+	}
 	logret("open", r);
 	return r;
 }
@@ -264,8 +303,30 @@ static int c_open(resmgr_context_t *ctp, io_open_t *msg, RESMGR_HANDLE_T *handle
 		logret(#fn, r);                                                                 \
 		return r;                                                                       \
 	}
-CWRAP(unlink, io_unlink_t, void)
 CWRAP(rename, io_rename_t, io_rename_extra_t)
+
+/* unlink: the framework's default (none: ENOSYS), or with -rw the removal
+ * of a file. */
+static int c_unlink(resmgr_context_t *ctp, io_unlink_t *msg, RESMGR_HANDLE_T *handle, void *x) {
+	int r;
+	if (!rw) {
+		r = cdefault.unlink ? cdefault.unlink(ctp, msg, handle, x) : ENOSYS;
+	} else {
+		int err;
+		const char *name;
+		struct node *d = parent(msg->connect.path, &name, &err);
+		struct node *n = lookup(msg->connect.path, &err);
+		r = err;
+		if (d && n && n != &root) {
+			r = S_ISDIR(n->attr.mode) ? EPERM : EOK;
+			for (int i = 0; r == EOK && i < d->nkids; i++)
+				if (d->kids[i] == n)
+					d->kids[i] = d->kids[--d->nkids];
+		}
+	}
+	logret("unlink", r);
+	return r;
+}
 CWRAP(mknod, io_mknod_t, void)
 CWRAP(readlink, io_readlink_t, void)
 CWRAP(link, io_link_t, io_link_extra_t)
@@ -327,7 +388,7 @@ static int c_read(resmgr_context_t *ctp, io_read_t *msg, RESMGR_OCB_T *vocb) {
 		logret("read", ENOSYS);
 		return ENOSYS;
 	}
-	size_t len = strlen(n->data);
+	size_t len = n->len;
 	size_t off = ocb->offset < (off_t)len ? (size_t)ocb->offset : len;
 	size_t k = len - off < msg->i.nbytes ? len - off : msg->i.nbytes;
 	ocb->offset += (off_t)k;
@@ -343,8 +404,38 @@ static int c_read(resmgr_context_t *ctp, io_read_t *msg, RESMGR_OCB_T *vocb) {
 		logret(#fn, r);                                                     \
 		return r;                                                           \
 	}
-IOWRAP(write, io_write_t)
 IOWRAP(stat, io_stat_t)
+
+/* write: the framework's default, or with -rw the contents of the file
+ * written at the offset. */
+static int io_write(resmgr_context_t *ctp, io_write_t *msg, RESMGR_OCB_T *vocb) {
+	iofunc_ocb_t *ocb = vocb;
+	int nonblock, r;
+	struct node *n = (struct node *)ocb->attr;
+	if (!rw || !S_ISREG(n->attr.mode)) {
+		r = iodefault.write ? iodefault.write(ctp, msg, ocb) : ENOSYS;
+		logret("write", r);
+		return r;
+	}
+	if ((r = iofunc_write_verify(ctp, msg, ocb, &nonblock)) != EOK)
+		return r;
+	size_t k = msg->i.nbytes, off = (size_t)ocb->offset;
+	if (off + k > n->len) {
+		char *b = realloc(n->data, off + k);
+		if (!b)
+			return ENOSPC;
+		memset(b + n->len, 0, off + k - n->len);
+		n->data = b;
+		n->len = off + k;
+	}
+	resmgr_msgread(ctp, n->data + off, k, sizeof msg->i);
+	ocb->offset += (off_t)k;
+	n->attr.nbytes = (off_t)n->len;
+	n->attr.flags |= IOFUNC_ATTR_MTIME | IOFUNC_ATTR_CTIME | IOFUNC_ATTR_DIRTY_TIME;
+	_IO_SET_WRITE_NBYTES(ctp, k);
+	logf_("     write: %zu bytes\n", k);
+	return EOK;
+}
 IOWRAP(notify, io_notify_t)
 IOWRAP(devctl, io_devctl_t)
 IOWRAP(pathconf, io_pathconf_t)
@@ -360,13 +451,14 @@ IOWRAP(utime64, io_utime_t)
 
 static void mknode(struct node *n, struct node *parent, const char *name, mode_t mode, const char *data, ino_t ino) {
 	iofunc_attr_init(&n->attr, mode, parent ? &parent->attr : NULL, NULL);
-	n->name = name;
-	n->data = data;
+	snprintf(n->name, sizeof n->name, "%s", name);
+	n->len = data ? strlen(data) : 0;
+	n->data = n->len ? strdup(data) : NULL;
 	n->parent = parent;
+	n->nkids = 0;
 	if (parent)
 		parent->kids[parent->nkids++] = n;
-	if (data)
-		n->attr.nbytes = (off_t)strlen(data);
+	n->attr.nbytes = (off_t)n->len;
 	n->attr.inode = ino;
 }
 
@@ -612,6 +704,51 @@ static void calls(const char *base) {
 #undef CALL
 }
 
+static void showstat(const char *what, const char *path) {
+	struct stat st;
+	msleep(50);
+	if (stat(path, &st) == -1) {
+		logf_("  %-36s stat: %s\n", what, strerror(errno));
+		return;
+	}
+	logf_("  %-36s mode %#o uid %d gid %d atime %lld mtime %lld ctime %lld\n", what, (unsigned)st.st_mode, (int)st.st_uid,
+		(int)st.st_gid, (long long)st.st_atime, (long long)st.st_mtime, (long long)st.st_ctime);
+}
+
+/* metadata changes the mode, owner and times of base/x and base, through
+ * the path and through a descriptor, and shows what stat reports after
+ * each call. */
+static void metadata(const char *base) {
+	char x[256];
+	snprintf(x, sizeof x, "%s/x", base);
+	struct utimbuf ut = { 1000000000, 1100000000 };
+	struct timespec ts[2] = { { 1200000000, 0 }, { 1300000000, 0 } };
+	int fd;
+	showstat("x as it is:", x);
+	logf_("  chmod(x, 0600) -> %s\n", errname(chmod(x, 0600) == -1 ? errno : 0));
+	showstat("x after chmod:", x);
+	logf_("  chown(x, 1000, 1001) -> %s\n", errname(chown(x, 1000, 1001) == -1 ? errno : 0));
+	showstat("x after chown:", x);
+	logf_("  utime(x, atime 1000000000, mtime 1100000000) -> %s\n", errname(utime(x, &ut) == -1 ? errno : 0));
+	showstat("x after utime:", x);
+	logf_("  utime(x, NULL) -> %s\n", errname(utime(x, NULL) == -1 ? errno : 0));
+	showstat("x after utime(NULL):", x);
+	logf_("  utimensat(x, 1200000000, 1300000000) -> %s\n", errname(utimensat(AT_FDCWD, x, ts, 0) == -1 ? errno : 0));
+	showstat("x after utimensat:", x);
+	fd = open(x, O_RDONLY);
+	logf_("  fchmod(open x, 0640) -> %s\n", errname(fchmod(fd, 0640) == -1 ? errno : 0));
+	logf_("  fchown(open x, 0, 0) -> %s\n", errname(fchown(fd, 0, 0) == -1 ? errno : 0));
+	logf_("  futimens(open x, 1200000000, 1300000000) -> %s\n", errname(futimens(fd, ts) == -1 ? errno : 0));
+	close(fd);
+	showstat("x after fchmod, fchown, futimens:", x);
+	showstat("the directory as it is:", base);
+	logf_("  chmod(directory, 0700) -> %s\n", errname(chmod(base, 0700) == -1 ? errno : 0));
+	showstat("the directory after chmod:", base);
+	chmod(base, 0755);
+	chmod(x, 0644);
+	chown(x, 0, 0);
+}
+
 static int facts(void) {
 	snprintf(dir, sizeof dir, "/dev/nto2-dirfacts-%d", getpid());
 	if (attach(dir) == -1) {
@@ -665,6 +802,9 @@ static int facts(void) {
 	msleep(100);
 	logf_("  readdir returned %d entries, after rewinddir %d\n", n1, n2);
 
+	printf("\n# what the framework's defaults do with chmod, chown and the times: stat after each call\n");
+	metadata(dir);
+
 	/* QNX's own servers: a qnx6 directory and procnto's /dev/shmem */
 	quiet = 1;
 	char q6[600], cwd[512];
@@ -706,7 +846,8 @@ int main(int argc, char **argv) {
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	if (argc == 3 && strcmp(argv[1], "-raw") == 0)
 		return raw(argv[2]);
-	if (argc == 3 && strcmp(argv[1], "-serve") == 0) {
+	if ((argc == 3 || (argc == 4 && strcmp(argv[3], "-rw") == 0)) && strcmp(argv[1], "-serve") == 0) {
+		rw = argc == 4;
 		if (attach(argv[2]) == -1) {
 			printf("resmgr_attach %s: %s\n", argv[2], strerror(errno));
 			return 1;
@@ -730,7 +871,7 @@ int main(int argc, char **argv) {
 		return 0;
 	}
 	if (argc != 1) {
-		fprintf(stderr, "usage: dirfacts [-serve PATH | -raw PATH]\n");
+		fprintf(stderr, "usage: dirfacts [-serve PATH [-rw] | -raw PATH]\n");
 		return 2;
 	}
 	return facts();

@@ -27,6 +27,7 @@
 #include <sys/neutrino.h>
 #include <sys/stat.h>
 #include <sys/uio.h>
+#include <utime.h>
 
 #ifdef LAYOUT_ASM
 #define SIZE(t) __asm__ volatile("/* layout: size " #t " %c0 */" ::"n"(sizeof(t)))
@@ -173,5 +174,55 @@ int main(void) {
 	OFF(struct dirent, d_reclen);
 	OFF(struct dirent, d_namelen);
 	OFF(struct dirent, d_name);
+
+	SIZE(struct _io_notify);
+	OFF(struct _io_notify, type);
+	OFF(struct _io_notify, action);
+	OFF(struct _io_notify, flags);
+	OFF(struct _io_notify, event);
+	OFF(struct _io_notify, mgr);
+	OFF(struct _io_notify, flags_extra_mask);
+	OFF(struct _io_notify, flags_exten);
+	OFF(struct _io_notify, nfds);
+	OFF(struct _io_notify, fd_first);
+	OFF(struct _io_notify, nfds_ready);
+	OFF(struct _io_notify, timo);
+
+	SIZE(struct _io_notify_reply);
+	OFF(struct _io_notify_reply, zero);
+	OFF(struct _io_notify_reply, flags);
+	OFF(struct _io_notify_reply, flags2);
+	OFF(struct _io_notify_reply, event);
+	OFF(struct _io_notify_reply, mgr);
+	OFF(struct _io_notify_reply, timo);
+
+	SIZE(struct _io_devctl_reply);
+	OFF(struct _io_devctl_reply, ret_val);
+	OFF(struct _io_devctl_reply, nbytes);
+
+	SIZE(struct _io_chmod);
+	OFF(struct _io_chmod, type);
+	OFF(struct _io_chmod, mode);
+
+	SIZE(struct _io_chown);
+	OFF(struct _io_chown, type);
+	OFF(struct _io_chown, gid);
+	OFF(struct _io_chown, uid);
+
+	SIZE(struct __utimbuf32);
+	OFF(struct __utimbuf32, _actime);
+	OFF(struct __utimbuf32, _modtime);
+
+	SIZE(struct _io_utime);
+	OFF(struct _io_utime, type);
+	OFF(struct _io_utime, cur_flag);
+	OFF(struct _io_utime, times);
+
+	SIZE(struct _io_utime64);
+	OFF(struct _io_utime64, type);
+	OFF(struct _io_utime64, atime_s);
+	OFF(struct _io_utime64, atime_ns);
+	OFF(struct _io_utime64, mtime_s);
+	OFF(struct _io_utime64, mtime_ns);
 	return 0;
 }

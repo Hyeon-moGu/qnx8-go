@@ -14,7 +14,8 @@
 // (the tree that qnx/tests/neutrino/dirfacts.c serves with the C
 // resource-manager framework, so that the two can be compared). The
 // target's own programs work on it: ls, ls -l, cd, cat, find, stat, and
-// also echo > NEW (create), rm, mkdir, rmdir and mv within a directory.
+// also echo > NEW (create), rm, mkdir, rmdir, mv, touch, chmod and
+// chown, which it keeps.
 // Each open of a file reads the contents as they were when it was opened,
 // and the contents written through an open replace the file's when it is
 // closed.
@@ -50,12 +51,13 @@ type tree struct {
 }
 
 type node struct {
-	dir   bool
-	perm  os.FileMode
-	data  []byte
-	kids  []*node // in the order of creation, as a C server keeps them
-	name  string
-	mtime time.Time
+	dir      bool
+	perm     os.FileMode
+	uid, gid int
+	data     []byte
+	kids     []*node // in the order of creation, as a C server keeps them
+	name     string
+	mtime    time.Time
 }
 
 // handler serves one node; for a directory it is a resmgr.DirHandler.
@@ -74,7 +76,7 @@ func (t *tree) handler(n *node) resmgr.Handler {
 func (h handler) Stat(ctx context.Context) (resmgr.Info, error) {
 	h.t.mu.Lock()
 	defer h.t.mu.Unlock()
-	info := resmgr.Info{Mode: h.n.perm, Size: int64(len(h.n.data)), ModTime: h.n.mtime}
+	info := resmgr.Info{Mode: h.n.perm, Size: int64(len(h.n.data)), ModTime: h.n.mtime, UID: h.n.uid, GID: h.n.gid}
 	if h.n.dir {
 		// As a file system counts them: "." and the entry in the parent,
 		// and the ".." of every subdirectory.
@@ -87,6 +89,28 @@ func (h handler) Stat(ctx context.Context) (resmgr.Info, error) {
 		}
 	}
 	return info, nil
+}
+
+// SetAttr keeps what chmod, chown and utime set (resmgr.AttrSetter), as
+// the C framework's defaults keep it in their attribute structure.
+func (h handler) SetAttr(ctx context.Context, a resmgr.Attr) error {
+	h.t.mu.Lock()
+	defer h.t.mu.Unlock()
+	if a.Set&resmgr.AttrMode != 0 {
+		h.n.perm = a.Mode.Perm()
+	}
+	if a.Set&resmgr.AttrOwner != 0 {
+		if a.UID != -1 {
+			h.n.uid = a.UID
+		}
+		if a.GID != -1 {
+			h.n.gid = a.GID
+		}
+	}
+	if a.Set&resmgr.AttrTimes != 0 && !a.Mtime.IsZero() {
+		h.n.mtime = a.Mtime
+	}
+	return nil
 }
 
 func (h handler) Open(ctx context.Context, req *resmgr.OpenRequest) (resmgr.File, error) {

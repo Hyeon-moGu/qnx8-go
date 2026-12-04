@@ -23,7 +23,9 @@ var goTypes = map[string]reflect.Type{
 	"IoClose": reflect.TypeFor[IoClose](), "IoDup": reflect.TypeFor[IoDup](), "IoDevctl": reflect.TypeFor[IoDevctl](),
 	"IoLseek": reflect.TypeFor[IoLseek](), "XtypeOffset": reflect.TypeFor[XtypeOffset](), "Stat": reflect.TypeFor[Stat](),
 	"Stat64_2008": reflect.TypeFor[Stat64_2008](), "Sigevent": reflect.TypeFor[Sigevent](), "Iovec": reflect.TypeFor[Iovec](),
-	"Dirent": reflect.TypeFor[Dirent](),
+	"Dirent": reflect.TypeFor[Dirent](), "IoNotify": reflect.TypeFor[IoNotify](), "IoNotifyReply": reflect.TypeFor[IoNotifyReply](),
+	"IoDevctlReply": reflect.TypeFor[IoDevctlReply](), "IoChmod": reflect.TypeFor[IoChmod](), "IoChown": reflect.TypeFor[IoChown](),
+	"Utimbuf32": reflect.TypeFor[Utimbuf32](), "IoUtime": reflect.TypeFor[IoUtime](), "IoUtime64": reflect.TypeFor[IoUtime64](),
 }
 
 // reflectLayout is goLayout for the types compiled into this program.

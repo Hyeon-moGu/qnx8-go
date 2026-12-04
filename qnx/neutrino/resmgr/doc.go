@@ -79,13 +79,35 @@
 // framework's server in dirfacts.c (m7-check compares them). Everything
 // not listed is answered with ENOSYS, as the C framework does without a
 // handler of its own, except _IO_DEVCTL, which gets ENOTTY (isatty asks
-// with DCMD_CHR_ISATTY), opens of names below a file, which get ENOENT,
-// and the cases the Handler interfaces document. The C framework's
-// defaults accept chmod, chown and utime (they change its attribute
-// structure); this package answers them with ENOSYS. For a connect message
-// that gets ENOSYS (chmod, unlink, rename, ...) the C library then asks the
-// next server responsible for the path, so the caller sees that server's
-// answer: chmod and rm of a path in /dev fail with ENOENT (TestOS).
+// with DCMD_CHR_ISATTY) unless it is fcntl's, opens of names below a file,
+// which get ENOENT, and the cases the Handler interfaces document. For a
+// connect message that gets ENOSYS (unlink, rename, ...) the C library
+// then asks the next server responsible for the path, so the caller sees
+// that server's answer: rm of a path in /dev fails with ENOENT (TestOS).
+//
+// # Waiting, poll and select
+//
+// A File that implements Pollable can make its readers and writers wait:
+// its Read and Write return ErrWouldBlock, and Poll reports when they
+// would not. The Server then blocks the reads and writes of descriptors
+// opened without O_NONBLOCK, answers EAGAIN to the others, answers
+// fcntl(F_GETFL) and fcntl(F_SETFL) (_IO_DEVCTL DCMD_ALL_GETFLAGS and
+// DCMD_ALL_SETFLAGS), and serves I/O notification (_IO_NOTIFY), so that a
+// C client's poll(), select() and ionotify() work on the path and package
+// os registers it with the Go runtime's poller, which gives read deadlines
+// and blocks goroutines without blocking threads. The messages are those
+// that qnx/tests/neutrino/notifyfacts.c records against the C framework's
+// iofunc_notify; see Pollable. A File that is not Pollable gets ENOSYS for
+// _IO_NOTIFY, as /dev/null does, and package os then uses blocking I/O.
+//
+// # Attributes
+//
+// chmod, chown, utime and touch, through a path or a descriptor
+// (_IO_CHMOD, _IO_CHOWN, _IO_UTIME, _IO_UTIME64, alone or combined with a
+// connect message), are accepted, as by the C framework's defaults, so
+// that the programs that make them in passing (touch, cp -p, mv between
+// directories) work. A Handler that keeps them implements AttrSetter;
+// otherwise they change nothing that stat reports.
 //
 // # Concurrency
 //
@@ -94,7 +116,9 @@
 // methods may therefore be called concurrently. Requests on the same open
 // file (one File, shared by all descriptors that dup created from it) are
 // handled one at a time, so a File needs no locking of its own and the
-// file offset advances atomically; requests from one client thread are
+// file offset advances atomically (a read or write of a Pollable file lets
+// the others through while it waits, and fcntl's flags are answered at
+// once); requests from one client thread are
 // handled in the order it sends them, since it waits for each reply.
 // Nothing else is ordered (TestServeConcurrent). File.Close is called
 // once, after the last descriptor referring to the open is closed or its

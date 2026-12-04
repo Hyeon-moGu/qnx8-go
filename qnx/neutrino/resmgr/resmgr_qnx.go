@@ -14,6 +14,7 @@ import (
 	"io"
 	"os"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unsafe"
@@ -204,15 +205,27 @@ type openFile struct {
 	h   Handler // the path's Handler, for fstat and SEEK_END
 	ino uint64  // the inode the Server derives for the path
 
+	// The O_ flags of the open; fcntl may change O_NONBLOCK and O_APPEND.
+	// Not under mu: fcntl is answered while a request waits.
+	flags atomic.Int32
+
 	mu     sync.Mutex // serializes the requests on it; protects the fields below
 	f      File       // nil for a directory whose Open returned nil
 	dir    *dirList   // the listing state of an open directory, else nil
 	read   bool
 	write  bool
-	flags  int
 	offset int64
 	closed bool
 	refs   int // bindings that refer to it; protected by Server.mu
+
+	// For a Pollable f (poll_qnx.go): done is closed when the file is
+	// closed, kick wakes its watcher; both are set before the file is
+	// bound and not changed. armMu protects arms and watching.
+	done     chan struct{}
+	kick     chan struct{}
+	armMu    sync.Mutex
+	arms     map[armKey]arm
+	watching bool
 }
 
 // maxIO bounds the buffer of a single read request.
@@ -429,15 +442,22 @@ func (s *Server) pulse(p neutrino.Pulse) {
 		s.tracef("pulse disconnect scoid=%#x", p.SCOID)
 		s.mu.Lock()
 		var opens []*openFile
+		dropped := make(map[bindKey]*openFile)
 		for k, b := range s.binds {
 			if k.scoid == p.SCOID {
 				delete(s.binds, k)
+				dropped[k] = b.o
 				if b.o.refs--; b.o.refs == 0 {
 					opens = append(opens, b.o)
 				}
 			}
 		}
 		closed := s.closed
+		for k, o := range dropped {
+			// Its arms hold rcvids of the client: drop them while the
+			// scoid is still allocated.
+			o.disarm(k, 0)
+		}
 		if !closed {
 			// A request may still hold the file: close it on its own
 			// goroutine so that the receive loop does not wait.
@@ -486,6 +506,9 @@ func (s *Server) closeFile(o *openFile) error {
 		return nil
 	}
 	o.closed = true
+	if o.done != nil {
+		close(o.done) // ends waiting reads and writes, and the watcher
+	}
 	if o.f == nil {
 		return nil
 	}
@@ -500,6 +523,7 @@ func (s *Server) bind(key bindKey, pid int, o *openFile) {
 	s.binds[key] = binding{o, pid}
 	var drop *openFile
 	if had {
+		old.o.disarm(key, 0)
 		if old.o.refs--; old.o.refs == 0 {
 			drop = old.o
 		}
@@ -517,6 +541,7 @@ func (s *Server) unbind(key bindKey, o *openFile) {
 	last := false
 	if b, ok := s.binds[key]; ok && b.o == o {
 		delete(s.binds, key)
+		o.disarm(key, 0)
 		o.refs--
 		last = o.refs == 0
 	}
@@ -626,6 +651,7 @@ func (s *Server) dispatch(m *neutrino.Message, msg []byte) {
 		last := false
 		if ok {
 			delete(s.binds, key)
+			b.o.disarm(key, 0) // the descriptor's arms go with it, without an event
 			b.o.refs--
 			last = b.o.refs == 0
 		}
@@ -644,7 +670,8 @@ func (s *Server) dispatch(m *neutrino.Message, msg []byte) {
 			}
 			return reply{}
 		})
-	case nto.IO_READ, nto.IO_WRITE, nto.IO_STAT, nto.IO_LSEEK:
+	case nto.IO_READ, nto.IO_WRITE, nto.IO_STAT, nto.IO_LSEEK, nto.IO_NOTIFY,
+		nto.IO_CHMOD, nto.IO_CHOWN, nto.IO_UTIME, nto.IO_UTIME64:
 		s.mu.Lock()
 		b, ok := s.binds[key]
 		s.mu.Unlock()
@@ -653,12 +680,17 @@ func (s *Server) dispatch(m *neutrino.Message, msg []byte) {
 			rcvid.Error(syscall.EBADF)
 			return
 		}
-		s.ioMsg(m, msg, t, b.o)
+		switch t {
+		case nto.IO_NOTIFY:
+			s.notify(m, msg, b.o, key)
+		case nto.IO_CHMOD, nto.IO_CHOWN, nto.IO_UTIME, nto.IO_UTIME64:
+			o := b.o
+			s.setAttr(m.RcvID, msg, func(ctx context.Context) (Handler, uint64, error) { return o.h, o.ino, nil }, "")
+		default:
+			s.ioMsg(m, msg, t, b.o)
+		}
 	case nto.IO_DEVCTL:
-		var d nto.IoDevctl
-		decode(msg, &d, size(&d))
-		s.tracef("devctl dcmd=%#x: ENOTTY", uint32(d.Dcmd))
-		rcvid.Error(syscall.ENOTTY)
+		s.devctl(m, msg, key)
 	default:
 		s.tracef("message type %#x: ENOSYS", t)
 		rcvid.Error(syscall.ENOSYS)
@@ -682,7 +714,11 @@ func (s *Server) dup(m *neutrino.Message, msg []byte) {
 		return
 	}
 	var drop *openFile
-	if old, had := s.binds[dst]; had && old.o != b.o {
+	old, had := s.binds[dst]
+	if had {
+		old.o.disarm(dst, 0) // a descriptor dup'ed onto starts without arms
+	}
+	if had && old.o != b.o {
 		if old.o.refs--; old.o.refs == 0 {
 			drop = old.o
 		}
@@ -733,27 +769,40 @@ func (s *Server) ioMsg(m *neutrino.Message, msg []byte, t uint16, o *openFile) {
 		}
 		s.tracef("read nbytes=%d xtype=%d", r.Nbytes, xtype)
 		s.start(m.RcvID, func(ctx context.Context) reply {
-			o.mu.Lock()
-			defer o.mu.Unlock()
-			if o.closed {
-				return fail(syscall.EBADF)
-			}
-			if !o.read {
-				return fail(syscall.EBADF)
-			}
-			off := o.offset
-			if pread {
-				off = at
-			}
 			p := make([]byte, n)
-			got, err := o.f.Read(ctx, p, off)
-			if err != nil && err != io.EOF && got == 0 {
-				return fail(errnoOf(err))
+			for {
+				o.mu.Lock()
+				if o.closed || !o.read {
+					o.mu.Unlock()
+					return fail(syscall.EBADF)
+				}
+				// For a Pollable file, the channel is taken before the
+				// read: a change after the read closes it.
+				var ch <-chan struct{}
+				pf, pollable := o.f.(Pollable)
+				if pollable {
+					_, ch = pf.Poll()
+				}
+				off := o.offset
+				if pread {
+					off = at
+				}
+				got, err := o.f.Read(ctx, p, off)
+				if pollable && got == 0 && errors.Is(err, syscall.EAGAIN) {
+					if e := o.waitLocked(ctx, ch); e != 0 {
+						return fail(e)
+					}
+					continue
+				}
+				defer o.mu.Unlock()
+				if err != nil && err != io.EOF && got == 0 {
+					return fail(errnoOf(err))
+				}
+				if !pread {
+					o.offset += int64(got)
+				}
+				return reply{status: got, data: p[:got]}
 			}
-			if !pread {
-				o.offset += int64(got)
-			}
-			return reply{status: got, data: p[:got]}
 		})
 	case nto.IO_WRITE:
 		var w nto.IoWrite
@@ -786,11 +835,6 @@ func (s *Server) ioMsg(m *neutrino.Message, msg []byte, t uint16, o *openFile) {
 		s.tracef("write nbytes=%d xtype=%d", w.Nbytes, xtype)
 		rcvid := m.RcvID
 		s.start(rcvid, func(ctx context.Context) reply {
-			o.mu.Lock()
-			defer o.mu.Unlock()
-			if o.closed || !o.write {
-				return fail(syscall.EBADF)
-			}
 			// The data follows the header in the client's message;
 			// MsgRead copies it from there whatever part of it fitted in
 			// the receive buffer.
@@ -798,18 +842,37 @@ func (s *Server) ioMsg(m *neutrino.Message, msg []byte, t uint16, o *openFile) {
 			if got, err := rcvid.Read(p, dataAt); err != nil || got != n {
 				return fail(syscall.EFAULT)
 			}
-			off := o.offset
-			if pwrite {
-				off = at
+			for {
+				o.mu.Lock()
+				if o.closed || !o.write {
+					o.mu.Unlock()
+					return fail(syscall.EBADF)
+				}
+				var ch <-chan struct{}
+				pf, pollable := o.f.(Pollable)
+				if pollable {
+					_, ch = pf.Poll()
+				}
+				off := o.offset
+				if pwrite {
+					off = at
+				}
+				wrote, err := o.f.Write(ctx, p, off)
+				if pollable && wrote == 0 && n > 0 && errors.Is(err, syscall.EAGAIN) {
+					if e := o.waitLocked(ctx, ch); e != 0 {
+						return fail(e)
+					}
+					continue
+				}
+				defer o.mu.Unlock()
+				if err != nil && wrote == 0 {
+					return fail(errnoOf(err))
+				}
+				if !pwrite {
+					o.offset += int64(wrote)
+				}
+				return reply{status: wrote}
 			}
-			wrote, err := o.f.Write(ctx, p, off)
-			if err != nil && wrote == 0 {
-				return fail(errnoOf(err))
-			}
-			if !pwrite {
-				o.offset += int64(wrote)
-			}
-			return reply{status: wrote}
 		})
 	case nto.IO_STAT:
 		var st nto.IoStat

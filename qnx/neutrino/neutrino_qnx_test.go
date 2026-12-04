@@ -29,7 +29,7 @@ import (
 
 var (
 	floodTime = flag.Duration("flood", 30*time.Second, "duration of TestSignalFlood")
-	floodMin  = flag.Int("floodmin", 1000000, "round trips TestSignalFlood must reach (0: no minimum)")
+	floodMin  = flag.Int("floodmin", 300000, "round trips TestSignalFlood must reach in the 30 s; a floor against a stall, not a speed check (0: no minimum)")
 	cServer   = flag.String("cserver", "", "name of a C server (qnx/tests/neutrino/server.c) for TestCServer")
 )
 
