@@ -1,14 +1,33 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
-Date: Thu, 26 Nov 2026 07:57:13 +0900
-Subject: [PATCH 01/68] all: add GOOS=qnx (QNX OS 8.0)
+Date: Tue, 1 Dec 2026 12:01:00 +0000
+Subject: [PATCH 01/12] all: add GOOS=qnx (QNX OS 8.0)
 
-Register qnx as a known and Unix GOOS, add qnx/amd64 to the list of
-ports (cgo not yet supported), regenerate internal/goos and
-internal/platform, and add the qnx head type to objabi.
+Register qnx, for QNX OS 8.0 (SDP 8.0), as a known and Unix GOOS with
+the ports qnx/amd64 and qnx/arm64, both without cgo. internal/goos and
+internal/platform are regenerated, and objabi gets the qnx head type.
+
+As on AIX and OpenBSD, qnx gets a larger stack guard
+(stackGuardMultiplier; the runtime's StackGuardMultiplier in
+internal/runtime/sys follows with the runtime port): package syscall's
+libc wrappers are nosplit chains through entersyscall and libcCall.
+Whether QNX needs the full doubling was not measured.
+
+cmd/dist takes the host architecture from "uname -m" when GOHOSTARCH is
+not set. On QNX that names the board, not the processor: "x86pc" on the
+x86_64 target and "QEMU_virt" on the aarch64le target, where "uname -p"
+prints "x86_64" and "aarch64le" (QNX OS 8.0, both QEMU targets of
+qnx8-go). With "uname -m", "go tool dist" on qnx/arm64 stops with
+
+	go tool dist: unknown architecture: QEMU_virt
+
+and the tests that run it on the target fail (internal/platform
+TestGenerated, crypto TestPureGoTag); on qnx/amd64 "x86pc" matches the
+rule for names containing "86" and the host is taken for 386. cmd/dist
+therefore uses "uname -p" on qnx.
 
 diff --git a/src/cmd/dist/build.go b/src/cmd/dist/build.go
-index 78d55bec..50546be8 100644
+index 78d55bec55..9d0732985d 100644
 --- a/src/cmd/dist/build.go
 +++ b/src/cmd/dist/build.go
 @@ -102,6 +102,7 @@ var okgoos = []string{
@@ -27,16 +46,34 @@ index 78d55bec..50546be8 100644
  	"solaris":   true,
  }
  
-@@ -1827,6 +1829,7 @@ var cgoEnabled = map[string]bool{
+@@ -1827,6 +1829,8 @@ var cgoEnabled = map[string]bool{
  	"plan9/386":       false,
  	"plan9/amd64":     false,
  	"plan9/arm":       false,
 +	"qnx/amd64":       false,
++	"qnx/arm64":       false,
  	"solaris/amd64":   true,
  	"windows/386":     true,
  	"windows/amd64":   true,
+diff --git a/src/cmd/dist/main.go b/src/cmd/dist/main.go
+index 8d316e1d1c..7028ad8174 100644
+--- a/src/cmd/dist/main.go
++++ b/src/cmd/dist/main.go
+@@ -86,6 +86,12 @@ func main() {
+ 		// Default Unix system.
+ 		out := run("", CheckExit, "uname", "-m")
+ 		outAll := run("", CheckExit, "uname", "-a")
++		if gohostos == "qnx" {
++			// On QNX uname -m names the board ("x86pc", "QEMU_virt");
++			// the processor is what uname -p prints ("x86_64",
++			// "aarch64le").
++			out = run("", CheckExit, "uname", "-p")
++		}
+ 		switch {
+ 		case strings.Contains(outAll, "RELEASE_ARM64"):
+ 			// MacOS prints
 diff --git a/src/cmd/internal/objabi/head.go b/src/cmd/internal/objabi/head.go
-index 3109b5cb..22a616bc 100644
+index 3109b5cb23..22a616bca1 100644
 --- a/src/cmd/internal/objabi/head.go
 +++ b/src/cmd/internal/objabi/head.go
 @@ -49,6 +49,7 @@ const (
@@ -65,8 +102,24 @@ index 3109b5cb..22a616bc 100644
  	case Hsolaris:
  		return "solaris"
  	case Hwasip1:
+diff --git a/src/cmd/internal/objabi/stack.go b/src/cmd/internal/objabi/stack.go
+index 6a1edd46c8..231101181a 100644
+--- a/src/cmd/internal/objabi/stack.go
++++ b/src/cmd/internal/objabi/stack.go
+@@ -20,8 +20,9 @@ func StackNosplit(race bool) int {
+ func stackGuardMultiplier(race bool) int {
+ 	// This arithmetic must match that in internal/runtime/sys/consts.go:StackGuardMultiplier.
+ 	n := 1
+-	// On AIX and OpenBSD, a larger stack is needed for syscalls.
+-	if buildcfg.GOOS == "aix" || buildcfg.GOOS == "openbsd" {
++	// On AIX, OpenBSD and QNX, a larger stack is needed for syscalls
++	// (see internal/runtime/sys/consts.go).
++	if buildcfg.GOOS == "aix" || buildcfg.GOOS == "openbsd" || buildcfg.GOOS == "qnx" {
+ 		n += 1
+ 	}
+ 	// The race build also needs more stack.
 diff --git a/src/internal/goos/zgoos_aix.go b/src/internal/goos/zgoos_aix.go
-index 24e05c93..7a226882 100644
+index 24e05c933e..7a22688282 100644
 --- a/src/internal/goos/zgoos_aix.go
 +++ b/src/internal/goos/zgoos_aix.go
 @@ -20,6 +20,7 @@ const IsNacl = 0
@@ -78,7 +131,7 @@ index 24e05c93..7a226882 100644
  const IsWasip1 = 0
  const IsWindows = 0
 diff --git a/src/internal/goos/zgoos_android.go b/src/internal/goos/zgoos_android.go
-index 3c4a3185..f2e39ade 100644
+index 3c4a318590..f2e39ade5d 100644
 --- a/src/internal/goos/zgoos_android.go
 +++ b/src/internal/goos/zgoos_android.go
 @@ -20,6 +20,7 @@ const IsNacl = 0
@@ -90,7 +143,7 @@ index 3c4a3185..f2e39ade 100644
  const IsWasip1 = 0
  const IsWindows = 0
 diff --git a/src/internal/goos/zgoos_darwin.go b/src/internal/goos/zgoos_darwin.go
-index 10b14998..22bed031 100644
+index 10b1499895..22bed031d6 100644
 --- a/src/internal/goos/zgoos_darwin.go
 +++ b/src/internal/goos/zgoos_darwin.go
 @@ -20,6 +20,7 @@ const IsNacl = 0
@@ -102,7 +155,7 @@ index 10b14998..22bed031 100644
  const IsWasip1 = 0
  const IsWindows = 0
 diff --git a/src/internal/goos/zgoos_dragonfly.go b/src/internal/goos/zgoos_dragonfly.go
-index b92d1269..73d1aaea 100644
+index b92d1269f1..73d1aaeaed 100644
 --- a/src/internal/goos/zgoos_dragonfly.go
 +++ b/src/internal/goos/zgoos_dragonfly.go
 @@ -20,6 +20,7 @@ const IsNacl = 0
@@ -114,7 +167,7 @@ index b92d1269..73d1aaea 100644
  const IsWasip1 = 0
  const IsWindows = 0
 diff --git a/src/internal/goos/zgoos_freebsd.go b/src/internal/goos/zgoos_freebsd.go
-index f547591a..10d5903b 100644
+index f547591ab1..10d5903b52 100644
 --- a/src/internal/goos/zgoos_freebsd.go
 +++ b/src/internal/goos/zgoos_freebsd.go
 @@ -20,6 +20,7 @@ const IsNacl = 0
@@ -126,7 +179,7 @@ index f547591a..10d5903b 100644
  const IsWasip1 = 0
  const IsWindows = 0
 diff --git a/src/internal/goos/zgoos_hurd.go b/src/internal/goos/zgoos_hurd.go
-index 1189d65d..7775364c 100644
+index 1189d65d74..7775364cd4 100644
 --- a/src/internal/goos/zgoos_hurd.go
 +++ b/src/internal/goos/zgoos_hurd.go
 @@ -20,6 +20,7 @@ const IsNacl = 0
@@ -138,7 +191,7 @@ index 1189d65d..7775364c 100644
  const IsWasip1 = 0
  const IsWindows = 0
 diff --git a/src/internal/goos/zgoos_illumos.go b/src/internal/goos/zgoos_illumos.go
-index 4f025408..fbb73d60 100644
+index 4f0254081c..fbb73d60de 100644
 --- a/src/internal/goos/zgoos_illumos.go
 +++ b/src/internal/goos/zgoos_illumos.go
 @@ -20,6 +20,7 @@ const IsNacl = 0
@@ -150,7 +203,7 @@ index 4f025408..fbb73d60 100644
  const IsWasip1 = 0
  const IsWindows = 0
 diff --git a/src/internal/goos/zgoos_ios.go b/src/internal/goos/zgoos_ios.go
-index 02f3586f..337deb3b 100644
+index 02f3586fa4..337deb3bde 100644
 --- a/src/internal/goos/zgoos_ios.go
 +++ b/src/internal/goos/zgoos_ios.go
 @@ -20,6 +20,7 @@ const IsNacl = 0
@@ -162,7 +215,7 @@ index 02f3586f..337deb3b 100644
  const IsWasip1 = 0
  const IsWindows = 0
 diff --git a/src/internal/goos/zgoos_js.go b/src/internal/goos/zgoos_js.go
-index 48187418..62145b0b 100644
+index 4818741891..62145b0b05 100644
 --- a/src/internal/goos/zgoos_js.go
 +++ b/src/internal/goos/zgoos_js.go
 @@ -20,6 +20,7 @@ const IsNacl = 0
@@ -174,7 +227,7 @@ index 48187418..62145b0b 100644
  const IsWasip1 = 0
  const IsWindows = 0
 diff --git a/src/internal/goos/zgoos_linux.go b/src/internal/goos/zgoos_linux.go
-index 6f4d4e07..14ee88ec 100644
+index 6f4d4e0753..14ee88ecaf 100644
 --- a/src/internal/goos/zgoos_linux.go
 +++ b/src/internal/goos/zgoos_linux.go
 @@ -20,6 +20,7 @@ const IsNacl = 0
@@ -186,7 +239,7 @@ index 6f4d4e07..14ee88ec 100644
  const IsWasip1 = 0
  const IsWindows = 0
 diff --git a/src/internal/goos/zgoos_netbsd.go b/src/internal/goos/zgoos_netbsd.go
-index 948603df..de00ae53 100644
+index 948603df0d..de00ae53cc 100644
 --- a/src/internal/goos/zgoos_netbsd.go
 +++ b/src/internal/goos/zgoos_netbsd.go
 @@ -20,6 +20,7 @@ const IsNacl = 0
@@ -198,7 +251,7 @@ index 948603df..de00ae53 100644
  const IsWasip1 = 0
  const IsWindows = 0
 diff --git a/src/internal/goos/zgoos_openbsd.go b/src/internal/goos/zgoos_openbsd.go
-index f4b20145..5be96761 100644
+index f4b201457b..5be96761e2 100644
 --- a/src/internal/goos/zgoos_openbsd.go
 +++ b/src/internal/goos/zgoos_openbsd.go
 @@ -20,6 +20,7 @@ const IsNacl = 0
@@ -210,7 +263,7 @@ index f4b20145..5be96761 100644
  const IsWasip1 = 0
  const IsWindows = 0
 diff --git a/src/internal/goos/zgoos_plan9.go b/src/internal/goos/zgoos_plan9.go
-index 95572dff..3a594323 100644
+index 95572dff37..3a594323ed 100644
 --- a/src/internal/goos/zgoos_plan9.go
 +++ b/src/internal/goos/zgoos_plan9.go
 @@ -20,6 +20,7 @@ const IsNacl = 0
@@ -223,7 +276,7 @@ index 95572dff..3a594323 100644
  const IsWindows = 0
 diff --git a/src/internal/goos/zgoos_qnx.go b/src/internal/goos/zgoos_qnx.go
 new file mode 100644
-index 00000000..176707bb
+index 0000000000..176707bb2a
 --- /dev/null
 +++ b/src/internal/goos/zgoos_qnx.go
 @@ -0,0 +1,27 @@
@@ -255,7 +308,7 @@ index 00000000..176707bb
 +const IsWindows = 0
 +const IsZos = 0
 diff --git a/src/internal/goos/zgoos_solaris.go b/src/internal/goos/zgoos_solaris.go
-index c7058260..4546d826 100644
+index c7058260f8..4546d826c4 100644
 --- a/src/internal/goos/zgoos_solaris.go
 +++ b/src/internal/goos/zgoos_solaris.go
 @@ -20,6 +20,7 @@ const IsNacl = 0
@@ -267,7 +320,7 @@ index c7058260..4546d826 100644
  const IsWasip1 = 0
  const IsWindows = 0
 diff --git a/src/internal/goos/zgoos_wasip1.go b/src/internal/goos/zgoos_wasip1.go
-index ae35eeba..9f6e0498 100644
+index ae35eebac6..9f6e0498f1 100644
 --- a/src/internal/goos/zgoos_wasip1.go
 +++ b/src/internal/goos/zgoos_wasip1.go
 @@ -20,6 +20,7 @@ const IsNacl = 0
@@ -279,7 +332,7 @@ index ae35eeba..9f6e0498 100644
  const IsWasip1 = 1
  const IsWindows = 0
 diff --git a/src/internal/goos/zgoos_windows.go b/src/internal/goos/zgoos_windows.go
-index f89f4cf8..717a038e 100644
+index f89f4cf829..717a038eed 100644
 --- a/src/internal/goos/zgoos_windows.go
 +++ b/src/internal/goos/zgoos_windows.go
 @@ -20,6 +20,7 @@ const IsNacl = 0
@@ -291,7 +344,7 @@ index f89f4cf8..717a038e 100644
  const IsWasip1 = 0
  const IsWindows = 1
 diff --git a/src/internal/goos/zgoos_zos.go b/src/internal/goos/zgoos_zos.go
-index 29fb0f8b..b8df53a5 100644
+index 29fb0f8bab..b8df53a5c1 100644
 --- a/src/internal/goos/zgoos_zos.go
 +++ b/src/internal/goos/zgoos_zos.go
 @@ -20,6 +20,7 @@ const IsNacl = 0
@@ -303,27 +356,29 @@ index 29fb0f8b..b8df53a5 100644
  const IsWasip1 = 0
  const IsWindows = 0
 diff --git a/src/internal/platform/zosarch.go b/src/internal/platform/zosarch.go
-index ec6368e8..f98b5aaa 100644
+index ec6368e8b0..56084ad6a7 100644
 --- a/src/internal/platform/zosarch.go
 +++ b/src/internal/platform/zosarch.go
-@@ -52,6 +52,7 @@ var List = []OSArch{
+@@ -52,6 +52,8 @@ var List = []OSArch{
  	{"plan9", "386"},
  	{"plan9", "amd64"},
  	{"plan9", "arm"},
 +	{"qnx", "amd64"},
++	{"qnx", "arm64"},
  	{"solaris", "amd64"},
  	{"wasip1", "wasm"},
  	{"windows", "386"},
-@@ -104,6 +105,7 @@ var distInfo = map[OSArch]osArchInfo{
+@@ -104,6 +106,8 @@ var distInfo = map[OSArch]osArchInfo{
  	{"plan9", "386"}:       {},
  	{"plan9", "amd64"}:     {},
  	{"plan9", "arm"}:       {},
 +	{"qnx", "amd64"}:       {},
++	{"qnx", "arm64"}:       {},
  	{"solaris", "amd64"}:   {CgoSupported: true},
  	{"wasip1", "wasm"}:     {},
  	{"windows", "386"}:     {CgoSupported: true, FirstClass: true},
 diff --git a/src/internal/syslist/syslist.go b/src/internal/syslist/syslist.go
-index 2349b6ea..8cb59369 100644
+index 2349b6ea64..8cb5936956 100644
 --- a/src/internal/syslist/syslist.go
 +++ b/src/internal/syslist/syslist.go
 @@ -29,6 +29,7 @@ var KnownOS = map[string]bool{

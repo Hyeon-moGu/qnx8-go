@@ -22,6 +22,7 @@ package nto
 /*
 #include <dirent.h>
 #include <fcntl.h>
+#include <sched.h>
 #include <signal.h>
 #include <stddef.h>
 #include <time.h>
@@ -111,6 +112,9 @@ type Stat C.struct_stat
 // format _STAT_FORM_T64_2008 asks for.
 type Stat64_2008 C.struct___stat_t64_2008
 
+// SchedParam is struct sched_param (sched.h), of SchedGet and SchedSet.
+type SchedParam C.struct_sched_param
+
 const (
 	// Channel flags (ChannelCreate).
 	NTO_CHF_FIXED_PRIORITY  = C._NTO_CHF_FIXED_PRIORITY
@@ -125,6 +129,9 @@ const (
 	NTO_CHF_MSG_PAUSING     = C._NTO_CHF_MSG_PAUSING
 	NTO_CHF_INHERIT_RUNMASK = C._NTO_CHF_INHERIT_RUNMASK
 	NTO_CHF_UNBLOCK_TIMER   = C._NTO_CHF_UNBLOCK_TIMER
+
+	// Scheduling (SchedSet): keep the policy.
+	SCHED_NOCHANGE = C.SCHED_NOCHANGE
 
 	// Connection flags and indexes (ConnectAttach).
 	NTO_COF_CLOEXEC    = C._NTO_COF_CLOEXEC

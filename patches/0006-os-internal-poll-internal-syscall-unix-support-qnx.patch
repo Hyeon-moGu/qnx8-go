@@ -1,0 +1,1039 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Tue, 1 Dec 2026 12:06:00 +0000
+Subject: [PATCH 06/12] os, internal/poll, internal/syscall/unix: support qnx
+
+  - internal/syscall/unix: the *at functions through libc (at_qnx.go,
+    trampolines in asm_qnx.s); AT_* and UTIME_OMIT values from the QNX
+    SDP 8.0 headers.
+  - internal/syscall/unix: posix_openpt, grantpt, unlockpt and
+    ptsname_r (pty_qnx.go), as on darwin, through libc trampolines.
+    QNX's libc.so.6 has all four (nm -D on the SDP 8.0 library;
+    prototypes in <stdlib.h>, ptsname_r as a QNX extension). The
+    qnx8-go reproducer qnx/tests/facts/pty.c shows on the target that
+    posix_openpt gives a master whose slave is /dev/ttypN, that every
+    one of these functions, ptsname_r included, reports failure as -1
+    with errno (EOVERFLOW for a short buffer, ENOTTY for a pipe), which
+    is what the wrappers expect, and that a line written to the master
+    is read from the blocking slave.
+  - internal/poll: writev via libc, accept4/SOCK_CLOEXEC, fsync, and
+    libc directory streams (fd_opendir_qnx.go).
+  - os: stat (with S_IFNAM as ModeIrregular), hostname via gethostname,
+    Executable via /proc/self/exefile (verified on a QNX 8.0 target),
+    pipe2, fstatat.
+
+Directories. QNX union directories (/, /proc, ...) are merged by libc's
+readdir; reading the descriptor itself (_readx(_IO_XTYPE_READDIR))
+returns only one resource manager's entries, so os.ReadDir("/") would
+lack boot, data, dev and system. As on darwin, package os keeps a libc
+DIR stream per open directory (fdopendir on a dup of the descriptor,
+_readdir_r). QNX's struct dirent has no d_type, so entry types come
+from lstat.
+
+Regular files and the poller. On qnx a regular file opened with os.Open
+would be put into the network poller: its server accepts ionotify, but
+reports the file ready for reading and writing at once and never sends
+a notification (qnx8-go reproducer qnx/tests/facts/ionotify.c, step 1,
+"regular file"). This is what kqueue does on FreeBSD, where package os
+therefore keeps regular files and directories out of the poller. With
+the file in the poller, SetDeadline and friends returned nil although a
+read or write on the file cannot be interrupted, where os documents
+ErrNoDeadline for ordinary files; found by TestNonpollableDeadline,
+which got nil three times on QNX 8.0 x86_64. The same check applies on
+qnx: regular files and directories opened by OpenFile are not
+registered with the poller (directories are refused by their server
+anyway), are not switched to non-blocking mode, and SetDeadline returns
+ErrNoDeadline for them.
+
+Reading one directory from several goroutines. The directory stream and
+its entry buffer belong to the File; dirInfo has a mutex, as in
+dir_unix.go, held while entries are read and while the stream is
+closed. TestReaddirConcurrent (eight goroutines reading one File, every
+entry expected once) failed 11 of 20 runs on QNX 8.0 x86_64 without it.
+
+os.Root. A QNX directory descriptor is resolved by its path on each
+use: after the directory is replaced by a symbolic link, openat through
+the descriptor opens a file in the link's target and fstat reports the
+target (qnx8-go reproducer qnx/tests/facts/rootswap.c). Root's
+documentation names qnx with js for the time-of-check-time-of-use
+limitation, and with plan9 and js for directories not tracked across
+renames.
+
+The *at and pty functions of internal/syscall/unix repeat their libc
+calls while they fail with EINTR, as package syscall does.
+
+diff --git a/src/internal/poll/fd_fsync_posix.go b/src/internal/poll/fd_fsync_posix.go
+index 469ca75b62..faf21bf8d4 100644
+--- a/src/internal/poll/fd_fsync_posix.go
++++ b/src/internal/poll/fd_fsync_posix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || dragonfly || freebsd || (js && wasm) || linux || netbsd || openbsd || solaris || wasip1
++//go:build aix || dragonfly || freebsd || (js && wasm) || linux || netbsd || openbsd || qnx || solaris || wasip1
+ 
+ package poll
+ 
+diff --git a/src/internal/poll/fd_opendir_qnx.go b/src/internal/poll/fd_opendir_qnx.go
+new file mode 100644
+index 0000000000..c23802d024
+--- /dev/null
++++ b/src/internal/poll/fd_opendir_qnx.go
+@@ -0,0 +1,41 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++// Directory streams through libc, as on darwin (see os/dir_qnx.go).
++
++package poll
++
++import (
++	"syscall"
++	_ "unsafe" // for go:linkname
++)
++
++// OpenDir returns a pointer to a DIR structure suitable for
++// ReadDir. In case of an error, the name of the failed
++// syscall is returned along with a syscall.Errno.
++func (fd *FD) OpenDir() (uintptr, string, error) {
++	// fdopendir(3) takes control of the file descriptor,
++	// so use a dup.
++	fd2, call, err := fd.Dup()
++	if err != nil {
++		return 0, call, err
++	}
++	var dir uintptr
++	for {
++		dir, err = fdopendir(fd2)
++		if err != syscall.EINTR {
++			break
++		}
++	}
++	if err != nil {
++		syscall.Close(fd2)
++		return 0, "fdopendir", err
++	}
++	return dir, "", nil
++}
++
++// Implemented in syscall/syscall_qnx.go.
++//
++//go:linkname fdopendir syscall.fdopendir
++func fdopendir(fd int) (dir uintptr, err error)
+diff --git a/src/internal/poll/fd_writev_libc.go b/src/internal/poll/fd_writev_libc.go
+index a9531f6e5e..ee4862736c 100644
+--- a/src/internal/poll/fd_writev_libc.go
++++ b/src/internal/poll/fd_writev_libc.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || openbsd || solaris
++//go:build aix || darwin || openbsd || qnx || solaris
+ 
+ package poll
+ 
+diff --git a/src/internal/poll/hook_cloexec.go b/src/internal/poll/hook_cloexec.go
+index 5b3cdcec28..7cb83de89a 100644
+--- a/src/internal/poll/hook_cloexec.go
++++ b/src/internal/poll/hook_cloexec.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build dragonfly || freebsd || linux || netbsd || openbsd || solaris
++//go:build dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris
+ 
+ package poll
+ 
+diff --git a/src/internal/poll/iovec_unix.go b/src/internal/poll/iovec_unix.go
+index 3f2833e728..33237193c7 100644
+--- a/src/internal/poll/iovec_unix.go
++++ b/src/internal/poll/iovec_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd
++//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || qnx
+ 
+ package poll
+ 
+diff --git a/src/internal/poll/sock_cloexec.go b/src/internal/poll/sock_cloexec.go
+index 466ee3139c..90786bd99b 100644
+--- a/src/internal/poll/sock_cloexec.go
++++ b/src/internal/poll/sock_cloexec.go
+@@ -5,7 +5,7 @@
+ // This file implements accept for platforms that provide a fast path for
+ // setting SetNonblock and CloseOnExec.
+ 
+-//go:build dragonfly || freebsd || linux || netbsd || openbsd
++//go:build dragonfly || freebsd || linux || netbsd || openbsd || qnx
+ 
+ package poll
+ 
+diff --git a/src/internal/syscall/unix/asm_qnx.s b/src/internal/syscall/unix/asm_qnx.s
+new file mode 100644
+index 0000000000..ed194b92be
+--- /dev/null
++++ b/src/internal/syscall/unix/asm_qnx.s
+@@ -0,0 +1,35 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++#include "textflag.h"
++
++// Trampolines to libc functions used by this package on QNX (at_qnx.go,
++// pty_qnx.go).
++// Called through syscall.syscall6, which passes the C arguments in
++// registers; each trampoline just jumps to the dynamically imported symbol.
++
++TEXT ·libc_faccessat_trampoline(SB),NOSPLIT,$0-0
++	JMP	libc_faccessat(SB)
++TEXT ·libc_readlinkat_trampoline(SB),NOSPLIT,$0-0
++	JMP	libc_readlinkat(SB)
++TEXT ·libc_mkdirat_trampoline(SB),NOSPLIT,$0-0
++	JMP	libc_mkdirat(SB)
++TEXT ·libc_fchmodat_trampoline(SB),NOSPLIT,$0-0
++	JMP	libc_fchmodat(SB)
++TEXT ·libc_fchownat_trampoline(SB),NOSPLIT,$0-0
++	JMP	libc_fchownat(SB)
++TEXT ·libc_renameat_trampoline(SB),NOSPLIT,$0-0
++	JMP	libc_renameat(SB)
++TEXT ·libc_linkat_trampoline(SB),NOSPLIT,$0-0
++	JMP	libc_linkat(SB)
++TEXT ·libc_symlinkat_trampoline(SB),NOSPLIT,$0-0
++	JMP	libc_symlinkat(SB)
++TEXT ·libc_grantpt_trampoline(SB),NOSPLIT,$0-0
++	JMP	libc_grantpt(SB)
++TEXT ·libc_unlockpt_trampoline(SB),NOSPLIT,$0-0
++	JMP	libc_unlockpt(SB)
++TEXT ·libc_ptsname_r_trampoline(SB),NOSPLIT,$0-0
++	JMP	libc_ptsname_r(SB)
++TEXT ·libc_posix_openpt_trampoline(SB),NOSPLIT,$0-0
++	JMP	libc_posix_openpt(SB)
+diff --git a/src/internal/syscall/unix/at_qnx.go b/src/internal/syscall/unix/at_qnx.go
+new file mode 100644
+index 0000000000..cc41786252
+--- /dev/null
++++ b/src/internal/syscall/unix/at_qnx.go
+@@ -0,0 +1,221 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++// The *at family of file functions on QNX OS 8.0, called through libc
++// (trampolines in asm_qnx.s), following at_openbsd.go. All of them exist
++// in the SDP 8.0 libc.so.6 (nm -D). Each restarts its call while it fails
++// with EINTR, as the generated wrappers in package syscall do: QNX has no
++// SA_RESTART, and these calls are messages to the file system.
++
++package unix
++
++import (
++	"internal/abi"
++	"syscall"
++	"unsafe"
++)
++
++// Values from <fcntl.h> and <sys/stat.h> (QNX SDP 8.0).
++const (
++	AT_EACCESS          = 0x1
++	AT_FDCWD            = -0x64
++	AT_REMOVEDIR        = 0x8
++	AT_SYMLINK_NOFOLLOW = 0x2
++
++	UTIME_OMIT = 0x40000002 // not -1 as on some other systems
++)
++
++//go:linkname syscall_syscall6 syscall.syscall6
++func syscall_syscall6(fn, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2 uintptr, err syscall.Errno)
++
++func Unlinkat(dirfd int, path string, flags int) error {
++	return unlinkat(dirfd, path, flags)
++}
++
++func Openat(dirfd int, path string, flags int, perm uint32) (int, error) {
++	return openat(dirfd, path, flags, perm)
++}
++
++func Fstatat(dirfd int, path string, stat *syscall.Stat_t, flags int) error {
++	return fstatat(dirfd, path, stat, flags)
++}
++
++//go:linkname unlinkat syscall.unlinkat
++func unlinkat(dirfd int, path string, flags int) error
++
++//go:linkname openat syscall.openat
++func openat(dirfd int, path string, flags int, perm uint32) (int, error)
++
++//go:linkname fstatat syscall.fstatat
++func fstatat(dirfd int, path string, stat *syscall.Stat_t, flags int) error
++
++func libc_faccessat_trampoline()
++
++//go:cgo_import_dynamic libc_faccessat faccessat "libc.so.6"
++
++func faccessat(dirfd int, path string, mode uint32, flags int) error {
++	p, err := syscall.BytePtrFromString(path)
++	if err != nil {
++		return err
++	}
++	_, _, errno := syscall_syscall6(abi.FuncPCABI0(libc_faccessat_trampoline), uintptr(dirfd), uintptr(unsafe.Pointer(p)), uintptr(mode), uintptr(flags), 0, 0)
++	for errno == syscall.EINTR {
++		_, _, errno = syscall_syscall6(abi.FuncPCABI0(libc_faccessat_trampoline), uintptr(dirfd), uintptr(unsafe.Pointer(p)), uintptr(mode), uintptr(flags), 0, 0)
++	}
++	if errno != 0 {
++		return errno
++	}
++	return nil
++}
++
++func libc_readlinkat_trampoline()
++
++//go:cgo_import_dynamic libc_readlinkat readlinkat "libc.so.6"
++
++func Readlinkat(dirfd int, path string, buf []byte) (int, error) {
++	p0, err := syscall.BytePtrFromString(path)
++	if err != nil {
++		return 0, err
++	}
++	var p1 unsafe.Pointer
++	if len(buf) > 0 {
++		p1 = unsafe.Pointer(&buf[0])
++	} else {
++		p1 = unsafe.Pointer(&_zero)
++	}
++	n, _, errno := syscall_syscall6(abi.FuncPCABI0(libc_readlinkat_trampoline), uintptr(dirfd), uintptr(unsafe.Pointer(p0)), uintptr(p1), uintptr(len(buf)), 0, 0)
++	for errno == syscall.EINTR {
++		n, _, errno = syscall_syscall6(abi.FuncPCABI0(libc_readlinkat_trampoline), uintptr(dirfd), uintptr(unsafe.Pointer(p0)), uintptr(p1), uintptr(len(buf)), 0, 0)
++	}
++	if errno != 0 {
++		return 0, errno
++	}
++	return int(n), nil
++}
++
++func libc_mkdirat_trampoline()
++
++//go:cgo_import_dynamic libc_mkdirat mkdirat "libc.so.6"
++
++func Mkdirat(dirfd int, path string, mode uint32) error {
++	p, err := syscall.BytePtrFromString(path)
++	if err != nil {
++		return err
++	}
++	_, _, errno := syscall_syscall6(abi.FuncPCABI0(libc_mkdirat_trampoline), uintptr(dirfd), uintptr(unsafe.Pointer(p)), uintptr(mode), 0, 0, 0)
++	for errno == syscall.EINTR {
++		_, _, errno = syscall_syscall6(abi.FuncPCABI0(libc_mkdirat_trampoline), uintptr(dirfd), uintptr(unsafe.Pointer(p)), uintptr(mode), 0, 0, 0)
++	}
++	if errno != 0 {
++		return errno
++	}
++	return nil
++}
++
++func libc_fchmodat_trampoline()
++
++//go:cgo_import_dynamic libc_fchmodat fchmodat "libc.so.6"
++
++func Fchmodat(dirfd int, path string, mode uint32, flags int) error {
++	p, err := syscall.BytePtrFromString(path)
++	if err != nil {
++		return err
++	}
++	_, _, errno := syscall_syscall6(abi.FuncPCABI0(libc_fchmodat_trampoline), uintptr(dirfd), uintptr(unsafe.Pointer(p)), uintptr(mode), uintptr(flags), 0, 0)
++	for errno == syscall.EINTR {
++		_, _, errno = syscall_syscall6(abi.FuncPCABI0(libc_fchmodat_trampoline), uintptr(dirfd), uintptr(unsafe.Pointer(p)), uintptr(mode), uintptr(flags), 0, 0)
++	}
++	if errno != 0 {
++		return errno
++	}
++	return nil
++}
++
++func libc_fchownat_trampoline()
++
++//go:cgo_import_dynamic libc_fchownat fchownat "libc.so.6"
++
++func Fchownat(dirfd int, path string, uid, gid int, flags int) error {
++	p, err := syscall.BytePtrFromString(path)
++	if err != nil {
++		return err
++	}
++	_, _, errno := syscall_syscall6(abi.FuncPCABI0(libc_fchownat_trampoline), uintptr(dirfd), uintptr(unsafe.Pointer(p)), uintptr(uid), uintptr(gid), uintptr(flags), 0)
++	for errno == syscall.EINTR {
++		_, _, errno = syscall_syscall6(abi.FuncPCABI0(libc_fchownat_trampoline), uintptr(dirfd), uintptr(unsafe.Pointer(p)), uintptr(uid), uintptr(gid), uintptr(flags), 0)
++	}
++	if errno != 0 {
++		return errno
++	}
++	return nil
++}
++
++func libc_renameat_trampoline()
++
++//go:cgo_import_dynamic libc_renameat renameat "libc.so.6"
++
++func Renameat(olddirfd int, oldpath string, newdirfd int, newpath string) error {
++	oldp, err := syscall.BytePtrFromString(oldpath)
++	if err != nil {
++		return err
++	}
++	newp, err := syscall.BytePtrFromString(newpath)
++	if err != nil {
++		return err
++	}
++	_, _, errno := syscall_syscall6(abi.FuncPCABI0(libc_renameat_trampoline), uintptr(olddirfd), uintptr(unsafe.Pointer(oldp)), uintptr(newdirfd), uintptr(unsafe.Pointer(newp)), 0, 0)
++	for errno == syscall.EINTR {
++		_, _, errno = syscall_syscall6(abi.FuncPCABI0(libc_renameat_trampoline), uintptr(olddirfd), uintptr(unsafe.Pointer(oldp)), uintptr(newdirfd), uintptr(unsafe.Pointer(newp)), 0, 0)
++	}
++	if errno != 0 {
++		return errno
++	}
++	return nil
++}
++
++func libc_linkat_trampoline()
++
++//go:cgo_import_dynamic libc_linkat linkat "libc.so.6"
++
++func Linkat(olddirfd int, oldpath string, newdirfd int, newpath string, flag int) error {
++	oldp, err := syscall.BytePtrFromString(oldpath)
++	if err != nil {
++		return err
++	}
++	newp, err := syscall.BytePtrFromString(newpath)
++	if err != nil {
++		return err
++	}
++	_, _, errno := syscall_syscall6(abi.FuncPCABI0(libc_linkat_trampoline), uintptr(olddirfd), uintptr(unsafe.Pointer(oldp)), uintptr(newdirfd), uintptr(unsafe.Pointer(newp)), uintptr(flag), 0)
++	for errno == syscall.EINTR {
++		_, _, errno = syscall_syscall6(abi.FuncPCABI0(libc_linkat_trampoline), uintptr(olddirfd), uintptr(unsafe.Pointer(oldp)), uintptr(newdirfd), uintptr(unsafe.Pointer(newp)), uintptr(flag), 0)
++	}
++	if errno != 0 {
++		return errno
++	}
++	return nil
++}
++
++func libc_symlinkat_trampoline()
++
++//go:cgo_import_dynamic libc_symlinkat symlinkat "libc.so.6"
++
++func Symlinkat(oldpath string, newdirfd int, newpath string) error {
++	oldp, err := syscall.BytePtrFromString(oldpath)
++	if err != nil {
++		return err
++	}
++	newp, err := syscall.BytePtrFromString(newpath)
++	if err != nil {
++		return err
++	}
++	_, _, errno := syscall_syscall6(abi.FuncPCABI0(libc_symlinkat_trampoline), uintptr(unsafe.Pointer(oldp)), uintptr(newdirfd), uintptr(unsafe.Pointer(newp)), 0, 0, 0)
++	for errno == syscall.EINTR {
++		_, _, errno = syscall_syscall6(abi.FuncPCABI0(libc_symlinkat_trampoline), uintptr(unsafe.Pointer(oldp)), uintptr(newdirfd), uintptr(unsafe.Pointer(newp)), 0, 0, 0)
++	}
++	if errno != 0 {
++		return errno
++	}
++	return nil
++}
+diff --git a/src/internal/syscall/unix/pty_qnx.go b/src/internal/syscall/unix/pty_qnx.go
+new file mode 100644
+index 0000000000..301a5f7e5f
+--- /dev/null
++++ b/src/internal/syscall/unix/pty_qnx.go
+@@ -0,0 +1,91 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++// The pseudo-terminal functions of QNX OS 8.0, called through libc as on
++// darwin (pty_darwin.go). All four are in the SDP 8.0 libc.so.6 (nm -D)
++// and declared in <stdlib.h>, ptsname_r as a QNX extension. Each returns
++// -1 and sets errno on failure, ptsname_r included (observed on QNX 8.0
++// with the qnx8-go reproducer qnx/tests/facts/pty.c, step 4). Each is a
++// message to the pty server and, like the functions in at_qnx.go and the
++// generated wrappers in package syscall, restarts on EINTR (QNX has no
++// SA_RESTART).
++
++package unix
++
++import (
++	"internal/abi"
++	"syscall"
++	"unsafe"
++)
++
++//go:cgo_import_dynamic libc_grantpt grantpt "libc.so.6"
++func libc_grantpt_trampoline()
++
++func Grantpt(fd int) error {
++	_, _, errno := syscall_syscall6(abi.FuncPCABI0(libc_grantpt_trampoline), uintptr(fd), 0, 0, 0, 0, 0)
++	for errno == syscall.EINTR {
++		_, _, errno = syscall_syscall6(abi.FuncPCABI0(libc_grantpt_trampoline), uintptr(fd), 0, 0, 0, 0, 0)
++	}
++	if errno != 0 {
++		return errno
++	}
++	return nil
++}
++
++//go:cgo_import_dynamic libc_unlockpt unlockpt "libc.so.6"
++func libc_unlockpt_trampoline()
++
++func Unlockpt(fd int) error {
++	_, _, errno := syscall_syscall6(abi.FuncPCABI0(libc_unlockpt_trampoline), uintptr(fd), 0, 0, 0, 0, 0)
++	for errno == syscall.EINTR {
++		_, _, errno = syscall_syscall6(abi.FuncPCABI0(libc_unlockpt_trampoline), uintptr(fd), 0, 0, 0, 0, 0)
++	}
++	if errno != 0 {
++		return errno
++	}
++	return nil
++}
++
++//go:cgo_import_dynamic libc_ptsname_r ptsname_r "libc.so.6"
++func libc_ptsname_r_trampoline()
++
++func Ptsname(fd int) (string, error) {
++	buf := make([]byte, 256)
++	_, _, errno := syscall_syscall6(abi.FuncPCABI0(libc_ptsname_r_trampoline),
++		uintptr(fd),
++		uintptr(unsafe.Pointer(&buf[0])),
++		uintptr(len(buf)-1),
++		0, 0, 0)
++	for errno == syscall.EINTR {
++		_, _, errno = syscall_syscall6(abi.FuncPCABI0(libc_ptsname_r_trampoline),
++			uintptr(fd),
++			uintptr(unsafe.Pointer(&buf[0])),
++			uintptr(len(buf)-1),
++			0, 0, 0)
++	}
++	if errno != 0 {
++		return "", errno
++	}
++	for i, c := range buf {
++		if c == 0 {
++			buf = buf[:i]
++			break
++		}
++	}
++	return string(buf), nil
++}
++
++//go:cgo_import_dynamic libc_posix_openpt posix_openpt "libc.so.6"
++func libc_posix_openpt_trampoline()
++
++func PosixOpenpt(flag int) (fd int, err error) {
++	ufd, _, errno := syscall_syscall6(abi.FuncPCABI0(libc_posix_openpt_trampoline), uintptr(flag), 0, 0, 0, 0, 0)
++	for errno == syscall.EINTR {
++		ufd, _, errno = syscall_syscall6(abi.FuncPCABI0(libc_posix_openpt_trampoline), uintptr(flag), 0, 0, 0, 0, 0)
++	}
++	if errno != 0 {
++		return -1, errno
++	}
++	return int(ufd), nil
++}
+diff --git a/src/internal/syscall/unix/tcsetpgrp_bsd.go b/src/internal/syscall/unix/tcsetpgrp_bsd.go
+index bac614df97..e9cf132d97 100644
+--- a/src/internal/syscall/unix/tcsetpgrp_bsd.go
++++ b/src/internal/syscall/unix/tcsetpgrp_bsd.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || netbsd || openbsd
++//go:build darwin || dragonfly || freebsd || netbsd || openbsd || qnx
+ 
+ package unix
+ 
+diff --git a/src/os/dir_qnx.go b/src/os/dir_qnx.go
+new file mode 100644
+index 0000000000..33a65002f9
+--- /dev/null
++++ b/src/os/dir_qnx.go
+@@ -0,0 +1,144 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package os
++
++import (
++	"io"
++	"runtime"
++	"sync"
++	"syscall"
++	"unsafe"
++)
++
++// Directory reading on QNX OS 8.0.
++//
++// A QNX directory can be the union of several resource managers' entries
++// ("/" holds entries from the IFS, the QNX6 file systems and procnto). Only
++// libc's directory streams merge them: reading the descriptor itself
++// (_readx) returns a single manager's entries, so os.ReadDir("/") would
++// miss boot, data, dev and system. As on darwin, read directories with
++// libc on a dup of the descriptor.
++// QNX's struct dirent has no d_type, so entry types come from lstat.
++// The stream and its entry buffer are shared by the goroutines reading one
++// File: as in dir_unix.go, reading holds mu. Closing takes it too, so that
++// a Close or Seek does not free the stream under a concurrent read.
++
++// Auxiliary information if the File describes a directory
++type dirInfo struct {
++	mu  sync.Mutex
++	dir uintptr // Pointer to DIR structure from dirent.h
++	buf []byte  // entry buffer for _readdir_r
++}
++
++func (d *dirInfo) close() {
++	d.mu.Lock()
++	defer d.mu.Unlock()
++	if d.dir == 0 {
++		return
++	}
++	closedir(d.dir)
++	d.dir = 0
++}
++
++// direntBufSize holds a struct dirent (20-byte header) with a name of
++// NAME_MAX (511) bytes and its terminating NUL, rounded up.
++const direntBufSize = 1024
++
++func (f *File) readdir(n int, mode readdirMode) (names []string, dirents []DirEntry, infos []FileInfo, err error) {
++	// If this file has no dirinfo, create one.
++	var d *dirInfo
++	for {
++		d = f.dirinfo.Load()
++		if d == nil {
++			dir, call, errno := f.pfd.OpenDir()
++			if errno != nil {
++				return nil, nil, nil, &PathError{Op: call, Path: f.name, Err: errno}
++			}
++			d = &dirInfo{dir: dir, buf: make([]byte, direntBufSize)}
++			if !f.dirinfo.CompareAndSwap(nil, d) {
++				// We lost the race: try again.
++				d.close()
++				continue
++			}
++		}
++		d.mu.Lock()
++		if d.dir != 0 {
++			break
++		}
++		// A concurrent Close or Seek removed this stream from f and
++		// closed it: start again.
++		d.mu.Unlock()
++	}
++	defer d.mu.Unlock()
++
++	size := n
++	if size <= 0 {
++		size = 100
++		n = -1
++	}
++
++	for len(names)+len(dirents)+len(infos) < size || n == -1 {
++		reclen, errno := readdirR(d.dir, d.buf)
++		if errno != nil {
++			if errno == syscall.EINTR {
++				continue
++			}
++			return names, dirents, infos, &PathError{Op: "readdir", Path: f.name, Err: errno}
++		}
++		if reclen == 0 { // EOF
++			break
++		}
++		ent := (*syscall.Dirent)(unsafe.Pointer(&d.buf[0]))
++		namelen := int(ent.Namelen)
++		off := int(unsafe.Offsetof(ent.Name))
++		if namelen <= 0 || off+namelen > len(d.buf) {
++			continue
++		}
++		name := d.buf[off : off+namelen]
++		// Check for useless names before allocating a string.
++		if string(name) == "." || string(name) == ".." {
++			continue
++		}
++		if mode == readdirName {
++			names = append(names, string(name))
++		} else if mode == readdirDirEntry {
++			de, err := newUnixDirent(f, string(name), ^FileMode(0))
++			if IsNotExist(err) {
++				// File disappeared between readdir and stat.
++				// Treat as if it didn't exist.
++				continue
++			}
++			if err != nil {
++				return nil, dirents, nil, err
++			}
++			dirents = append(dirents, de)
++		} else {
++			info, err := f.lstatat(string(name))
++			if IsNotExist(err) {
++				// File disappeared between readdir + stat.
++				// Treat as if it didn't exist.
++				continue
++			}
++			if err != nil {
++				return nil, nil, infos, err
++			}
++			infos = append(infos, info)
++		}
++		runtime.KeepAlive(f)
++	}
++
++	if n > 0 && len(names)+len(dirents)+len(infos) == 0 {
++		return nil, nil, nil, io.EOF
++	}
++	return names, dirents, infos, nil
++}
++
++// Implemented in syscall/syscall_qnx.go.
++
++//go:linkname closedir syscall.closedir
++func closedir(dir uintptr) (err error)
++
++//go:linkname readdirR syscall.readdirR
++func readdirR(dir uintptr, buf []byte) (n int, err error)
+diff --git a/src/os/eloop_other.go b/src/os/eloop_other.go
+index aace57bd39..f86a027b40 100644
+--- a/src/os/eloop_other.go
++++ b/src/os/eloop_other.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || linux || openbsd || solaris || wasip1
++//go:build aix || darwin || dragonfly || freebsd || linux || openbsd || qnx || solaris || wasip1
+ 
+ package os
+ 
+diff --git a/src/os/executable_qnx.go b/src/os/executable_qnx.go
+new file mode 100644
+index 0000000000..fa4aa95f55
+--- /dev/null
++++ b/src/os/executable_qnx.go
+@@ -0,0 +1,24 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package os
++
++// On QNX, /proc/<pid>/exefile holds the path the process was started from
++// (verified on a QNX 8.0 target: "cat /proc/self/exefile" prints
++// /proc/boot/cat). It is a regular file, not a symbolic link as
++// /proc/self/exe is on Linux.
++func executable() (string, error) {
++	b, err := ReadFile("/proc/self/exefile")
++	if err != nil {
++		return "", err
++	}
++	// Be tolerant of a trailing NUL or newline.
++	for len(b) > 0 && (b[len(b)-1] == 0 || b[len(b)-1] == '\n') {
++		b = b[:len(b)-1]
++	}
++	if len(b) == 0 {
++		return "", ErrNotExist
++	}
++	return string(b), nil
++}
+diff --git a/src/os/file_unix.go b/src/os/file_unix.go
+index 6f9cab788b..6f33d6aabc 100644
+--- a/src/os/file_unix.go
++++ b/src/os/file_unix.go
+@@ -159,12 +159,16 @@ func newFile(fd int, name string, kind newFileKind, nonBlocking bool) *File {
+ 	// As a result, we should avoid adding those to the kqueue-based
+ 	// netpoller. Check out #19093, #24164, and #66239 for more contexts.
+ 	//
++	// QNX's I/O notification (ionotify) reports a regular file as ready
++	// for reading and writing at once and never sends a notification,
++	// as kqueue does on FreeBSD, so the same check applies on QNX.
++	//
+ 	// If the fd was passed to us via any path other than OpenFile,
+ 	// we assume those callers know what they were doing, so we won't
+ 	// perform this check and allow it to be added to the kqueue.
+ 	if kind == kindOpenFile {
+ 		switch runtime.GOOS {
+-		case "darwin", "ios", "dragonfly", "freebsd", "netbsd", "openbsd":
++		case "darwin", "ios", "dragonfly", "freebsd", "netbsd", "openbsd", "qnx":
+ 			var st syscall.Stat_t
+ 			err := ignoringEINTR(func() error {
+ 				return syscall.Fstat(fd, &st)
+diff --git a/src/os/pipe2_unix.go b/src/os/pipe2_unix.go
+index dca83a529b..16b16f95f7 100644
+--- a/src/os/pipe2_unix.go
++++ b/src/os/pipe2_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build dragonfly || freebsd || linux || netbsd || openbsd || solaris
++//go:build dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris
+ 
+ package os
+ 
+diff --git a/src/os/readdir_concurrent_test.go b/src/os/readdir_concurrent_test.go
+new file mode 100644
+index 0000000000..ef9276b9ae
+--- /dev/null
++++ b/src/os/readdir_concurrent_test.go
+@@ -0,0 +1,104 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package os_test
++
++import (
++	"errors"
++	"fmt"
++	"io"
++	. "os"
++	"path/filepath"
++	"sync"
++	"testing"
++)
++
++// TestReaddirConcurrent reads one directory with several goroutines
++// sharing a single *File, one entry per call. Every entry must be
++// returned exactly once.
++func TestReaddirConcurrent(t *testing.T) {
++	t.Parallel()
++
++	const nfiles = 300
++	dir := t.TempDir()
++	want := make(map[string]bool, nfiles)
++	for i := range nfiles {
++		name := fmt.Sprintf("entry%04d", i)
++		if err := WriteFile(filepath.Join(dir, name), nil, 0o666); err != nil {
++			t.Fatal(err)
++		}
++		want[name] = true
++	}
++
++	for _, mode := range []string{"Readdirnames", "ReadDir"} {
++		t.Run(mode, func(t *testing.T) {
++			f, err := Open(dir)
++			if err != nil {
++				t.Fatal(err)
++			}
++			defer f.Close()
++
++			next := func() (string, error) {
++				if mode == "Readdirnames" {
++					names, err := f.Readdirnames(1)
++					if len(names) == 1 {
++						return names[0], err
++					}
++					return "", err
++				}
++				ents, err := f.ReadDir(1)
++				if len(ents) == 1 {
++					return ents[0].Name(), err
++				}
++				return "", err
++			}
++
++			var (
++				mu   sync.Mutex
++				seen = make(map[string]int)
++				wg   sync.WaitGroup
++			)
++			start := make(chan struct{})
++			for range 8 {
++				wg.Go(func() {
++					<-start
++					for {
++						name, err := next()
++						if name != "" {
++							mu.Lock()
++							seen[name]++
++							mu.Unlock()
++						}
++						if errors.Is(err, io.EOF) {
++							return
++						}
++						if err != nil {
++							t.Error(err)
++							return
++						}
++						if name == "" {
++							t.Error("no entry and no error")
++							return
++						}
++					}
++				})
++			}
++			close(start)
++			wg.Wait()
++
++			for name, n := range seen {
++				if !want[name] {
++					t.Errorf("unexpected entry %q (%d times)", name, n)
++				} else if n != 1 {
++					t.Errorf("entry %q returned %d times", name, n)
++				}
++			}
++			for name := range want {
++				if seen[name] == 0 {
++					t.Errorf("entry %q not returned", name)
++				}
++			}
++		})
++	}
++}
+diff --git a/src/os/root.go b/src/os/root.go
+index 80e655e4fb..d5fadb3de9 100644
+--- a/src/os/root.go
++++ b/src/os/root.go
+@@ -59,11 +59,12 @@ func OpenInRoot(dir, name string) (*File, error) {
+ //     If the target of the operation is changed from a regular file to a symlink
+ //     while the operation is in progress, the operation may be performed on the link
+ //     rather than the link target.
+-//   - When GOOS=js, Root is vulnerable to TOCTOU (time-of-check-time-of-use)
++//   - When GOOS=js or GOOS=qnx, Root is vulnerable to TOCTOU (time-of-check-time-of-use)
+ //     attacks in symlink validation, and cannot ensure that operations will not
+ //     escape the root.
+-//   - When GOOS=plan9 or GOOS=js, Root does not track directories across renames.
+-//     On these platforms, a Root references a directory name, not a file descriptor.
++//   - When GOOS=plan9, GOOS=js or GOOS=qnx, Root does not track directories across renames.
++//     On plan9 and js, a Root references a directory name, not a file descriptor.
++//     On qnx, a directory file descriptor is resolved by its name on each use.
+ //   - WASI preview 1 (GOOS=wasip1) does not support [Root.Chmod].
+ type Root struct {
+ 	root *root
+diff --git a/src/os/stat_qnx.go b/src/os/stat_qnx.go
+new file mode 100644
+index 0000000000..d61f6d5498
+--- /dev/null
++++ b/src/os/stat_qnx.go
+@@ -0,0 +1,52 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package os
++
++import (
++	"internal/filepathlite"
++	"syscall"
++	"time"
++)
++
++func fillFileStatFromSys(fs *fileStat, name string) {
++	fs.name = filepathlite.Base(name)
++	fs.size = fs.sys.Size
++	fs.modTime = time.Unix(fs.sys.Mtim.Unix())
++	fs.mode = FileMode(fs.sys.Mode & 0777)
++	switch fs.sys.Mode & syscall.S_IFMT {
++	case syscall.S_IFBLK:
++		fs.mode |= ModeDevice
++	case syscall.S_IFCHR:
++		fs.mode |= ModeDevice | ModeCharDevice
++	case syscall.S_IFDIR:
++		fs.mode |= ModeDir
++	case syscall.S_IFIFO:
++		fs.mode |= ModeNamedPipe
++	case syscall.S_IFLNK:
++		fs.mode |= ModeSymlink
++	case syscall.S_IFREG:
++		// nothing to do
++	case syscall.S_IFSOCK:
++		fs.mode |= ModeSocket
++	case syscall.S_IFNAM:
++		// QNX "special named file" (for example a message queue or a
++		// shared memory object served by a resource manager).
++		fs.mode |= ModeIrregular
++	}
++	if fs.sys.Mode&syscall.S_ISGID != 0 {
++		fs.mode |= ModeSetgid
++	}
++	if fs.sys.Mode&syscall.S_ISUID != 0 {
++		fs.mode |= ModeSetuid
++	}
++	if fs.sys.Mode&syscall.S_ISVTX != 0 {
++		fs.mode |= ModeSticky
++	}
++}
++
++// For testing.
++func atime(fi FileInfo) time.Time {
++	return time.Unix(fi.Sys().(*syscall.Stat_t).Atim.Unix())
++}
+diff --git a/src/os/statat_unix.go b/src/os/statat_unix.go
+index 8552e49065..392a764c60 100644
+--- a/src/os/statat_unix.go
++++ b/src/os/statat_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || wasip1 || linux || netbsd || openbsd || solaris
++//go:build aix || darwin || dragonfly || freebsd || qnx || wasip1 || linux || netbsd || openbsd || solaris
+ 
+ package os
+ 
+diff --git a/src/os/sticky_bsd.go b/src/os/sticky_bsd.go
+index a6d9339505..0f75c5234b 100644
+--- a/src/os/sticky_bsd.go
++++ b/src/os/sticky_bsd.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || (js && wasm) || netbsd || openbsd || solaris || wasip1
++//go:build aix || darwin || dragonfly || freebsd || (js && wasm) || netbsd || openbsd || qnx || solaris || wasip1
+ 
+ package os
+ 
+diff --git a/src/os/sticky_notbsd.go b/src/os/sticky_notbsd.go
+index 1d289b0fe3..2346938a66 100644
+--- a/src/os/sticky_notbsd.go
++++ b/src/os/sticky_notbsd.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !aix && !darwin && !dragonfly && !freebsd && !js && !netbsd && !openbsd && !solaris && !wasip1
++//go:build !aix && !darwin && !dragonfly && !freebsd && !js && !netbsd && !openbsd && !qnx && !solaris && !wasip1
+ 
+ package os
+ 
+diff --git a/src/os/sys_qnx.go b/src/os/sys_qnx.go
+new file mode 100644
+index 0000000000..7ed34f9a6a
+--- /dev/null
++++ b/src/os/sys_qnx.go
+@@ -0,0 +1,11 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package os
++
++import "syscall"
++
++func hostname() (name string, err error) {
++	return syscall.Gethostname()
++}
+diff --git a/src/os/wait_unimp.go b/src/os/wait_unimp.go
+index 810e35da63..86934045e7 100644
+--- a/src/os/wait_unimp.go
++++ b/src/os/wait_unimp.go
+@@ -5,7 +5,7 @@
+ // aix, darwin, js/wasm, openbsd, solaris and wasip1/wasm don't implement
+ // waitid/wait6.
+ 
+-//go:build aix || darwin || (js && wasm) || openbsd || solaris || wasip1
++//go:build aix || darwin || (js && wasm) || openbsd || qnx || solaris || wasip1
+ 
+ package os
+ 

@@ -1,0 +1,68 @@
+# serverdeath on QNX (x86_64): qnx/tests/serverdeath/cclient.c against cserver.c, a resource manager
+# on the C framework that the client starts and kills; built with qcc -Vgcc_ntox86_64 and run by hand
+# date: 2026-12-04T20:09:00Z
+# target: QNX qnx8go 8.0.0 2026/10/30-09:10:05EDT x86pc x86_64
+# source: qnx/tests/serverdeath/cclient.c, qnx/tests/serverdeath/cserver.c
+$ ./sd-cclient all ./sd-cserver
+
+# read: a thread blocked in read() when the server dies (server ./sd-cserver)
+cserver: serving /dev/nto2-sdeath-2838549, pid 2842646
+  read() is blocked 1 s after it started
+  server pid 2842646 killed with SIGKILL (it died of SIGKILL), reaped 0 ms later
+  read(): returned -1, ESRCH, +0 ms after the kill
+  the descriptor afterwards: read -1 EBADF (in 0 ms); fcntl(F_GETFD) 0 no error; ConnectServerInfo(coid 3) 3 (server pid 2842646, flags 0x2, _NTO_COF_DEAD); close -1 EBADF; then fcntl(F_GETFD) -1 EBADF, ConnectServerInfo(coid 3) finds only a higher coid; close again -1 EBADF
+
+# pollselect: a thread in poll() and one in select(), each on its own descriptor, when the server dies (server ./sd-cserver)
+cserver: serving /dev/nto2-sdeath-2838549, pid 2850838
+  1 s after they started: poll(-1) is blocked, select() is blocked, poll(4000) is blocked
+  server pid 2850838 killed with SIGKILL (it died of SIGKILL), reaped 13 ms later
+  poll(POLLIN, -1): still blocked 20000 ms after the kill
+  select(readfds, NULL timeout): still blocked 20000 ms after the kill
+  poll(POLLIN, 4000 ms), started with the others: returned 0, no error, +2999 ms after the kill; revents 0 (); then poll(POLLIN, 0) 1 no error revents 0x1000 (POLLNVAL ); then read() -1 EBADF
+
+# ionotify: an armed _NOTIFY_ACTION_POLLARM when the server dies (server ./sd-cserver)
+cserver: serving /dev/nto2-sdeath-2838549, pid 2859030
+  MsgRegisterEvent(any server, updateable): ok
+  control: ionotify(POLLARM, INPUT, value 0x1111) -> 0 ()
+  control, after a write through the second descriptor: pulse code 0 value 0x1111 (sival_int 4369) scoid 0x10001, before the kill
+  control, after a write through the second descriptor: 1 pulse(s); none in the last 1000 ms
+  control: read() 1 no error
+  ionotify(POLLARM, INPUT, value 0x2222) -> 0 ()
+  server pid 2859030 killed with SIGKILL (it died of SIGKILL), reaped 24 ms later
+  after the kill: 0 pulse(s); none in the last 5000 ms
+  ionotify(POLL, INPUT) afterwards -> -1 EBADF
+  ionotify(POLLARM, INPUT) afterwards -> -1 EBADF
+  the armed descriptor afterwards: read -1 EBADF (in 0 ms); fcntl(F_GETFD) 0 no error; ConnectServerInfo(coid 6) 6 (server pid 2859030, flags 0x2, _NTO_COF_DEAD); close -1 EBADF; then fcntl(F_GETFD) -1 EBADF, ConnectServerInfo(coid 6) finds only a higher coid; close again -1 EBADF
+
+# coid: _NTO_CHF_COID_DISCONNECT when the server dies (server ./sd-cserver)
+cserver: serving /dev/nto2-sdeath-2838549, pid 2867222
+  ChannelCreate(_NTO_CHF_COID_DISCONNECT) -> 1 no error; a second one in the same process -> 2 no error; a plain one -> 3
+  connections to the server (pid 2867222, chid 1): open 0x6, open 0x7, dup 0x8, side channel 0x40000001
+  server pid 2867222 killed with SIGKILL (it died of SIGKILL), reaped 1 ms later
+  first COID_DISCONNECT channel: pulse code -35 (_PULSE_CODE_COIDDEATH) value 0x6 (sival_int 6) scoid 0xffffffff, +1 ms after the kill
+  first COID_DISCONNECT channel: pulse code -35 (_PULSE_CODE_COIDDEATH) value 0x7 (sival_int 7) scoid 0xffffffff, +1 ms after the kill
+  first COID_DISCONNECT channel: pulse code -35 (_PULSE_CODE_COIDDEATH) value 0x8 (sival_int 8) scoid 0xffffffff, +1 ms after the kill
+  first COID_DISCONNECT channel: pulse code -35 (_PULSE_CODE_COIDDEATH) value 0x40000001 (sival_int 1073741825) scoid 0xffffffff, +1 ms after the kill
+  first COID_DISCONNECT channel: 4 pulse(s); none in the last 3000 ms
+  second COID_DISCONNECT channel: pulse code -35 (_PULSE_CODE_COIDDEATH) value 0x6 (sival_int 6) scoid 0xffffffff, +3003 ms after the kill
+  second COID_DISCONNECT channel: pulse code -35 (_PULSE_CODE_COIDDEATH) value 0x7 (sival_int 7) scoid 0xffffffff, +3004 ms after the kill
+  second COID_DISCONNECT channel: pulse code -35 (_PULSE_CODE_COIDDEATH) value 0x8 (sival_int 8) scoid 0xffffffff, +3004 ms after the kill
+  second COID_DISCONNECT channel: pulse code -35 (_PULSE_CODE_COIDDEATH) value 0x40000001 (sival_int 1073741825) scoid 0xffffffff, +3004 ms after the kill
+  second COID_DISCONNECT channel: 4 pulse(s); none in the last 1000 ms
+  plain channel: 0 pulse(s); none in the last 500 ms
+  8 pulse(s) for 4 connections
+  open 1 afterwards: read -1 EBADF (in 0 ms); fcntl(F_GETFD) 0 no error; ConnectServerInfo(coid 6) 6 (server pid 2867222, flags 0x2, _NTO_COF_DEAD); close -1 EBADF; then fcntl(F_GETFD) -1 EBADF, ConnectServerInfo(coid 6) finds only a higher coid; close again -1 EBADF
+  open 2 afterwards: read -1 EBADF (in 0 ms); fcntl(F_GETFD) 0 no error; ConnectServerInfo(coid 7) 7 (server pid 2867222, flags 0x2, _NTO_COF_DEAD); close -1 EBADF; then fcntl(F_GETFD) -1 EBADF, ConnectServerInfo(coid 7) finds only a higher coid; close again -1 EBADF
+  dup afterwards: read -1 EBADF (in 0 ms); fcntl(F_GETFD) 0 no error; ConnectServerInfo(coid 8) 8 (server pid 2867222, flags 0x2, _NTO_COF_DEAD); close -1 EBADF; then fcntl(F_GETFD) -1 EBADF, ConnectServerInfo(coid 8) finds only a higher coid; close again -1 EBADF
+  side channel afterwards: MsgSendPulse -1 EBADF; ConnectDetach 0 no error; ConnectDetach again -1 EINVAL
+
+# nameattach: the channel of name_attach when the server dies (server ./sd-cserver)
+cserver: serving /dev/nto2-sdeath-2838549, pid 2875414
+  name_attach chid 1; then ChannelCreate(_NTO_CHF_COID_DISCONNECT) -> 2 no error
+  server pid 2875414 killed with SIGKILL (it died of SIGKILL), reaped 1 ms later
+  name_attach channel: pulse code -35 (_PULSE_CODE_COIDDEATH) value 0x6 (sival_int 6) scoid 0xffffffff, +1 ms after the kill
+  name_attach channel: 1 pulse(s); none in the last 3000 ms
+  COID_DISCONNECT channel made after it: pulse code -35 (_PULSE_CODE_COIDDEATH) value 0x6 (sival_int 6) scoid 0xffffffff, +3002 ms after the kill
+  COID_DISCONNECT channel made after it: 1 pulse(s); none in the last 1000 ms
+  open afterwards: read -1 EBADF (in 0 ms); fcntl(F_GETFD) 0 no error; ConnectServerInfo(coid 6) 6 (server pid 2875414, flags 0x2, _NTO_COF_DEAD); close -1 EBADF; then fcntl(F_GETFD) -1 EBADF, ConnectServerInfo(coid 6) finds only a higher coid; close again -1 EBADF
+exit status: 0

@@ -19,6 +19,10 @@ if kill -0 "$pid" 2>/dev/null; then
         sleep 1
     done
     kill "$pid" 2>/dev/null || true
+    for _ in $(seq 1 10); do
+        kill -0 "$pid" 2>/dev/null || break
+        sleep 1
+    done
 fi
 rm -f "$pidfile"
 echo "target stopped"

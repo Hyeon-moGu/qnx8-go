@@ -21,6 +21,7 @@
 #include <stddef.h>
 #include <stdio.h>
 #include <dirent.h>
+#include <sched.h>
 #include <signal.h>
 #include <sys/dispatch.h>
 #include <sys/iomsg.h>
@@ -224,5 +225,10 @@ int main(void) {
 	OFF(struct _io_utime64, atime_ns);
 	OFF(struct _io_utime64, mtime_s);
 	OFF(struct _io_utime64, mtime_ns);
+
+	SIZE(struct sched_param);
+	OFF(struct sched_param, sched_priority);
+	OFF(struct sched_param, sched_curpriority);
+	OFF(struct sched_param, __ss_un);
 	return 0;
 }

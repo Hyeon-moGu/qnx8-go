@@ -33,6 +33,9 @@ if [ "${QNX8GO_LONG:-}" = 1 ]; then
 	deftimeout=60m
 	export QNX8GO_TEST_ARGS="${QNX8GO_TEST_ARGS:+$QNX8GO_TEST_ARGS }-test.short=false"
 fi
+# a target started with other than the default options (target-up.sh)
+tag=$(cat "$QNX8GO_IMAGE_DIR/output/target.tag" 2>/dev/null || true)
+ev=$ev${tag:+-$tag}
 
 case "$QNX_ARCH" in
 	x86_64)    goarch=amd64 ;;

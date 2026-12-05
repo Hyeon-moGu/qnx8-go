@@ -43,8 +43,19 @@ func NewChannel(flags ChannelFlags) (*Channel, error) {
 // with name_attach(NULL, name, 0) and returns the channel name_attach
 // created. Clients find it with Open (name_open), from Go or C.
 //
-// name_attach's channel has ServerFlags. Receive on it handles what
-// arrives there besides the application's messages: PulseDisconnect
+// name_attach makes the channel itself, with ChannelUnblock and
+// ChannelDisconnect but without ChannelFixedPriority: a goroutine that
+// receives on it runs, until its next receive, at the priority of the
+// client it received from, and so does whatever else the scheduler runs
+// on that thread meanwhile (TestPriorityClients). A server that must keep
+// its own priority uses NewChannel(ServerFlags) instead, with clients that
+// connect by process and channel ID (Connect). The channel also behaves
+// as one made with ChannelCOIDDisconnect: when a server that the process
+// is connected to dies, Receive returns a PulseCOIDDeath pulse for each
+// such connection (qnx/tests/serverdeath/cclient.c, "nameattach").
+//
+// Receive on the channel handles what arrives there besides the
+// application's messages: PulseDisconnect
 // (the scoid is detached), and messages in the resource-manager range
 // _IO_BASE.._IO_MAX, which Receive answers itself and does not return:
 // _IO_CONNECT with EOK, everything else with ENOSYS. On QNX 8.0 no

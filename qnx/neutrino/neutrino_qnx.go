@@ -56,10 +56,13 @@ const (
 	// thread of this process ends).
 	ChannelThreadDeath ChannelFlags = nto.NTO_CHF_THREAD_DEATH
 	// ChannelCOIDDisconnect is _NTO_CHF_COID_DISCONNECT (PulseCOIDDeath when
-	// a server this process is connected to goes away).
+	// a server this process is connected to goes away). On QNX 8.0 every
+	// channel of the process made with it received one such pulse for each
+	// connection to a server that was killed, descriptors included
+	// (qnx/tests/serverdeath/cclient.c, "coid").
 	ChannelCOIDDisconnect ChannelFlags = nto.NTO_CHF_COID_DISCONNECT
 	// ChannelFixedPriority is _NTO_CHF_FIXED_PRIORITY: receiving threads do
-	// not inherit the priority of the sender.
+	// not inherit the priority of the sender (see ServerFlags).
 	ChannelFixedPriority ChannelFlags = nto.NTO_CHF_FIXED_PRIORITY
 	// ChannelSenderLen is _NTO_CHF_SENDER_LEN.
 	ChannelSenderLen ChannelFlags = nto.NTO_CHF_SENDER_LEN
@@ -69,12 +72,30 @@ const (
 	ChannelPrivate ChannelFlags = nto.NTO_CHF_PRIVATE
 
 	// ServerFlags are the flags a server should normally use: it learns
-	// about clients that go away and decides itself how to answer a
-	// client that is interrupted. name_attach's channel behaves as if made
-	// with them (on QNX 8.0 a signal to a REPLY-blocked client produced
-	// PulseUnblock and a client that ended PulseDisconnect; facts.c,
-	// "name-open").
-	ServerFlags = ChannelUnblock | ChannelDisconnect
+	// about clients that go away, decides itself how to answer a client
+	// that is interrupted, and runs at its own priority.
+	//
+	// ChannelFixedPriority is included because a thread that receives a
+	// message on a channel without it takes the sender's priority, higher
+	// or lower than its own, and keeps it until it receives again. In Go,
+	// goroutines move between threads: the inherited priority would land
+	// on whatever goroutines the scheduler runs on that thread in the
+	// meantime, work unrelated to the client (TestServerPriority,
+	// TestPriorityClients). A Go server on a channel made with ServerFlags
+	// runs at the priority its process was started with, provided no
+	// thread of the process has taken another one elsewhere (from a
+	// channel without ChannelFixedPriority, such as Attach's): the flag
+	// keeps a thread's priority, it does not restore it. A server that
+	// wants to handle each message at its sender's priority creates its
+	// channel with ChannelUnblock|ChannelDisconnect instead, and handles
+	// the message on the goroutine that received it, locked to its thread
+	// (runtime.LockOSThread).
+	//
+	// name_attach's channel (Attach) has ChannelUnblock and
+	// ChannelDisconnect (on QNX 8.0 a signal to a REPLY-blocked client
+	// produced PulseUnblock and a client that ended PulseDisconnect;
+	// facts.c, "name-open"), but not ChannelFixedPriority.
+	ServerFlags = ChannelUnblock | ChannelDisconnect | ChannelFixedPriority
 )
 
 // PulseCode is the code of a pulse. Codes from PulseCodeMin to

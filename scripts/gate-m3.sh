@@ -26,6 +26,9 @@ set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
 ev=$QNX8GO_ROOT/evidence/$QNX_ARCH/m3
+# a target started with other than the default options (target-up.sh)
+tag=$(cat "$QNX8GO_IMAGE_DIR/output/target.tag" 2>/dev/null || true)
+ev=$ev${tag:+-$tag}
 pkgs="runtime sync time os syscall os/exec"
 
 # Remove only this gate's own logs: other files in the directory (logs of
@@ -63,6 +66,7 @@ esac
 	echo "# date: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 	echo "# upstream: $(upstream_get tag), checkout $(cd "$QNX8GO_GOROOT" && git rev-parse --short HEAD)"
 	echo "# target: $(qnx_ssh uname -a)"
+	[ ! -s "$QNX8GO_IMAGE_DIR/output/target.opts" ] || echo "# target started with: $(cat "$QNX8GO_IMAGE_DIR/output/target.opts")"
 	echo "\$ dirstress 30"
 	"$here/qnx-run.sh" "$tmp/dirstress" 30 2>&1
 	echo "exit status: $?"

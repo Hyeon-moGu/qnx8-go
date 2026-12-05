@@ -323,6 +323,29 @@ func PthreadKill(tid int32, sig syscall.Signal) syscall.Errno {
 	return eok(int32(c.Do()))
 }
 
+// SchedGet is SchedGet_r(pid, tid, param): it fills in *p for thread tid
+// of process pid (0 and 0: the calling thread) and returns the scheduling
+// policy, or -errno (TestSched). p.Curpriority is the priority the thread
+// runs at, which differs from p.Priority while it has inherited another.
+func SchedGet(pid, tid int32, p *SchedParam) (int32, syscall.Errno) {
+	c := Call{Fn: libc_SchedGet_r_trampoline_addr}
+	c.Args[0] = uintptr(pid)
+	c.Args[1] = uintptr(tid)
+	c.Ptrs[2] = unsafe.Pointer(p)
+	v, e := val(int64(int32(c.Do())))
+	return int32(v), e
+}
+
+// SchedSet is SchedSet_r(pid, tid, policy, param).
+func SchedSet(pid, tid, policy int32, p *SchedParam) syscall.Errno {
+	c := Call{Fn: libc_SchedSet_r_trampoline_addr}
+	c.Args[0] = uintptr(pid)
+	c.Args[1] = uintptr(tid)
+	c.Args[2] = uintptr(policy)
+	c.Ptrs[3] = unsafe.Pointer(p)
+	return eok(int32(c.Do()))
+}
+
 // minusOne returns errno if r is -1, else 0.
 func minusOne(r int32, errno int32) syscall.Errno {
 	if r == -1 {

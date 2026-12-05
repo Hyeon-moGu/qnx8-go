@@ -64,12 +64,12 @@ crypto/x509	TestImports	skipping in -short mode
 crypto/x509	TestX509Limbo	skipping test: no external network in -short mode
 crypto/x509	TestHybridPool	platform verifier not available on qnx
 debug/buildinfo	TestReadFile	test requires compiling and linking, which may be slow
-debug/elf	TestLargeNumberOfSegments	ELF binaries not generated on qnx
+debug/elf	TestLargeNumberOfSegments	skipping slow test in short mode
 debug/elf	FuzzReader	Skipping in short mode
-debug/gosym	TestLineFromAline	skipping on non-ELF system qnx
-debug/gosym	TestLineAline	skipping on non-ELF system qnx
+debug/gosym	TestLineFromAline	no .gosymtab section
+debug/gosym	TestLineAline	no .gosymtab section
 debug/gosym	TestPCLine	skipping in short mode on non-Linux system amd64
-debug/gosym	TestSymVersion	skipping on non-ELF system qnx
+debug/gosym	TestSymVersion	no .gosymtab section
 debug/pe	TestBSSHasZeros	skipping windows only test
 debug/pe	TestDWARF	skipping windows only test
 debug/pe	TestBuildingWindowsGUI	skipping windows only test
@@ -194,17 +194,17 @@ net	TestVariousDeadlines4Proc	skipping in short mode
 net	TestUDPConnLocalName	skipping test: no external network in -short mode
 net	TestIPv6LinkLocalUnicastUDP	skipping test: no external network in -short mode
 net	TestLookupGoogleSRV	skipping test: no external network in -short mode
-net	TestLookupGmailTXT	(no message)
-net	TestLookupGmailNS	skipping test: no external network in -short mode
+net	TestLookupGmailTXT	skipping test: no external network in -short mode
 net	TestLookupGmailMX	(no message)
+net	TestLookupGmailNS	skipping test: no external network in -short mode
 net/http	TestHeaderWriteSubsetAllocs	skipping alloc test in short mode
 net/http	TestWriteDeadlineEnforcedPerStream	skipping in short mode
 net/http	TestNoWriteDeadline	skipping in short mode
 net/http	TestRequestBodyTimeoutClosesConnection	skipping in -short mode
 net/http	TestTransportPoolConnHTTP2StrictMaxConcurrentRequests	skipped until h2_bundle.go includes support for StrictMaxConcurrentRequests
 net/http	TestTransportTLSHandshakeTimeout	skipping in short mode
-net/http	TestHandlerBodyClose	(no message)
-net/http	TestLinuxSendfile	skipping; linux-only test
+net/http	TestHandlerBodyClose	skipping in -short mode
+net/http	TestLinuxSendfile	(no message)
 net/http/internal	TestChunkReaderAllocs	skipping in short mode
 net/http/internal/http2	TestTransportExternal	skipping external network test
 net/http/internal/http2	TestTransportFailureErrorForHTTP1Response	test is racy
@@ -235,9 +235,9 @@ os	TestVariousDeadlines1Proc	skipping in short mode
 os	TestVariousDeadlines4Proc	skipping in short mode
 os	TestTTYClose	skipping because opening /dev/tty failed: open /dev/tty: no such device or address
 os	TestDirFSReadFileProc	(no message)
-os	TestReadFileProc	stat /proc/sys/fs/pipe-max-size: no such file or directory
+os	TestReadFileProc	(no message)
 os/exec	TestExtraFiles	skipping test in short mode that would build a helper binary
-os/exec	TestCommandRelativeName	(no message)
+os/exec	TestCommandRelativeName	skipping; running test at root somehow
 os/signal	TestDetectNohup	cannot find nohup; skipping second half of test
 path	TestCleanMallocs	skipping malloc count in short mode
 path/filepath	TestWindowsGlob	skipping windows specific test
@@ -286,12 +286,12 @@ runtime	TestLldbPython	skipping known flaky test without the -flaky flag; see go
 runtime	TestSUID	unable to set permissions on test binary, likely no passwordless sudo/su: exit status 1
 runtime	TestSyscallArgs	skipping test: GOARCH=amd64
 runtime	TestUnsafePointTailCall	test not enabled for amd64
-runtime	TestSmhasherWindowed	Skipping in short mode
 runtime	TestGdbPanic	skipping: error executing gdb: exec: "gdb": executable file not found in $PATH
 runtime	TestGdbConst	skipping: error executing gdb: exec: "gdb": executable file not found in $PATH
 runtime	TestGdbAutotmpTypes	skipping: error executing gdb: exec: "gdb": executable file not found in $PATH
 runtime	TestGdbBacktrace	skipping: error executing gdb: exec: "gdb": executable file not found in $PATH
 runtime	TestGdbPython	skipping: error executing gdb: exec: "gdb": executable file not found in $PATH
+runtime	TestSmhasherWindowed	Skipping in short mode
 runtime/debug	TestSetGCPercent	skipping known flaky test without the -flaky flag; see golang.org/issue/20076
 runtime/pprof	TestCPUProfileMultithreadMagnitude	issue 35057 is only confirmed on Linux
 runtime/pprof	TestMapping	skipping test: no cgo

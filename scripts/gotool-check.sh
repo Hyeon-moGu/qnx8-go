@@ -164,6 +164,7 @@ if ! qnx_ssh "[ -x $rgoroot/bin/go ]"; then
 	exit 1
 fi
 echo "# shipped from checkout: $(qnx_ssh "cat $rgoroot/.qnx8go-checkout 2>/dev/null" || echo unknown)"
+echo "# size of that GOROOT: $(qnx_ssh "du -sk $rgoroot" | awk '{printf "%d MB", $1/1024}'), $(qnx_ssh "find $rgoroot -type f | wc -l" | tr -d ' ') files"
 echo "# GOROOT is not set; go env GOROOT must name the directory above bin/go, which"
 echo "# cmd/go derives from os.Executable (/proc/self/exefile on QNX): the GOROOT"
 echo "# compiled into the binary is a host path"

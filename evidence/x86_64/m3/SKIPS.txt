@@ -74,4 +74,4 @@ syscall	TestForeground	Can't test Foreground. Couldn't open /dev/tty: open /dev/
 syscall	TestForegroundSignal	couldn't open /dev/tty: open /dev/tty: no such device or address
 syscall	TestRlimitRestored	skipping test because rlimit not adjusted at startup
 os/exec	TestExtraFiles	skipping test in short mode that would build a helper binary
-os/exec	TestCommandRelativeName	(no message)
+os/exec	TestCommandRelativeName	skipping; running test at root somehow

@@ -2,9 +2,11 @@
 # M7 check: QNX-native message passing for Go (qnx/neutrino) on the target.
 #
 # Builds for $QNX_ARCH the Go examples qnx/neutrino/examples/{msgserver,
-# gostats,memdir}, the test binaries of qnx/neutrino/{internal/nto,.,resmgr}
-# (GOOS=qnx, CGO_ENABLED=0) and the C programs qnx/tests/neutrino/{facts,
-# dirfacts,notifyfacts,pollclient,sizes,client,server}.c (qcc -Wall -Wextra
+# gostats,memdir}, the test binaries of qnx/neutrino/{internal/nto,.,resmgr},
+# the Go programs qnx/tests/serverdeath/{goclient,goserver} (GOOS=qnx,
+# CGO_ENABLED=0) and the C programs qnx/tests/neutrino/{facts,dirfacts,
+# notifyfacts,pollclient,sizes,client,server}.c, qnx/tests/serverdeath/
+# cserver.c and qnx/tests/serverprio/prioclient.c (qcc -Wall -Wextra
 # -Werror), copies them to a scratch directory on the target and runs,
 # printing each command with its output and exit status:
 #
@@ -19,6 +21,11 @@
 #   m7-nto.test -sizes=./m7-sizes    Go and C structure layouts agree
 #   m7-neutrino.test                 package neutrino, with a SIGURG flood;
 #                                    events and vectored messages
+#   m7-neutrino.test                 C clients at priorities 6, 15 and 30
+#     TestPriorityClients,           sending to a Go server goroutine: the
+#     m7-prioclient                  priority its thread runs at after each
+#                                    receive, on channels with and without
+#                                    ChannelFixedPriority
 #   m7-cserver + TestCServer,        the Go client against a C server, also
 #     TestServerEvents, m7-client    subscribed to its events; the C client
 #   m7-resmgr.test                   package resmgr: files, directories,
@@ -30,6 +37,10 @@
 #                                    with deadlines (and 4 killed while they
 #                                    wait) for 30 s on a path that gains data
 #                                    at random intervals, under a SIGURG flood
+#   m7-sdclient m7-sdcserver         goroutines waiting in the poller for
+#     m7-sdgoserver                  descriptors of a C and a Go server that
+#                                    is killed: the check, then the stress
+#                                    test with pipe and TCP I/O alongside
 #   m7-msgserver + TestServerEvents, a Go and a C client against the Go
 #     m7-client                      server, both subscribed to its events
 #   m7-memdir and m7-dirfacts -serve the same directory tree served in Go and
@@ -55,7 +66,8 @@
 #                   on aarch64le, which is emulated; the 1,000,000
 #                   round-trip minimum applies on x86_64 only)
 #   M7_STRESS       duration of the TestDirStress and TestPollStress steps
-#                   (default 30s on x86_64, 10s on aarch64le)
+#                   and of the server-death stress test (default 30s on
+#                   x86_64, 10s on aarch64le)
 #   M7_TARGET_DIR   where the scratch directory is made on the target
 #                   (default /data/tmp)
 #   M7_RESMGR_SKIP  a -test.skip pattern for the package resmgr step
@@ -72,9 +84,11 @@ esac
 go=$QNX8GO_GOROOT/bin/go
 mod=$QNX8GO_ROOT/qnx/neutrino
 csrc=$QNX8GO_ROOT/qnx/tests/neutrino
+sdsrc=$QNX8GO_ROOT/qnx/tests/serverdeath
 tmp=$(mktemp -d)
 rdir=${M7_TARGET_DIR:-/data/tmp}/m7check.$$
 progs="m7-msgserver m7-gostats m7-memdir m7-cserver m7-client m7-facts m7-dirfacts m7-notifyfacts m7-pollclient m7-sizes m7-nto.test m7-neutrino.test m7-resmgr.test"
+progs="$progs m7-sdclient m7-sdgoserver m7-sdcserver m7-prioclient"
 cdir=/dev/nto2-m7-cdir
 godir=/dev/nto2-m7-godir
 fail=0
@@ -139,7 +153,7 @@ echo "# date: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 echo "# upstream: $(upstream_get tag) ($(upstream_get commit))"
 echo "# toolchain: $("$go" version), checkout at $(cd "$QNX8GO_GOROOT" && git rev-parse --short HEAD)$( [ -z "$(cd "$QNX8GO_GOROOT" && git status --porcelain --untracked-files=no)" ] || echo ' (dirty)')"
 echo "# target: $(qnx_ssh uname -a)"
-echo "# source: qnx/neutrino (module), qnx/tests/neutrino/*.c"
+echo "# source: qnx/neutrino (module), qnx/tests/neutrino/*.c, qnx/tests/serverdeath, qnx/tests/serverprio/prioclient.c"
 
 echo
 echo "# build (host)"
@@ -153,11 +167,19 @@ echo "# build (host)"
 	"$go" test -c -o "$tmp/m7-neutrino.test" .
 	"$go" test -c -o "$tmp/m7-resmgr.test" ./resmgr
 )
+(
+	cd "$sdsrc"
+	export GOOS=qnx GOARCH=$goarch CGO_ENABLED=0
+	"$go" build -o "$tmp/m7-sdclient" ./goclient
+	"$go" build -o "$tmp/m7-sdgoserver" ./goserver
+)
 for c in facts dirfacts notifyfacts pollclient sizes client server; do
 	out=$c
 	[ "$c" = server ] && out=cserver
 	qcc -V"$variant" -Wall -Wextra -Werror -o "$tmp/m7-$out" "$csrc/$c.c"
 done
+qcc -V"$variant" -Wall -Wextra -Werror -o "$tmp/m7-sdcserver" "$sdsrc/cserver.c"
+qcc -V"$variant" -Wall -Wextra -Werror -o "$tmp/m7-prioclient" "$QNX8GO_ROOT/qnx/tests/serverprio/prioclient.c"
 for p in $progs; do
 	echo "#   $p: $(file -b "$tmp/$p" | cut -d, -f1-2)"
 done
@@ -186,6 +208,36 @@ step "./m7-nto.test -test.v -sizes=./m7-sizes"
 step "./m7-neutrino.test -test.v -flood=$flood -floodmin=$floodmin"
 
 echo
+echo "# C clients at different priorities sending to a Go server goroutine (qnx/tests/serverprio)"
+step "./m7-neutrino.test -test.v -test.run '^TestPriorityClients\$' -prioclient=./m7-prioclient"
+# Per channel: the priority of the server's thread before its first
+# receive, those of the clients, and the one it runs at after each receive.
+awk '
+/priority_qnx_test\.go:[0-9]+: .* \(ServerFlags = / {
+	c = $0; sub(/.*priority_qnx_test\.go:[0-9]+: /, "", c); sub(/ \(ServerFlags = .*/, "", c)
+	order[++n] = c; next
+}
+/server goroutine before its first receive:/ { before[c] = $NF; next }
+/client pid [0-9]+ at priority [0-9]+:/ { p = $NF; sub(/:$/, "", p); clients[c] = clients[c] " " p; same[c] = same[c] " " before[c]; next }
+/server goroutine after the receive:/ { p = $0; sub(/.*running at /, "", p); sub(/ .*/, "", p); after[c] = after[c] " " p }
+END {
+	for (i = 1; i <= n; i++)
+		printf "#   %s: server thread at %s before its first receive; clients at%s; after each receive it runs at%s\n", order[i], before[order[i]], clients[order[i]], after[order[i]]
+	k = "NewChannel(ServerFlags)"
+	if (clients[k] != "" && after[k] == same[k])
+		printf "# ok: a channel with ServerFlags keeps the server thread at its own priority, %s\n", before[k]
+	else
+		printf "# FAIL: a channel with ServerFlags: the server thread at %s ran at%s for clients at%s\n", before[k], after[k], clients[k]
+	k = "NewChannel(ChannelUnblock|ChannelDisconnect)"
+	if (clients[k] != "" && after[k] == clients[k])
+		printf "# ok: a channel without ChannelFixedPriority runs the server thread at each client\047s priority\n"
+	else
+		printf "# FAIL: a channel without ChannelFixedPriority: the server thread ran at%s for clients at%s\n", after[k], clients[k]
+}' "$tmp/out" >"$tmp/prio"
+cat "$tmp/prio"
+if grep -q '^# FAIL' "$tmp/prio"; then fail=1; fi
+
+echo
 echo "# the Go client against a C server, with events (Go to C); then the C client (C to C)"
 background "./m7-cserver c-msg-demo" cserver.log
 wait_for "[ -e /dev/name/local/c-msg-demo ]" "c-msg-demo is attached"
@@ -204,6 +256,11 @@ expect "^--- PASS: TestDirStress" "every client ended in time and every open was
 step "./m7-resmgr.test -test.v -test.run '^TestPollStress\$' -pollclient=./m7-pollclient -pollstress=$stress"
 expect "surviving readers .* read [0-9]+ records, every one in order" "every surviving reader read every record, in order"
 expect "^--- PASS: TestPollStress" "no reader waited more than 1 s past its timeout or deadline unless readers of the other kind were held as long, every open was closed"
+echo
+echo "# servers killed while goroutines wait in the poller for their descriptors (qnx/tests/serverdeath)"
+step "./m7-sdclient ./m7-sdcserver ./m7-sdgoserver"
+step "./m7-sdclient -stress=$stress ./m7-sdcserver ./m7-sdgoserver"
+expect "^stress: .*: ok$" "for $stress, every reader returned EBADF or ESRCH within 2 s of the kill of its server, the pipe and TCP I/O alongside saw no error and kept making progress, no goroutine or descriptor was left"
 
 echo
 echo "# a Go client (Go to Go) and a C client (C to Go) against the Go server, with events"

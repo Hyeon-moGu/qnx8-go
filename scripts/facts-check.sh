@@ -5,9 +5,15 @@
 # more facts about QNX 8.0 the port relies on (its leading comment states
 # them). It is built with qcc, run on the target with scripts/qnx-run.sh,
 # and its output saved to evidence/$QNX_ARCH/facts/NAME.txt. The Go
-# reproducers qnx/tests/spawnsem (posix_spawn child state) and
-# qnx/tests/memreturn (heap memory returned to the system) need the built
-# toolchain and are run the same way. With no NAME, all of them are run.
+# reproducers qnx/tests/spawnsem (posix_spawn child state),
+# qnx/tests/memreturn (heap memory returned to the system),
+# qnx/tests/rootswap (os.Root while a directory inside it is replaced; NAME
+# rootswap-go, with a 30 s race) and qnx/tests/eintrnet (no EINTR from
+# net, time, syscall and golang.org/x/sys/unix under signals; 60 s without
+# and 60 s with -signals, built with the patched x/sys of
+# $QNX8GO_WORK/x-sys) need the built toolchain and are run the same way.
+# With no NAME, all of them are run. A NAME fails when one of its runs
+# exits with a status other than 0.
 # Usage: scripts/facts-check.sh [NAME...]
 # Environment: QNX_ARCH, QNX_SDP, QNX8GO_WORK (see lib.sh)
 set -uo pipefail
@@ -26,7 +32,7 @@ case "$QNX_ARCH" in
 esac
 
 if [ $# -eq 0 ]; then
-	set -- $(cd "$src" && ls *.c | sed 's/\.c$//') spawnsem memreturn
+	set -- $(cd "$src" && ls *.c | sed 's/\.c$//') spawnsem memreturn rootswap-go eintrnet
 fi
 
 header() {
@@ -67,6 +73,42 @@ for name in "$@"; do
 			"$here/qnx-run.sh" "$tmp/memreturn" 2>&1
 			echo "exit status: $?"
 		} > "$log"
+	elif [ "$name" = rootswap-go ]; then
+		d=$QNX8GO_ROOT/qnx/tests/rootswap
+		(cd "$d" && GOOS=qnx GOARCH=$goarch CGO_ENABLED=0 GO111MODULE=off \
+			"$QNX8GO_GOROOT/bin/go" build -o "$tmp/rootswap-go" main.go) || { rc=1; continue; }
+		{
+			header "$name" "qnx/tests/rootswap/main.go"
+			echo "# checkout: $(cd "$QNX8GO_GOROOT" && git rev-parse --short HEAD)"
+			echo "\$ ./rootswap-go 30"
+			"$here/qnx-run.sh" "$tmp/rootswap-go" 30 2>&1
+			echo "exit status: $?"
+		} > "$log"
+	elif [ "$name" = eintrnet ]; then
+		# golang.org/x/sys has no qnx support upstream: build in a
+		# workspace that replaces it by the patched checkout.
+		d=$QNX8GO_ROOT/qnx/tests/eintrnet
+		xsys=$QNX8GO_WORK/x-sys
+		cat >"$tmp/go.work" <<EOF
+go $("$QNX8GO_GOROOT/bin/go" env GOVERSION | sed 's/^go//')
+
+use $d
+
+replace golang.org/x/sys => $xsys
+EOF
+		(cd "$d" && GOWORK=$tmp/go.work GOTOOLCHAIN=local GOOS=qnx GOARCH=$goarch CGO_ENABLED=0 \
+			"$QNX8GO_GOROOT/bin/go" build -o "$tmp/eintrnet" .) || { rc=1; continue; }
+		{
+			header "$name" "qnx/tests/eintrnet/main.go"
+			echo "# checkout: $(cd "$QNX8GO_GOROOT" && git rev-parse --short HEAD)"
+			echo "# golang.org/x/sys: $(cd "$xsys" && git describe --tags --always) at $(cd "$xsys" && git rev-parse --short HEAD)"
+			for args in 60 "-signals 60"; do
+				echo "\$ ./eintrnet $args"
+				# shellcheck disable=SC2086 # the arguments are split on purpose
+				"$here/qnx-run.sh" "$tmp/eintrnet" $args 2>&1
+				echo "exit status: $?"
+			done
+		} > "$log"
 	else
 		qcc -V"$variant" -o "$tmp/$name" "$src/$name.c" -lsocket || { rc=1; continue; }
 		{
@@ -76,8 +118,12 @@ for name in "$@"; do
 			echo "exit status: $?"
 		} > "$log"
 	fi
-	grep -q '^exit status: 0$' "$log" || rc=1
-	echo "== $name ($(tail -1 "$log"))"
+	qnx8go_scrub "$log"
+	# Every run of NAME must have exited with status 0.
+	if ! grep -q '^exit status: 0$' "$log" || grep -q '^exit status: [^0]' "$log"; then
+		rc=1
+	fi
+	echo "== $name ($(grep '^exit status: ' "$log" | paste -sd ';' - | sed 's/;/; /g'))"
 	grep -v '^#' "$log" | grep -v '^exit status' | sed 's/^/   /'
 done
 exit $rc

@@ -272,10 +272,10 @@ index 5ea74da..9178083 100644
  // primitives. OS details vary depending on the underlying system, and
 diff --git a/unix/syscall_qnx.go b/unix/syscall_qnx.go
 new file mode 100644
-index 0000000..a76492c
+index 0000000..cfa4df8
 --- /dev/null
 +++ b/unix/syscall_qnx.go
-@@ -0,0 +1,936 @@
+@@ -0,0 +1,935 @@
 +// Copyright 2026 The Go Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style
 +// license that can be found in the LICENSE file.
@@ -300,6 +300,21 @@ index 0000000..a76492c
 +// The socket layer (io-sock) is derived from FreeBSD, so the socket code
 +// follows syscall_bsd.go; it lives in libsocket.so.4. Process and file
 +// system details are QNX's own.
++//
++// Interrupted calls. QNX has no SA_RESTART, and most functions here are
++// messages to a server (a resource manager, io-sock, or the process
++// manager in procnto): a signal that arrives while the thread waits for
++// the reply makes the call fail with EINTR, also where other systems
++// never return it (fstat, lseek). As in package syscall on qnx, the
++// generated wrapper of every //sys function restarts the call while it
++// fails with EINTR, except close, closedir, connect and the calls that
++// wait for a time or for a signal, such as poll, ppoll, select and
++// nanosleep (mksyscall.go, qnxNoRestart). Functions declared //sysnb are
++// kernel calls that neither block nor wait for a server, as their code in
++// the SDP 8.0 libc.so.6 shows: getpid reads thread-local data,
++// gettimeofday the system page, getuid, geteuid, getgid, getegid and
++// getgroups call ConnectClientInfo, settimeofday ClockTime, and uname
++// reads the C library's configuration strings.
 +
 +package unix
 +
@@ -336,12 +351,16 @@ index 0000000..a76492c
 +
 +// Getcwd writes the current directory into buf and returns the number of
 +// bytes written, including the terminating NUL. libc's getcwd returns a
-+// pointer and reports failure with NULL.
++// pointer and reports failure with NULL. Like the generated wrappers, it
++// restarts the call on EINTR.
 +func Getcwd(buf []byte) (n int, err error) {
 +	if len(buf) == 0 {
 +		return 0, EINVAL
 +	}
 +	_, _, e1 := syscall_syscallPtr(libc_getcwd_trampoline_addr, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)), 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscallPtr(libc_getcwd_trampoline_addr, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)), 0)
++	}
 +	if e1 != 0 {
 +		return 0, errnoErr(e1)
 +	}
@@ -369,7 +388,7 @@ index 0000000..a76492c
 + */
 +
 +//sysnb	getgroups(ngid int, gid *_Gid_t) (n int, err error)
-+//sysnb	setgroups(ngid int, gid *_Gid_t) (err error)
++//sys	setgroups(ngid int, gid *_Gid_t) (err error)
 +
 +func Getgroups() (gids []int, err error) {
 +	n, err := getgroups(0, nil)
@@ -476,7 +495,7 @@ index 0000000..a76492c
 +	return Pipe2(p, 0)
 +}
 +
-+//sysnb	pipe2(p *[2]_C_int, flags int) (err error)
++//sys	pipe2(p *[2]_C_int, flags int) (err error)
 +
 +func Pipe2(p []int, flags int) error {
 +	if len(p) != 2 {
@@ -530,49 +549,29 @@ index 0000000..a76492c
 +// dirUpgrade is called after fd was opened from (dirfd, path) with flags.
 +// If fd is a directory opened read-only without O_DIRECTORY, it returns
 +// an O_DIRECTORY descriptor for the same directory and closes fd. On any
-+// failure it returns fd unchanged.
++// failure it returns fd unchanged. Fstat and openat restart on EINTR (QNX
++// has no SA_RESTART; see mksyscall.go), so a signal does not leave a
++// directory un-upgraded.
 +func dirUpgrade(dirfd int, path string, fd int, flags int) int {
 +	if flags&O_DIRECTORY != 0 || flags&O_ACCMODE != O_RDONLY || flags&O_CREAT != 0 {
 +		return fd
 +	}
 +	var st Stat_t
-+	if fstatNoEINTR(fd, &st) != nil || st.Mode&S_IFMT != S_IFDIR {
++	if Fstat(fd, &st) != nil || st.Mode&S_IFMT != S_IFDIR {
 +		return fd
 +	}
-+	dfd, err := openatNoEINTR(dirfd, path, flags|O_DIRECTORY)
++	dfd, err := openat(dirfd, path, flags|O_DIRECTORY, 0)
 +	if err != nil {
 +		return fd
 +	}
 +	var dst Stat_t
-+	if fstatNoEINTR(dfd, &dst) != nil || dst.Dev != st.Dev || dst.Ino != st.Ino {
++	if Fstat(dfd, &dst) != nil || dst.Dev != st.Dev || dst.Ino != st.Ino {
 +		// The path now names something else; keep what was opened.
 +		Close(dfd)
 +		return fd
 +	}
 +	Close(fd)
 +	return dfd
-+}
-+
-+// QNX has no SA_RESTART: a signal that arrives during a call that is a
-+// message to a resource manager, such as fstat or openat, makes the call
-+// fail with EINTR. The calls made by dirUpgrade are retried, or a
-+// directory would silently stay un-upgraded.
-+
-+func fstatNoEINTR(fd int, st *Stat_t) error {
-+	for {
-+		if err := Fstat(fd, st); err != EINTR {
-+			return err
-+		}
-+	}
-+}
-+
-+func openatNoEINTR(dirfd int, path string, flags int) (int, error) {
-+	for {
-+		fd, err := openat(dirfd, path, flags, 0)
-+		if err != EINTR {
-+			return fd, err
-+		}
-+	}
 +}
 +
 +// ReadDirent reads directory entries from fd into buf as struct dirent
@@ -640,13 +639,13 @@ index 0000000..a76492c
 +//sys	accept4(s int, rsa *RawSockaddrAny, addrlen *_Socklen, flags int) (fd int, err error)
 +//sys	bind(s int, addr unsafe.Pointer, addrlen _Socklen) (err error)
 +//sys	connect(s int, addr unsafe.Pointer, addrlen _Socklen) (err error)
-+//sysnb	socket(domain int, typ int, proto int) (fd int, err error)
++//sys	socket(domain int, typ int, proto int) (fd int, err error)
 +//sys	getsockopt(s int, level int, name int, val unsafe.Pointer, vallen *_Socklen) (err error)
 +//sys	setsockopt(s int, level int, name int, val unsafe.Pointer, vallen uintptr) (err error)
-+//sysnb	getpeername(fd int, rsa *RawSockaddrAny, addrlen *_Socklen) (err error)
-+//sysnb	getsockname(fd int, rsa *RawSockaddrAny, addrlen *_Socklen) (err error)
++//sys	getpeername(fd int, rsa *RawSockaddrAny, addrlen *_Socklen) (err error)
++//sys	getsockname(fd int, rsa *RawSockaddrAny, addrlen *_Socklen) (err error)
 +//sys	Shutdown(s int, how int) (err error)
-+//sysnb	socketpair(domain int, typ int, proto int, fd *[2]int32) (err error)
++//sys	socketpair(domain int, typ int, proto int, fd *[2]int32) (err error)
 +//sys	recvfrom(fd int, p []byte, flags int, from *RawSockaddrAny, fromlen *_Socklen) (n int, err error)
 +//sys	sendto(s int, buf []byte, flags int, to unsafe.Pointer, addrlen _Socklen) (err error)
 +//sys	recvmsg(s int, msg *Msghdr, flags int) (n int, err error)
@@ -1150,14 +1149,14 @@ index 0000000..a76492c
 +//sysnb	Getegid() (egid int)
 +//sysnb	Geteuid() (uid int)
 +//sysnb	Getgid() (gid int)
-+//sysnb	Getpgid(pid int) (pgid int, err error)
-+//sysnb	Getpgrp() (pgrp int)
++//sys	Getpgid(pid int) (pgid int, err error)
++//sys	Getpgrp() (pgrp int)
 +//sysnb	Getpid() (pid int)
-+//sysnb	Getppid() (ppid int)
++//sys	Getppid() (ppid int)
 +//sys	Getpriority(which int, who int) (prio int, err error)
-+//sysnb	Getrlimit(which int, lim *Rlimit) (err error)
-+//sysnb	Getrusage(who int, rusage *Rusage) (err error)
-+//sysnb	Getsid(pid int) (sid int, err error)
++//sys	Getrlimit(which int, lim *Rlimit) (err error)
++//sys	Getrusage(who int, rusage *Rusage) (err error)
++//sys	Getsid(pid int) (sid int, err error)
 +//sysnb	Gettimeofday(tv *Timeval) (err error)
 +//sysnb	Getuid() (uid int)
 +//sys	Kill(pid int, signum syscall.Signal) (err error)
@@ -1183,16 +1182,16 @@ index 0000000..a76492c
 +//sys	Renameat(fromfd int, from string, tofd int, to string) (err error)
 +//sys	Rmdir(path string) (err error)
 +//sys	Select(nfd int, r *FdSet, w *FdSet, e *FdSet, timeout *Timeval) (n int, err error)
-+//sysnb	Setegid(egid int) (err error)
-+//sysnb	Seteuid(euid int) (err error)
-+//sysnb	Setgid(gid int) (err error)
-+//sysnb	Setpgid(pid int, pgid int) (err error)
++//sys	Setegid(egid int) (err error)
++//sys	Seteuid(euid int) (err error)
++//sys	Setgid(gid int) (err error)
++//sys	Setpgid(pid int, pgid int) (err error)
 +//sys	Setpriority(which int, who int, prio int) (err error)
-+//sysnb	Setregid(rgid int, egid int) (err error)
-+//sysnb	Setreuid(ruid int, euid int) (err error)
-+//sysnb	Setsid() (pid int, err error)
++//sys	Setregid(rgid int, egid int) (err error)
++//sys	Setreuid(ruid int, euid int) (err error)
++//sys	Setsid() (pid int, err error)
 +//sysnb	Settimeofday(tp *Timeval) (err error)
-+//sysnb	Setuid(uid int) (err error)
++//sys	Setuid(uid int) (err error)
 +//sys	Stat(path string, stat *Stat_t) (err error)
 +//sys	Statvfs(path string, buf *Statvfs_t) (err error)
 +//sys	Symlink(path string, link string) (err error)
@@ -3321,10 +3320,10 @@ index 0000000..9fc42da
 +}
 diff --git a/unix/zsyscall_qnx_amd64.go b/unix/zsyscall_qnx_amd64.go
 new file mode 100644
-index 0000000..a6ad3a1
+index 0000000..5d345e4
 --- /dev/null
 +++ b/unix/zsyscall_qnx_amd64.go
-@@ -0,0 +1,1997 @@
+@@ -0,0 +1,2315 @@
 +// go run mksyscall.go -qnx -libc -tags qnx,amd64 syscall_qnx.go syscall_qnx_amd64.go
 +// Code generated by the command above; see README.md. DO NOT EDIT.
 +
@@ -3357,7 +3356,10 @@ index 0000000..a6ad3a1
 +// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
 +
 +func setgroups(ngid int, gid *_Gid_t) (err error) {
-+	_, _, e1 := syscall_rawSyscall(libc_setgroups_trampoline_addr, uintptr(ngid), uintptr(unsafe.Pointer(gid)), 0)
++	_, _, e1 := syscall_syscall(libc_setgroups_trampoline_addr, uintptr(ngid), uintptr(unsafe.Pointer(gid)), 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_setgroups_trampoline_addr, uintptr(ngid), uintptr(unsafe.Pointer(gid)), 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -3372,6 +3374,9 @@ index 0000000..a6ad3a1
 +
 +func wait4(pid int, wstatus *_C_int, options int, rusage *Rusage) (wpid int, err error) {
 +	r0, _, e1 := syscall_syscall6(libc_wait4_trampoline_addr, uintptr(pid), uintptr(unsafe.Pointer(wstatus)), uintptr(options), uintptr(unsafe.Pointer(rusage)), 0, 0)
++	for e1 == EINTR {
++		r0, _, e1 = syscall_syscall6(libc_wait4_trampoline_addr, uintptr(pid), uintptr(unsafe.Pointer(wstatus)), uintptr(options), uintptr(unsafe.Pointer(rusage)), 0, 0)
++	}
 +	wpid = int(r0)
 +	if e1 != 0 {
 +		err = errnoErr(e1)
@@ -3386,7 +3391,10 @@ index 0000000..a6ad3a1
 +// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
 +
 +func pipe2(p *[2]_C_int, flags int) (err error) {
-+	_, _, e1 := syscall_rawSyscall(libc_pipe2_trampoline_addr, uintptr(unsafe.Pointer(p)), uintptr(flags), 0)
++	_, _, e1 := syscall_syscall(libc_pipe2_trampoline_addr, uintptr(unsafe.Pointer(p)), uintptr(flags), 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_pipe2_trampoline_addr, uintptr(unsafe.Pointer(p)), uintptr(flags), 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -3406,6 +3414,9 @@ index 0000000..a6ad3a1
 +		return
 +	}
 +	r0, _, e1 := syscall_syscall(libc_open_trampoline_addr, uintptr(unsafe.Pointer(_p0)), uintptr(mode), uintptr(perm))
++	for e1 == EINTR {
++		r0, _, e1 = syscall_syscall(libc_open_trampoline_addr, uintptr(unsafe.Pointer(_p0)), uintptr(mode), uintptr(perm))
++	}
 +	fd = int(r0)
 +	if e1 != 0 {
 +		err = errnoErr(e1)
@@ -3426,6 +3437,9 @@ index 0000000..a6ad3a1
 +		return
 +	}
 +	r0, _, e1 := syscall_syscall6(libc_openat_trampoline_addr, uintptr(dirfd), uintptr(unsafe.Pointer(_p0)), uintptr(mode), uintptr(perm), 0, 0)
++	for e1 == EINTR {
++		r0, _, e1 = syscall_syscall6(libc_openat_trampoline_addr, uintptr(dirfd), uintptr(unsafe.Pointer(_p0)), uintptr(mode), uintptr(perm), 0, 0)
++	}
 +	fd = int(r0)
 +	if e1 != 0 {
 +		err = errnoErr(e1)
@@ -3441,6 +3455,9 @@ index 0000000..a6ad3a1
 +
 +func accept(s int, rsa *RawSockaddrAny, addrlen *_Socklen) (fd int, err error) {
 +	r0, _, e1 := syscall_syscall(libc_accept_trampoline_addr, uintptr(s), uintptr(unsafe.Pointer(rsa)), uintptr(unsafe.Pointer(addrlen)))
++	for e1 == EINTR {
++		r0, _, e1 = syscall_syscall(libc_accept_trampoline_addr, uintptr(s), uintptr(unsafe.Pointer(rsa)), uintptr(unsafe.Pointer(addrlen)))
++	}
 +	fd = int(r0)
 +	if e1 != 0 {
 +		err = errnoErr(e1)
@@ -3456,6 +3473,9 @@ index 0000000..a6ad3a1
 +
 +func accept4(s int, rsa *RawSockaddrAny, addrlen *_Socklen, flags int) (fd int, err error) {
 +	r0, _, e1 := syscall_syscall6(libc_accept4_trampoline_addr, uintptr(s), uintptr(unsafe.Pointer(rsa)), uintptr(unsafe.Pointer(addrlen)), uintptr(flags), 0, 0)
++	for e1 == EINTR {
++		r0, _, e1 = syscall_syscall6(libc_accept4_trampoline_addr, uintptr(s), uintptr(unsafe.Pointer(rsa)), uintptr(unsafe.Pointer(addrlen)), uintptr(flags), 0, 0)
++	}
 +	fd = int(r0)
 +	if e1 != 0 {
 +		err = errnoErr(e1)
@@ -3471,6 +3491,9 @@ index 0000000..a6ad3a1
 +
 +func bind(s int, addr unsafe.Pointer, addrlen _Socklen) (err error) {
 +	_, _, e1 := syscall_syscall(libc_bind_trampoline_addr, uintptr(s), uintptr(addr), uintptr(addrlen))
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_bind_trampoline_addr, uintptr(s), uintptr(addr), uintptr(addrlen))
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -3498,7 +3521,10 @@ index 0000000..a6ad3a1
 +// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
 +
 +func socket(domain int, typ int, proto int) (fd int, err error) {
-+	r0, _, e1 := syscall_rawSyscall(libc_socket_trampoline_addr, uintptr(domain), uintptr(typ), uintptr(proto))
++	r0, _, e1 := syscall_syscall(libc_socket_trampoline_addr, uintptr(domain), uintptr(typ), uintptr(proto))
++	for e1 == EINTR {
++		r0, _, e1 = syscall_syscall(libc_socket_trampoline_addr, uintptr(domain), uintptr(typ), uintptr(proto))
++	}
 +	fd = int(r0)
 +	if e1 != 0 {
 +		err = errnoErr(e1)
@@ -3514,6 +3540,9 @@ index 0000000..a6ad3a1
 +
 +func getsockopt(s int, level int, name int, val unsafe.Pointer, vallen *_Socklen) (err error) {
 +	_, _, e1 := syscall_syscall6(libc_getsockopt_trampoline_addr, uintptr(s), uintptr(level), uintptr(name), uintptr(val), uintptr(unsafe.Pointer(vallen)), 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall6(libc_getsockopt_trampoline_addr, uintptr(s), uintptr(level), uintptr(name), uintptr(val), uintptr(unsafe.Pointer(vallen)), 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -3528,6 +3557,9 @@ index 0000000..a6ad3a1
 +
 +func setsockopt(s int, level int, name int, val unsafe.Pointer, vallen uintptr) (err error) {
 +	_, _, e1 := syscall_syscall6(libc_setsockopt_trampoline_addr, uintptr(s), uintptr(level), uintptr(name), uintptr(val), uintptr(vallen), 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall6(libc_setsockopt_trampoline_addr, uintptr(s), uintptr(level), uintptr(name), uintptr(val), uintptr(vallen), 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -3541,7 +3573,10 @@ index 0000000..a6ad3a1
 +// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
 +
 +func getpeername(fd int, rsa *RawSockaddrAny, addrlen *_Socklen) (err error) {
-+	_, _, e1 := syscall_rawSyscall(libc_getpeername_trampoline_addr, uintptr(fd), uintptr(unsafe.Pointer(rsa)), uintptr(unsafe.Pointer(addrlen)))
++	_, _, e1 := syscall_syscall(libc_getpeername_trampoline_addr, uintptr(fd), uintptr(unsafe.Pointer(rsa)), uintptr(unsafe.Pointer(addrlen)))
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_getpeername_trampoline_addr, uintptr(fd), uintptr(unsafe.Pointer(rsa)), uintptr(unsafe.Pointer(addrlen)))
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -3555,7 +3590,10 @@ index 0000000..a6ad3a1
 +// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
 +
 +func getsockname(fd int, rsa *RawSockaddrAny, addrlen *_Socklen) (err error) {
-+	_, _, e1 := syscall_rawSyscall(libc_getsockname_trampoline_addr, uintptr(fd), uintptr(unsafe.Pointer(rsa)), uintptr(unsafe.Pointer(addrlen)))
++	_, _, e1 := syscall_syscall(libc_getsockname_trampoline_addr, uintptr(fd), uintptr(unsafe.Pointer(rsa)), uintptr(unsafe.Pointer(addrlen)))
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_getsockname_trampoline_addr, uintptr(fd), uintptr(unsafe.Pointer(rsa)), uintptr(unsafe.Pointer(addrlen)))
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -3570,6 +3608,9 @@ index 0000000..a6ad3a1
 +
 +func Shutdown(s int, how int) (err error) {
 +	_, _, e1 := syscall_syscall(libc_shutdown_trampoline_addr, uintptr(s), uintptr(how), 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_shutdown_trampoline_addr, uintptr(s), uintptr(how), 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -3583,7 +3624,10 @@ index 0000000..a6ad3a1
 +// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
 +
 +func socketpair(domain int, typ int, proto int, fd *[2]int32) (err error) {
-+	_, _, e1 := syscall_rawSyscall6(libc_socketpair_trampoline_addr, uintptr(domain), uintptr(typ), uintptr(proto), uintptr(unsafe.Pointer(fd)), 0, 0)
++	_, _, e1 := syscall_syscall6(libc_socketpair_trampoline_addr, uintptr(domain), uintptr(typ), uintptr(proto), uintptr(unsafe.Pointer(fd)), 0, 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall6(libc_socketpair_trampoline_addr, uintptr(domain), uintptr(typ), uintptr(proto), uintptr(unsafe.Pointer(fd)), 0, 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -3604,6 +3648,9 @@ index 0000000..a6ad3a1
 +		_p0 = unsafe.Pointer(&_zero)
 +	}
 +	r0, _, e1 := syscall_syscall6(libc_recvfrom_trampoline_addr, uintptr(fd), uintptr(_p0), uintptr(len(p)), uintptr(flags), uintptr(unsafe.Pointer(from)), uintptr(unsafe.Pointer(fromlen)))
++	for e1 == EINTR {
++		r0, _, e1 = syscall_syscall6(libc_recvfrom_trampoline_addr, uintptr(fd), uintptr(_p0), uintptr(len(p)), uintptr(flags), uintptr(unsafe.Pointer(from)), uintptr(unsafe.Pointer(fromlen)))
++	}
 +	n = int(r0)
 +	if e1 != 0 {
 +		err = errnoErr(e1)
@@ -3625,6 +3672,9 @@ index 0000000..a6ad3a1
 +		_p0 = unsafe.Pointer(&_zero)
 +	}
 +	_, _, e1 := syscall_syscall6(libc_sendto_trampoline_addr, uintptr(s), uintptr(_p0), uintptr(len(buf)), uintptr(flags), uintptr(to), uintptr(addrlen))
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall6(libc_sendto_trampoline_addr, uintptr(s), uintptr(_p0), uintptr(len(buf)), uintptr(flags), uintptr(to), uintptr(addrlen))
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -3639,6 +3689,9 @@ index 0000000..a6ad3a1
 +
 +func recvmsg(s int, msg *Msghdr, flags int) (n int, err error) {
 +	r0, _, e1 := syscall_syscall(libc_recvmsg_trampoline_addr, uintptr(s), uintptr(unsafe.Pointer(msg)), uintptr(flags))
++	for e1 == EINTR {
++		r0, _, e1 = syscall_syscall(libc_recvmsg_trampoline_addr, uintptr(s), uintptr(unsafe.Pointer(msg)), uintptr(flags))
++	}
 +	n = int(r0)
 +	if e1 != 0 {
 +		err = errnoErr(e1)
@@ -3654,6 +3707,9 @@ index 0000000..a6ad3a1
 +
 +func sendmsg(s int, msg *Msghdr, flags int) (n int, err error) {
 +	r0, _, e1 := syscall_syscall(libc_sendmsg_trampoline_addr, uintptr(s), uintptr(unsafe.Pointer(msg)), uintptr(flags))
++	for e1 == EINTR {
++		r0, _, e1 = syscall_syscall(libc_sendmsg_trampoline_addr, uintptr(s), uintptr(unsafe.Pointer(msg)), uintptr(flags))
++	}
 +	n = int(r0)
 +	if e1 != 0 {
 +		err = errnoErr(e1)
@@ -3675,6 +3731,9 @@ index 0000000..a6ad3a1
 +		_p0 = unsafe.Pointer(&_zero)
 +	}
 +	_, _, e1 := syscall_syscall6(libc_sysctl_trampoline_addr, uintptr(_p0), uintptr(len(mib)), uintptr(unsafe.Pointer(old)), uintptr(unsafe.Pointer(oldlen)), uintptr(unsafe.Pointer(new)), uintptr(newlen))
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall6(libc_sysctl_trampoline_addr, uintptr(_p0), uintptr(len(mib)), uintptr(unsafe.Pointer(old)), uintptr(unsafe.Pointer(oldlen)), uintptr(unsafe.Pointer(new)), uintptr(newlen))
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -3689,6 +3748,9 @@ index 0000000..a6ad3a1
 +
 +func sysctlnametomib(name *byte, mibp *_C_int, sizep *uintptr) (err error) {
 +	_, _, e1 := syscall_syscall(libc_sysctlnametomib_trampoline_addr, uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(mibp)), uintptr(unsafe.Pointer(sizep)))
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_sysctlnametomib_trampoline_addr, uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(mibp)), uintptr(unsafe.Pointer(sizep)))
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -3708,6 +3770,9 @@ index 0000000..a6ad3a1
 +		return
 +	}
 +	_, _, e1 := syscall_syscall(libc_utimes_trampoline_addr, uintptr(unsafe.Pointer(_p0)), uintptr(unsafe.Pointer(timeval)), 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_utimes_trampoline_addr, uintptr(unsafe.Pointer(_p0)), uintptr(unsafe.Pointer(timeval)), 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -3727,6 +3792,9 @@ index 0000000..a6ad3a1
 +		return
 +	}
 +	_, _, e1 := syscall_syscall6(libc_utimensat_trampoline_addr, uintptr(dirfd), uintptr(unsafe.Pointer(_p0)), uintptr(unsafe.Pointer(times)), uintptr(flags), 0, 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall6(libc_utimensat_trampoline_addr, uintptr(dirfd), uintptr(unsafe.Pointer(_p0)), uintptr(unsafe.Pointer(times)), uintptr(flags), 0, 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -3741,6 +3809,9 @@ index 0000000..a6ad3a1
 +
 +func futimens(fd int, times *[2]Timespec) (err error) {
 +	_, _, e1 := syscall_syscall(libc_futimens_trampoline_addr, uintptr(fd), uintptr(unsafe.Pointer(times)), 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_futimens_trampoline_addr, uintptr(fd), uintptr(unsafe.Pointer(times)), 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -3791,6 +3862,9 @@ index 0000000..a6ad3a1
 +		_p0 = unsafe.Pointer(&_zero)
 +	}
 +	r0, _, e1 := syscall_syscall(libc_readv_trampoline_addr, uintptr(fd), uintptr(_p0), uintptr(len(iovecs)))
++	for e1 == EINTR {
++		r0, _, e1 = syscall_syscall(libc_readv_trampoline_addr, uintptr(fd), uintptr(_p0), uintptr(len(iovecs)))
++	}
 +	n = int(r0)
 +	if e1 != 0 {
 +		err = errnoErr(e1)
@@ -3812,6 +3886,9 @@ index 0000000..a6ad3a1
 +		_p0 = unsafe.Pointer(&_zero)
 +	}
 +	r0, _, e1 := syscall_syscall(libc_writev_trampoline_addr, uintptr(fd), uintptr(_p0), uintptr(len(iovecs)))
++	for e1 == EINTR {
++		r0, _, e1 = syscall_syscall(libc_writev_trampoline_addr, uintptr(fd), uintptr(_p0), uintptr(len(iovecs)))
++	}
 +	n = int(r0)
 +	if e1 != 0 {
 +		err = errnoErr(e1)
@@ -3827,6 +3904,9 @@ index 0000000..a6ad3a1
 +
 +func fcntl(fd int, cmd int, arg int) (n int, err error) {
 +	r0, _, e1 := syscall_syscall(libc_fcntl_trampoline_addr, uintptr(fd), uintptr(cmd), uintptr(arg))
++	for e1 == EINTR {
++		r0, _, e1 = syscall_syscall(libc_fcntl_trampoline_addr, uintptr(fd), uintptr(cmd), uintptr(arg))
++	}
 +	n = int(r0)
 +	if e1 != 0 {
 +		err = errnoErr(e1)
@@ -3842,6 +3922,9 @@ index 0000000..a6ad3a1
 +
 +func fcntlPtr(fd int, cmd int, arg unsafe.Pointer) (n int, err error) {
 +	r0, _, e1 := syscall_syscall(libc_fcntl_trampoline_addr, uintptr(fd), uintptr(cmd), uintptr(arg))
++	for e1 == EINTR {
++		r0, _, e1 = syscall_syscall(libc_fcntl_trampoline_addr, uintptr(fd), uintptr(cmd), uintptr(arg))
++	}
 +	n = int(r0)
 +	if e1 != 0 {
 +		err = errnoErr(e1)
@@ -3853,6 +3936,9 @@ index 0000000..a6ad3a1
 +
 +func ioctl(fd int, req uint, arg uintptr) (err error) {
 +	_, _, e1 := syscall_syscall(libc_ioctl_trampoline_addr, uintptr(fd), uintptr(req), uintptr(arg))
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_ioctl_trampoline_addr, uintptr(fd), uintptr(req), uintptr(arg))
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -3867,6 +3953,9 @@ index 0000000..a6ad3a1
 +
 +func ioctlPtr(fd int, req uint, arg unsafe.Pointer) (err error) {
 +	_, _, e1 := syscall_syscall(libc_ioctl_trampoline_addr, uintptr(fd), uintptr(req), uintptr(arg))
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_ioctl_trampoline_addr, uintptr(fd), uintptr(req), uintptr(arg))
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -3882,6 +3971,9 @@ index 0000000..a6ad3a1
 +		return
 +	}
 +	_, _, e1 := syscall_syscall(libc_access_trampoline_addr, uintptr(unsafe.Pointer(_p0)), uintptr(mode), 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_access_trampoline_addr, uintptr(unsafe.Pointer(_p0)), uintptr(mode), 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -3901,6 +3993,9 @@ index 0000000..a6ad3a1
 +		return
 +	}
 +	_, _, e1 := syscall_syscall(libc_chdir_trampoline_addr, uintptr(unsafe.Pointer(_p0)), 0, 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_chdir_trampoline_addr, uintptr(unsafe.Pointer(_p0)), 0, 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -3920,6 +4015,9 @@ index 0000000..a6ad3a1
 +		return
 +	}
 +	_, _, e1 := syscall_syscall(libc_chmod_trampoline_addr, uintptr(unsafe.Pointer(_p0)), uintptr(mode), 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_chmod_trampoline_addr, uintptr(unsafe.Pointer(_p0)), uintptr(mode), 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -3939,6 +4037,9 @@ index 0000000..a6ad3a1
 +		return
 +	}
 +	_, _, e1 := syscall_syscall(libc_chown_trampoline_addr, uintptr(unsafe.Pointer(_p0)), uintptr(uid), uintptr(gid))
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_chown_trampoline_addr, uintptr(unsafe.Pointer(_p0)), uintptr(uid), uintptr(gid))
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -3958,6 +4059,9 @@ index 0000000..a6ad3a1
 +		return
 +	}
 +	_, _, e1 := syscall_syscall(libc_chroot_trampoline_addr, uintptr(unsafe.Pointer(_p0)), 0, 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_chroot_trampoline_addr, uintptr(unsafe.Pointer(_p0)), 0, 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -3972,6 +4076,9 @@ index 0000000..a6ad3a1
 +
 +func ClockGettime(clockid int32, time *Timespec) (err error) {
 +	_, _, e1 := syscall_syscall(libc_clock_gettime_trampoline_addr, uintptr(clockid), uintptr(unsafe.Pointer(time)), 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_clock_gettime_trampoline_addr, uintptr(clockid), uintptr(unsafe.Pointer(time)), 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -3986,6 +4093,9 @@ index 0000000..a6ad3a1
 +
 +func Dup(fd int) (nfd int, err error) {
 +	r0, _, e1 := syscall_syscall(libc_dup_trampoline_addr, uintptr(fd), 0, 0)
++	for e1 == EINTR {
++		r0, _, e1 = syscall_syscall(libc_dup_trampoline_addr, uintptr(fd), 0, 0)
++	}
 +	nfd = int(r0)
 +	if e1 != 0 {
 +		err = errnoErr(e1)
@@ -4001,6 +4111,9 @@ index 0000000..a6ad3a1
 +
 +func Dup2(from int, to int) (err error) {
 +	_, _, e1 := syscall_syscall(libc_dup2_trampoline_addr, uintptr(from), uintptr(to), 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_dup2_trampoline_addr, uintptr(from), uintptr(to), 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -4014,7 +4127,10 @@ index 0000000..a6ad3a1
 +// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
 +
 +func Exit(code int) {
-+	syscall_syscall(libc_exit_trampoline_addr, uintptr(code), 0, 0)
++	_, _, e1 := syscall_syscall(libc_exit_trampoline_addr, uintptr(code), 0, 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_exit_trampoline_addr, uintptr(code), 0, 0)
++	}
 +	return
 +}
 +
@@ -4031,6 +4147,9 @@ index 0000000..a6ad3a1
 +		return
 +	}
 +	_, _, e1 := syscall_syscall6(libc_faccessat_trampoline_addr, uintptr(dirfd), uintptr(unsafe.Pointer(_p0)), uintptr(mode), uintptr(flags), 0, 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall6(libc_faccessat_trampoline_addr, uintptr(dirfd), uintptr(unsafe.Pointer(_p0)), uintptr(mode), uintptr(flags), 0, 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -4045,6 +4164,9 @@ index 0000000..a6ad3a1
 +
 +func Fchdir(fd int) (err error) {
 +	_, _, e1 := syscall_syscall(libc_fchdir_trampoline_addr, uintptr(fd), 0, 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_fchdir_trampoline_addr, uintptr(fd), 0, 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -4059,6 +4181,9 @@ index 0000000..a6ad3a1
 +
 +func Fchmod(fd int, mode uint32) (err error) {
 +	_, _, e1 := syscall_syscall(libc_fchmod_trampoline_addr, uintptr(fd), uintptr(mode), 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_fchmod_trampoline_addr, uintptr(fd), uintptr(mode), 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -4078,6 +4203,9 @@ index 0000000..a6ad3a1
 +		return
 +	}
 +	_, _, e1 := syscall_syscall6(libc_fchmodat_trampoline_addr, uintptr(dirfd), uintptr(unsafe.Pointer(_p0)), uintptr(mode), uintptr(flags), 0, 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall6(libc_fchmodat_trampoline_addr, uintptr(dirfd), uintptr(unsafe.Pointer(_p0)), uintptr(mode), uintptr(flags), 0, 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -4092,6 +4220,9 @@ index 0000000..a6ad3a1
 +
 +func Fchown(fd int, uid int, gid int) (err error) {
 +	_, _, e1 := syscall_syscall(libc_fchown_trampoline_addr, uintptr(fd), uintptr(uid), uintptr(gid))
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_fchown_trampoline_addr, uintptr(fd), uintptr(uid), uintptr(gid))
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -4111,6 +4242,9 @@ index 0000000..a6ad3a1
 +		return
 +	}
 +	_, _, e1 := syscall_syscall6(libc_fchownat_trampoline_addr, uintptr(dirfd), uintptr(unsafe.Pointer(_p0)), uintptr(uid), uintptr(gid), uintptr(flags), 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall6(libc_fchownat_trampoline_addr, uintptr(dirfd), uintptr(unsafe.Pointer(_p0)), uintptr(uid), uintptr(gid), uintptr(flags), 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -4125,6 +4259,9 @@ index 0000000..a6ad3a1
 +
 +func Flock(fd int, how int) (err error) {
 +	_, _, e1 := syscall_syscall(libc_flock_trampoline_addr, uintptr(fd), uintptr(how), 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_flock_trampoline_addr, uintptr(fd), uintptr(how), 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -4139,6 +4276,9 @@ index 0000000..a6ad3a1
 +
 +func Fpathconf(fd int, name int) (val int, err error) {
 +	r0, _, e1 := syscall_syscall(libc_fpathconf_trampoline_addr, uintptr(fd), uintptr(name), 0)
++	for e1 == EINTR {
++		r0, _, e1 = syscall_syscall(libc_fpathconf_trampoline_addr, uintptr(fd), uintptr(name), 0)
++	}
 +	val = int(r0)
 +	if e1 != 0 {
 +		err = errnoErr(e1)
@@ -4154,6 +4294,9 @@ index 0000000..a6ad3a1
 +
 +func Fstat(fd int, stat *Stat_t) (err error) {
 +	_, _, e1 := syscall_syscall(libc_fstat_trampoline_addr, uintptr(fd), uintptr(unsafe.Pointer(stat)), 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_fstat_trampoline_addr, uintptr(fd), uintptr(unsafe.Pointer(stat)), 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -4173,6 +4316,9 @@ index 0000000..a6ad3a1
 +		return
 +	}
 +	_, _, e1 := syscall_syscall6(libc_fstatat_trampoline_addr, uintptr(fd), uintptr(unsafe.Pointer(_p0)), uintptr(unsafe.Pointer(stat)), uintptr(flags), 0, 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall6(libc_fstatat_trampoline_addr, uintptr(fd), uintptr(unsafe.Pointer(_p0)), uintptr(unsafe.Pointer(stat)), uintptr(flags), 0, 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -4187,6 +4333,9 @@ index 0000000..a6ad3a1
 +
 +func Fstatvfs(fd int, buf *Statvfs_t) (err error) {
 +	_, _, e1 := syscall_syscall(libc_fstatvfs_trampoline_addr, uintptr(fd), uintptr(unsafe.Pointer(buf)), 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_fstatvfs_trampoline_addr, uintptr(fd), uintptr(unsafe.Pointer(buf)), 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -4201,6 +4350,9 @@ index 0000000..a6ad3a1
 +
 +func Ftruncate(fd int, length int64) (err error) {
 +	_, _, e1 := syscall_syscall(libc_ftruncate_trampoline_addr, uintptr(fd), uintptr(length), 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_ftruncate_trampoline_addr, uintptr(fd), uintptr(length), 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -4250,7 +4402,10 @@ index 0000000..a6ad3a1
 +// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
 +
 +func Getpgid(pid int) (pgid int, err error) {
-+	r0, _, e1 := syscall_rawSyscall(libc_getpgid_trampoline_addr, uintptr(pid), 0, 0)
++	r0, _, e1 := syscall_syscall(libc_getpgid_trampoline_addr, uintptr(pid), 0, 0)
++	for e1 == EINTR {
++		r0, _, e1 = syscall_syscall(libc_getpgid_trampoline_addr, uintptr(pid), 0, 0)
++	}
 +	pgid = int(r0)
 +	if e1 != 0 {
 +		err = errnoErr(e1)
@@ -4265,7 +4420,10 @@ index 0000000..a6ad3a1
 +// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
 +
 +func Getpgrp() (pgrp int) {
-+	r0, _, _ := syscall_rawSyscall(libc_getpgrp_trampoline_addr, 0, 0, 0)
++	r0, _, e1 := syscall_syscall(libc_getpgrp_trampoline_addr, 0, 0, 0)
++	for e1 == EINTR {
++		r0, _, e1 = syscall_syscall(libc_getpgrp_trampoline_addr, 0, 0, 0)
++	}
 +	pgrp = int(r0)
 +	return
 +}
@@ -4289,7 +4447,10 @@ index 0000000..a6ad3a1
 +// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
 +
 +func Getppid() (ppid int) {
-+	r0, _, _ := syscall_rawSyscall(libc_getppid_trampoline_addr, 0, 0, 0)
++	r0, _, e1 := syscall_syscall(libc_getppid_trampoline_addr, 0, 0, 0)
++	for e1 == EINTR {
++		r0, _, e1 = syscall_syscall(libc_getppid_trampoline_addr, 0, 0, 0)
++	}
 +	ppid = int(r0)
 +	return
 +}
@@ -4302,6 +4463,9 @@ index 0000000..a6ad3a1
 +
 +func Getpriority(which int, who int) (prio int, err error) {
 +	r0, _, e1 := syscall_syscall(libc_getpriority_trampoline_addr, uintptr(which), uintptr(who), 0)
++	for e1 == EINTR {
++		r0, _, e1 = syscall_syscall(libc_getpriority_trampoline_addr, uintptr(which), uintptr(who), 0)
++	}
 +	prio = int(r0)
 +	if e1 != 0 {
 +		err = errnoErr(e1)
@@ -4316,7 +4480,10 @@ index 0000000..a6ad3a1
 +// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
 +
 +func Getrlimit(which int, lim *Rlimit) (err error) {
-+	_, _, e1 := syscall_rawSyscall(libc_getrlimit_trampoline_addr, uintptr(which), uintptr(unsafe.Pointer(lim)), 0)
++	_, _, e1 := syscall_syscall(libc_getrlimit_trampoline_addr, uintptr(which), uintptr(unsafe.Pointer(lim)), 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_getrlimit_trampoline_addr, uintptr(which), uintptr(unsafe.Pointer(lim)), 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -4330,7 +4497,10 @@ index 0000000..a6ad3a1
 +// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
 +
 +func Getrusage(who int, rusage *Rusage) (err error) {
-+	_, _, e1 := syscall_rawSyscall(libc_getrusage_trampoline_addr, uintptr(who), uintptr(unsafe.Pointer(rusage)), 0)
++	_, _, e1 := syscall_syscall(libc_getrusage_trampoline_addr, uintptr(who), uintptr(unsafe.Pointer(rusage)), 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_getrusage_trampoline_addr, uintptr(who), uintptr(unsafe.Pointer(rusage)), 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -4344,7 +4514,10 @@ index 0000000..a6ad3a1
 +// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
 +
 +func Getsid(pid int) (sid int, err error) {
-+	r0, _, e1 := syscall_rawSyscall(libc_getsid_trampoline_addr, uintptr(pid), 0, 0)
++	r0, _, e1 := syscall_syscall(libc_getsid_trampoline_addr, uintptr(pid), 0, 0)
++	for e1 == EINTR {
++		r0, _, e1 = syscall_syscall(libc_getsid_trampoline_addr, uintptr(pid), 0, 0)
++	}
 +	sid = int(r0)
 +	if e1 != 0 {
 +		err = errnoErr(e1)
@@ -4386,6 +4559,9 @@ index 0000000..a6ad3a1
 +
 +func Kill(pid int, signum syscall.Signal) (err error) {
 +	_, _, e1 := syscall_syscall(libc_kill_trampoline_addr, uintptr(pid), uintptr(signum), 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_kill_trampoline_addr, uintptr(pid), uintptr(signum), 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -4405,6 +4581,9 @@ index 0000000..a6ad3a1
 +		return
 +	}
 +	_, _, e1 := syscall_syscall(libc_lchown_trampoline_addr, uintptr(unsafe.Pointer(_p0)), uintptr(uid), uintptr(gid))
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_lchown_trampoline_addr, uintptr(unsafe.Pointer(_p0)), uintptr(uid), uintptr(gid))
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -4429,6 +4608,9 @@ index 0000000..a6ad3a1
 +		return
 +	}
 +	_, _, e1 := syscall_syscall(libc_link_trampoline_addr, uintptr(unsafe.Pointer(_p0)), uintptr(unsafe.Pointer(_p1)), 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_link_trampoline_addr, uintptr(unsafe.Pointer(_p0)), uintptr(unsafe.Pointer(_p1)), 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -4453,6 +4635,9 @@ index 0000000..a6ad3a1
 +		return
 +	}
 +	_, _, e1 := syscall_syscall6(libc_linkat_trampoline_addr, uintptr(pathfd), uintptr(unsafe.Pointer(_p0)), uintptr(linkfd), uintptr(unsafe.Pointer(_p1)), uintptr(flags), 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall6(libc_linkat_trampoline_addr, uintptr(pathfd), uintptr(unsafe.Pointer(_p0)), uintptr(linkfd), uintptr(unsafe.Pointer(_p1)), uintptr(flags), 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -4467,6 +4652,9 @@ index 0000000..a6ad3a1
 +
 +func Listen(s int, backlog int) (err error) {
 +	_, _, e1 := syscall_syscall(libc_listen_trampoline_addr, uintptr(s), uintptr(backlog), 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_listen_trampoline_addr, uintptr(s), uintptr(backlog), 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -4486,6 +4674,9 @@ index 0000000..a6ad3a1
 +		return
 +	}
 +	_, _, e1 := syscall_syscall(libc_lstat_trampoline_addr, uintptr(unsafe.Pointer(_p0)), uintptr(unsafe.Pointer(stat)), 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_lstat_trampoline_addr, uintptr(unsafe.Pointer(_p0)), uintptr(unsafe.Pointer(stat)), 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -4505,6 +4696,9 @@ index 0000000..a6ad3a1
 +		return
 +	}
 +	_, _, e1 := syscall_syscall(libc_mkdir_trampoline_addr, uintptr(unsafe.Pointer(_p0)), uintptr(mode), 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_mkdir_trampoline_addr, uintptr(unsafe.Pointer(_p0)), uintptr(mode), 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -4524,6 +4718,9 @@ index 0000000..a6ad3a1
 +		return
 +	}
 +	_, _, e1 := syscall_syscall(libc_mkdirat_trampoline_addr, uintptr(dirfd), uintptr(unsafe.Pointer(_p0)), uintptr(mode))
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_mkdirat_trampoline_addr, uintptr(dirfd), uintptr(unsafe.Pointer(_p0)), uintptr(mode))
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -4543,6 +4740,9 @@ index 0000000..a6ad3a1
 +		return
 +	}
 +	_, _, e1 := syscall_syscall(libc_mkfifo_trampoline_addr, uintptr(unsafe.Pointer(_p0)), uintptr(mode), 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_mkfifo_trampoline_addr, uintptr(unsafe.Pointer(_p0)), uintptr(mode), 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -4562,6 +4762,9 @@ index 0000000..a6ad3a1
 +		return
 +	}
 +	_, _, e1 := syscall_syscall(libc_mkfifoat_trampoline_addr, uintptr(dirfd), uintptr(unsafe.Pointer(_p0)), uintptr(mode))
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_mkfifoat_trampoline_addr, uintptr(dirfd), uintptr(unsafe.Pointer(_p0)), uintptr(mode))
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -4581,6 +4784,9 @@ index 0000000..a6ad3a1
 +		return
 +	}
 +	_, _, e1 := syscall_syscall(libc_mknod_trampoline_addr, uintptr(unsafe.Pointer(_p0)), uintptr(mode), uintptr(dev))
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_mknod_trampoline_addr, uintptr(unsafe.Pointer(_p0)), uintptr(mode), uintptr(dev))
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -4600,6 +4806,9 @@ index 0000000..a6ad3a1
 +		return
 +	}
 +	_, _, e1 := syscall_syscall6(libc_mknodat_trampoline_addr, uintptr(dirfd), uintptr(unsafe.Pointer(_p0)), uintptr(mode), uintptr(dev), 0, 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall6(libc_mknodat_trampoline_addr, uintptr(dirfd), uintptr(unsafe.Pointer(_p0)), uintptr(mode), uintptr(dev), 0, 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -4633,6 +4842,9 @@ index 0000000..a6ad3a1
 +		return
 +	}
 +	r0, _, e1 := syscall_syscall(libc_pathconf_trampoline_addr, uintptr(unsafe.Pointer(_p0)), uintptr(name), 0)
++	for e1 == EINTR {
++		r0, _, e1 = syscall_syscall(libc_pathconf_trampoline_addr, uintptr(unsafe.Pointer(_p0)), uintptr(name), 0)
++	}
 +	val = int(r0)
 +	if e1 != 0 {
 +		err = errnoErr(e1)
@@ -4654,6 +4866,9 @@ index 0000000..a6ad3a1
 +		_p0 = unsafe.Pointer(&_zero)
 +	}
 +	r0, _, e1 := syscall_syscall6(libc_pread_trampoline_addr, uintptr(fd), uintptr(_p0), uintptr(len(p)), uintptr(offset), 0, 0)
++	for e1 == EINTR {
++		r0, _, e1 = syscall_syscall6(libc_pread_trampoline_addr, uintptr(fd), uintptr(_p0), uintptr(len(p)), uintptr(offset), 0, 0)
++	}
 +	n = int(r0)
 +	if e1 != 0 {
 +		err = errnoErr(e1)
@@ -4675,6 +4890,9 @@ index 0000000..a6ad3a1
 +		_p0 = unsafe.Pointer(&_zero)
 +	}
 +	r0, _, e1 := syscall_syscall6(libc_pwrite_trampoline_addr, uintptr(fd), uintptr(_p0), uintptr(len(p)), uintptr(offset), 0, 0)
++	for e1 == EINTR {
++		r0, _, e1 = syscall_syscall6(libc_pwrite_trampoline_addr, uintptr(fd), uintptr(_p0), uintptr(len(p)), uintptr(offset), 0, 0)
++	}
 +	n = int(r0)
 +	if e1 != 0 {
 +		err = errnoErr(e1)
@@ -4696,6 +4914,9 @@ index 0000000..a6ad3a1
 +		_p0 = unsafe.Pointer(&_zero)
 +	}
 +	r0, _, e1 := syscall_syscall(libc_read_trampoline_addr, uintptr(fd), uintptr(_p0), uintptr(len(p)))
++	for e1 == EINTR {
++		r0, _, e1 = syscall_syscall(libc_read_trampoline_addr, uintptr(fd), uintptr(_p0), uintptr(len(p)))
++	}
 +	n = int(r0)
 +	if e1 != 0 {
 +		err = errnoErr(e1)
@@ -4722,6 +4943,9 @@ index 0000000..a6ad3a1
 +		_p1 = unsafe.Pointer(&_zero)
 +	}
 +	r0, _, e1 := syscall_syscall(libc_readlink_trampoline_addr, uintptr(unsafe.Pointer(_p0)), uintptr(_p1), uintptr(len(buf)))
++	for e1 == EINTR {
++		r0, _, e1 = syscall_syscall(libc_readlink_trampoline_addr, uintptr(unsafe.Pointer(_p0)), uintptr(_p1), uintptr(len(buf)))
++	}
 +	n = int(r0)
 +	if e1 != 0 {
 +		err = errnoErr(e1)
@@ -4748,6 +4972,9 @@ index 0000000..a6ad3a1
 +		_p1 = unsafe.Pointer(&_zero)
 +	}
 +	r0, _, e1 := syscall_syscall6(libc_readlinkat_trampoline_addr, uintptr(dirfd), uintptr(unsafe.Pointer(_p0)), uintptr(_p1), uintptr(len(buf)), 0, 0)
++	for e1 == EINTR {
++		r0, _, e1 = syscall_syscall6(libc_readlinkat_trampoline_addr, uintptr(dirfd), uintptr(unsafe.Pointer(_p0)), uintptr(_p1), uintptr(len(buf)), 0, 0)
++	}
 +	n = int(r0)
 +	if e1 != 0 {
 +		err = errnoErr(e1)
@@ -4773,6 +5000,9 @@ index 0000000..a6ad3a1
 +		return
 +	}
 +	_, _, e1 := syscall_syscall(libc_rename_trampoline_addr, uintptr(unsafe.Pointer(_p0)), uintptr(unsafe.Pointer(_p1)), 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_rename_trampoline_addr, uintptr(unsafe.Pointer(_p0)), uintptr(unsafe.Pointer(_p1)), 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -4797,6 +5027,9 @@ index 0000000..a6ad3a1
 +		return
 +	}
 +	_, _, e1 := syscall_syscall6(libc_renameat_trampoline_addr, uintptr(fromfd), uintptr(unsafe.Pointer(_p0)), uintptr(tofd), uintptr(unsafe.Pointer(_p1)), 0, 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall6(libc_renameat_trampoline_addr, uintptr(fromfd), uintptr(unsafe.Pointer(_p0)), uintptr(tofd), uintptr(unsafe.Pointer(_p1)), 0, 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -4816,6 +5049,9 @@ index 0000000..a6ad3a1
 +		return
 +	}
 +	_, _, e1 := syscall_syscall(libc_rmdir_trampoline_addr, uintptr(unsafe.Pointer(_p0)), 0, 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_rmdir_trampoline_addr, uintptr(unsafe.Pointer(_p0)), 0, 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -4844,7 +5080,10 @@ index 0000000..a6ad3a1
 +// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
 +
 +func Setegid(egid int) (err error) {
-+	_, _, e1 := syscall_rawSyscall(libc_setegid_trampoline_addr, uintptr(egid), 0, 0)
++	_, _, e1 := syscall_syscall(libc_setegid_trampoline_addr, uintptr(egid), 0, 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_setegid_trampoline_addr, uintptr(egid), 0, 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -4858,7 +5097,10 @@ index 0000000..a6ad3a1
 +// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
 +
 +func Seteuid(euid int) (err error) {
-+	_, _, e1 := syscall_rawSyscall(libc_seteuid_trampoline_addr, uintptr(euid), 0, 0)
++	_, _, e1 := syscall_syscall(libc_seteuid_trampoline_addr, uintptr(euid), 0, 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_seteuid_trampoline_addr, uintptr(euid), 0, 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -4872,7 +5114,10 @@ index 0000000..a6ad3a1
 +// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
 +
 +func Setgid(gid int) (err error) {
-+	_, _, e1 := syscall_rawSyscall(libc_setgid_trampoline_addr, uintptr(gid), 0, 0)
++	_, _, e1 := syscall_syscall(libc_setgid_trampoline_addr, uintptr(gid), 0, 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_setgid_trampoline_addr, uintptr(gid), 0, 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -4886,7 +5131,10 @@ index 0000000..a6ad3a1
 +// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
 +
 +func Setpgid(pid int, pgid int) (err error) {
-+	_, _, e1 := syscall_rawSyscall(libc_setpgid_trampoline_addr, uintptr(pid), uintptr(pgid), 0)
++	_, _, e1 := syscall_syscall(libc_setpgid_trampoline_addr, uintptr(pid), uintptr(pgid), 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_setpgid_trampoline_addr, uintptr(pid), uintptr(pgid), 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -4901,6 +5149,9 @@ index 0000000..a6ad3a1
 +
 +func Setpriority(which int, who int, prio int) (err error) {
 +	_, _, e1 := syscall_syscall(libc_setpriority_trampoline_addr, uintptr(which), uintptr(who), uintptr(prio))
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_setpriority_trampoline_addr, uintptr(which), uintptr(who), uintptr(prio))
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -4914,7 +5165,10 @@ index 0000000..a6ad3a1
 +// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
 +
 +func Setregid(rgid int, egid int) (err error) {
-+	_, _, e1 := syscall_rawSyscall(libc_setregid_trampoline_addr, uintptr(rgid), uintptr(egid), 0)
++	_, _, e1 := syscall_syscall(libc_setregid_trampoline_addr, uintptr(rgid), uintptr(egid), 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_setregid_trampoline_addr, uintptr(rgid), uintptr(egid), 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -4928,7 +5182,10 @@ index 0000000..a6ad3a1
 +// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
 +
 +func Setreuid(ruid int, euid int) (err error) {
-+	_, _, e1 := syscall_rawSyscall(libc_setreuid_trampoline_addr, uintptr(ruid), uintptr(euid), 0)
++	_, _, e1 := syscall_syscall(libc_setreuid_trampoline_addr, uintptr(ruid), uintptr(euid), 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_setreuid_trampoline_addr, uintptr(ruid), uintptr(euid), 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -4942,7 +5199,10 @@ index 0000000..a6ad3a1
 +// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
 +
 +func Setsid() (pid int, err error) {
-+	r0, _, e1 := syscall_rawSyscall(libc_setsid_trampoline_addr, 0, 0, 0)
++	r0, _, e1 := syscall_syscall(libc_setsid_trampoline_addr, 0, 0, 0)
++	for e1 == EINTR {
++		r0, _, e1 = syscall_syscall(libc_setsid_trampoline_addr, 0, 0, 0)
++	}
 +	pid = int(r0)
 +	if e1 != 0 {
 +		err = errnoErr(e1)
@@ -4971,7 +5231,10 @@ index 0000000..a6ad3a1
 +// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
 +
 +func Setuid(uid int) (err error) {
-+	_, _, e1 := syscall_rawSyscall(libc_setuid_trampoline_addr, uintptr(uid), 0, 0)
++	_, _, e1 := syscall_syscall(libc_setuid_trampoline_addr, uintptr(uid), 0, 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_setuid_trampoline_addr, uintptr(uid), 0, 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -4991,6 +5254,9 @@ index 0000000..a6ad3a1
 +		return
 +	}
 +	_, _, e1 := syscall_syscall(libc_stat_trampoline_addr, uintptr(unsafe.Pointer(_p0)), uintptr(unsafe.Pointer(stat)), 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_stat_trampoline_addr, uintptr(unsafe.Pointer(_p0)), uintptr(unsafe.Pointer(stat)), 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -5010,6 +5276,9 @@ index 0000000..a6ad3a1
 +		return
 +	}
 +	_, _, e1 := syscall_syscall(libc_statvfs_trampoline_addr, uintptr(unsafe.Pointer(_p0)), uintptr(unsafe.Pointer(buf)), 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_statvfs_trampoline_addr, uintptr(unsafe.Pointer(_p0)), uintptr(unsafe.Pointer(buf)), 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -5034,6 +5303,9 @@ index 0000000..a6ad3a1
 +		return
 +	}
 +	_, _, e1 := syscall_syscall(libc_symlink_trampoline_addr, uintptr(unsafe.Pointer(_p0)), uintptr(unsafe.Pointer(_p1)), 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_symlink_trampoline_addr, uintptr(unsafe.Pointer(_p0)), uintptr(unsafe.Pointer(_p1)), 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -5058,6 +5330,9 @@ index 0000000..a6ad3a1
 +		return
 +	}
 +	_, _, e1 := syscall_syscall(libc_symlinkat_trampoline_addr, uintptr(unsafe.Pointer(_p0)), uintptr(newdirfd), uintptr(unsafe.Pointer(_p1)))
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_symlinkat_trampoline_addr, uintptr(unsafe.Pointer(_p0)), uintptr(newdirfd), uintptr(unsafe.Pointer(_p1)))
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -5072,6 +5347,9 @@ index 0000000..a6ad3a1
 +
 +func Sync() (err error) {
 +	_, _, e1 := syscall_syscall(libc_sync_trampoline_addr, 0, 0, 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_sync_trampoline_addr, 0, 0, 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -5091,6 +5369,9 @@ index 0000000..a6ad3a1
 +		return
 +	}
 +	_, _, e1 := syscall_syscall(libc_truncate_trampoline_addr, uintptr(unsafe.Pointer(_p0)), uintptr(length), 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_truncate_trampoline_addr, uintptr(unsafe.Pointer(_p0)), uintptr(length), 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -5104,7 +5385,10 @@ index 0000000..a6ad3a1
 +// THIS FILE IS GENERATED BY THE COMMAND AT THE TOP; DO NOT EDIT
 +
 +func Umask(newmask int) (oldmask int) {
-+	r0, _, _ := syscall_syscall(libc_umask_trampoline_addr, uintptr(newmask), 0, 0)
++	r0, _, e1 := syscall_syscall(libc_umask_trampoline_addr, uintptr(newmask), 0, 0)
++	for e1 == EINTR {
++		r0, _, e1 = syscall_syscall(libc_umask_trampoline_addr, uintptr(newmask), 0, 0)
++	}
 +	oldmask = int(r0)
 +	return
 +}
@@ -5122,6 +5406,9 @@ index 0000000..a6ad3a1
 +		return
 +	}
 +	_, _, e1 := syscall_syscall(libc_unlink_trampoline_addr, uintptr(unsafe.Pointer(_p0)), 0, 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_unlink_trampoline_addr, uintptr(unsafe.Pointer(_p0)), 0, 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -5141,6 +5428,9 @@ index 0000000..a6ad3a1
 +		return
 +	}
 +	_, _, e1 := syscall_syscall(libc_unlinkat_trampoline_addr, uintptr(dirfd), uintptr(unsafe.Pointer(_p0)), uintptr(flags))
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_unlinkat_trampoline_addr, uintptr(dirfd), uintptr(unsafe.Pointer(_p0)), uintptr(flags))
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -5175,6 +5465,9 @@ index 0000000..a6ad3a1
 +		_p0 = unsafe.Pointer(&_zero)
 +	}
 +	r0, _, e1 := syscall_syscall(libc_write_trampoline_addr, uintptr(fd), uintptr(_p0), uintptr(len(p)))
++	for e1 == EINTR {
++		r0, _, e1 = syscall_syscall(libc_write_trampoline_addr, uintptr(fd), uintptr(_p0), uintptr(len(p)))
++	}
 +	n = int(r0)
 +	if e1 != 0 {
 +		err = errnoErr(e1)
@@ -5190,6 +5483,9 @@ index 0000000..a6ad3a1
 +
 +func mmap(addr uintptr, length uintptr, prot int, flag int, fd int, pos int64) (ret uintptr, err error) {
 +	r0, _, e1 := syscall_syscall6X(libc_mmap_trampoline_addr, uintptr(addr), uintptr(length), uintptr(prot), uintptr(flag), uintptr(fd), uintptr(pos))
++	for e1 == EINTR {
++		r0, _, e1 = syscall_syscall6X(libc_mmap_trampoline_addr, uintptr(addr), uintptr(length), uintptr(prot), uintptr(flag), uintptr(fd), uintptr(pos))
++	}
 +	ret = uintptr(r0)
 +	if e1 != 0 {
 +		err = errnoErr(e1)
@@ -5205,6 +5501,9 @@ index 0000000..a6ad3a1
 +
 +func munmap(addr uintptr, length uintptr) (err error) {
 +	_, _, e1 := syscall_syscall(libc_munmap_trampoline_addr, uintptr(addr), uintptr(length), 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_munmap_trampoline_addr, uintptr(addr), uintptr(length), 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -5225,6 +5524,9 @@ index 0000000..a6ad3a1
 +		_p0 = unsafe.Pointer(&_zero)
 +	}
 +	_, _, e1 := syscall_syscall(libc_mlock_trampoline_addr, uintptr(_p0), uintptr(len(b)), 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_mlock_trampoline_addr, uintptr(_p0), uintptr(len(b)), 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -5239,6 +5541,9 @@ index 0000000..a6ad3a1
 +
 +func Mlockall(flags int) (err error) {
 +	_, _, e1 := syscall_syscall(libc_mlockall_trampoline_addr, uintptr(flags), 0, 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_mlockall_trampoline_addr, uintptr(flags), 0, 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -5259,6 +5564,9 @@ index 0000000..a6ad3a1
 +		_p0 = unsafe.Pointer(&_zero)
 +	}
 +	_, _, e1 := syscall_syscall(libc_mprotect_trampoline_addr, uintptr(_p0), uintptr(len(b)), uintptr(prot))
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_mprotect_trampoline_addr, uintptr(_p0), uintptr(len(b)), uintptr(prot))
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -5279,6 +5587,9 @@ index 0000000..a6ad3a1
 +		_p0 = unsafe.Pointer(&_zero)
 +	}
 +	_, _, e1 := syscall_syscall(libc_msync_trampoline_addr, uintptr(_p0), uintptr(len(b)), uintptr(flags))
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_msync_trampoline_addr, uintptr(_p0), uintptr(len(b)), uintptr(flags))
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -5299,6 +5610,9 @@ index 0000000..a6ad3a1
 +		_p0 = unsafe.Pointer(&_zero)
 +	}
 +	_, _, e1 := syscall_syscall(libc_munlock_trampoline_addr, uintptr(_p0), uintptr(len(b)), 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_munlock_trampoline_addr, uintptr(_p0), uintptr(len(b)), 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}
@@ -5313,6 +5627,9 @@ index 0000000..a6ad3a1
 +
 +func Munlockall() (err error) {
 +	_, _, e1 := syscall_syscall(libc_munlockall_trampoline_addr, 0, 0, 0)
++	for e1 == EINTR {
++		_, _, e1 = syscall_syscall(libc_munlockall_trampoline_addr, 0, 0, 0)
++	}
 +	if e1 != 0 {
 +		err = errnoErr(e1)
 +	}

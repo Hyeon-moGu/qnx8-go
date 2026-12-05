@@ -155,6 +155,8 @@ func CString(s string) (*byte, error) {
 //go:cgo_import_dynamic libc_pthread_sigmask pthread_sigmask "libc.so.6"
 //go:cgo_import_dynamic libc_pthread_self pthread_self "libc.so.6"
 //go:cgo_import_dynamic libc_pthread_kill pthread_kill "libc.so.6"
+//go:cgo_import_dynamic libc_SchedGet_r SchedGet_r "libc.so.6"
+//go:cgo_import_dynamic libc_SchedSet_r SchedSet_r "libc.so.6"
 //go:cgo_import_dynamic libc_errno __get_errno_ptr "libc.so.6"
 
 // Trampoline addresses, set by asm_qnx_$GOARCH.s.
@@ -190,4 +192,6 @@ var (
 	libc_sigdelset_trampoline_addr            uintptr
 	libc_pthread_self_trampoline_addr         uintptr
 	libc_pthread_kill_trampoline_addr         uintptr
+	libc_SchedGet_r_trampoline_addr           uintptr
+	libc_SchedSet_r_trampoline_addr           uintptr
 )

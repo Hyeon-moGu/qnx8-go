@@ -154,7 +154,8 @@ for pkg in "$@"; do
 		echo "# target: $(qnx_ssh uname -a)"
 		echo "# test binary args: $args"
 		[ -z "${QNX8GO_TEST_ENV:-}" ] || echo "# extra environment: $QNX8GO_TEST_ENV"
-		echo "# target memory: $(qnx_ssh "pidin info | head -1" | grep -o 'FreeMem:[0-9]*MB/[0-9]*MB' | cut -d/ -f2)"
+		echo "# target memory: $(qnx_ssh "pidin info | head -1" | grep -o 'FreeMem:[0-9]*[MG]B/[0-9]*[MG]B' | cut -d/ -f2)"
+		[ ! -s "$QNX8GO_IMAGE_DIR/output/target.opts" ] || echo "# target started with: $(cat "$QNX8GO_IMAGE_DIR/output/target.opts")"
 		if [ -n "$gotool" ]; then
 			echo "# go command on the target: yes (GOROOT shipped by scripts/gotool-pack.sh)"
 		else

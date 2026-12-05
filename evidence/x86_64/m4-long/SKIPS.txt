@@ -7,11 +7,11 @@ crypto/x509	TestPlatformVerifier	only tested on windows and darwin
 crypto/x509	TestSystemVerify	skipping verify test using system APIs on "qnx"
 crypto/x509	TestIssue51759	only affects darwin
 crypto/x509	TestHybridPool	platform verifier not available on qnx
-debug/elf	TestLargeNumberOfSegments	ELF binaries not generated on qnx
-debug/gosym	TestLineFromAline	skipping on non-ELF system qnx
-debug/gosym	TestLineAline	skipping on non-ELF system qnx
+debug/elf	TestLargeNumberOfSegments	skipping test because generating test case failed: exec: "gcc": executable file not found in $PATH
+debug/gosym	TestLineFromAline	no .gosymtab section
+debug/gosym	TestLineAline	no .gosymtab section
 debug/gosym	TestPCLine	no .gosymtab section
-debug/gosym	TestSymVersion	skipping on non-ELF system qnx
+debug/gosym	TestSymVersion	no .gosymtab section
 debug/pe	TestBSSHasZeros	skipping windows only test
 debug/pe	TestDWARF	skipping windows only test
 debug/pe	TestBuildingWindowsGUI	skipping windows only test

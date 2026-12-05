@@ -1,0 +1,27 @@
+# seqcst on QNX (aarch64le), built and run as scripts/facts-check.sh does (qcc -Vgcc_ntoaarch64le ... -lsocket, scripts/qnx-run.sh)
+# date: 2026-12-04T07:13:38Z
+# target: QNX qnx8go 8.0.0 2026/10/30-09:09:47EDT QEMU_virt aarch64le
+# source: qnx/tests/facts/seqcst.c
+# mode: single, run 1 of 3
+$ ./seqcst
+store-buffering with seq_cst atomics: 0 of 200000 rounds showed r1 == r2 == 0 (forbidden under SC)
+exit status: 0
+# end: 2026-12-04T07:37:24Z, wall 1426s
+# seqcst on QNX (aarch64le), built and run as scripts/facts-check.sh does (qcc -Vgcc_ntoaarch64le ... -lsocket, scripts/qnx-run.sh)
+# date: 2026-12-04T07:37:24Z
+# target: QNX qnx8go 8.0.0 2026/10/30-09:09:47EDT QEMU_virt aarch64le
+# source: qnx/tests/facts/seqcst.c
+# mode: single, run 2 of 3
+$ ./seqcst
+store-buffering with seq_cst atomics: 0 of 200000 rounds showed r1 == r2 == 0 (forbidden under SC)
+exit status: 0
+# end: 2026-12-04T08:01:26Z, wall 1442s
+# seqcst on QNX (aarch64le), built and run as scripts/facts-check.sh does (qcc -Vgcc_ntoaarch64le ... -lsocket, scripts/qnx-run.sh)
+# date: 2026-12-04T08:01:26Z
+# target: QNX qnx8go 8.0.0 2026/10/30-09:09:47EDT QEMU_virt aarch64le
+# source: qnx/tests/facts/seqcst.c
+# mode: single, run 3 of 3
+$ ./seqcst
+store-buffering with seq_cst atomics: 0 of 200000 rounds showed r1 == r2 == 0 (forbidden under SC)
+exit status: 0
+# end: 2026-12-04T08:25:03Z, wall 1417s

@@ -45,6 +45,7 @@ if ! head -1 "$summary" | grep -q '^#'; then
 		grep -h -m1 '^# go command on the target: ' "${logs[@]}" | sort -u
 		grep -h -m1 '^# extra environment: ' "${logs[@]}" | sort -u || true
 		grep -h -m1 '^# target memory: ' "${logs[@]}" | sort -u
+		grep -h -m1 '^# target started with: ' "${logs[@]}" | sort -u || true
 		echo "# full logs are kept for packages that did not pass; skipped tests are listed in SKIPS.txt"
 		cat "$summary"
 	} > "$tmp"

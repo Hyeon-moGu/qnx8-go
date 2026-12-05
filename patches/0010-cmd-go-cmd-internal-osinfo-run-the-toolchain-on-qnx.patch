@@ -1,0 +1,91 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Tue, 1 Dec 2026 12:10:00 +0000
+Subject: [PATCH 10/12] cmd/go, cmd/internal/osinfo: run the toolchain on qnx
+
+cmd/go/internal/lockedfile/internal/filelock: use flock on qnx. The
+package has no implementation for qnx otherwise, and cmd/go does not
+build.
+
+QNX 8.0 has flock(2) in libc (syscall.Flock on qnx calls it), and on
+the qnx6 file system it behaves like flock on the BSDs and Linux: the
+lock belongs to the open file description. A LOCK_EX taken through one
+description makes LOCK_EX and LOCK_SH through a second description of
+the same file fail with EAGAIN (EWOULDBLOCK has the same value), in the
+same process and in another one; shared locks coexist; the lock
+survives the close of another descriptor of the file and of one of two
+duplicates of the locking descriptor, and goes away with the last
+duplicate and when the holding process is killed.
+
+fcntl(F_SETLK) locks, by contrast, have the POSIX semantics that
+filelock_fcntl.go works around: a second description in the same
+process gets the lock too, and closing any descriptor of the file drops
+the process's locks.
+
+QNX has no SA_RESTART, so a blocked lock call is interrupted by a
+signal: flock(LOCK_EX) and fcntl(F_SETLKW) waiting for another process
+return EINTR when SIGALRM arrives, and the call then succeeds when
+retried. The Go runtime's preemption signals interrupt them the same
+way; lock in filelock_unix.go already retries on EINTR.
+
+Shown by qnx/tests/facts/filelock.c (steps 2 to 4) of this port on
+amd64 and arm64.
+
+cmd/internal/osinfo: support qnx. Without it only doc.go is built on
+qnx, so Version is missing: the package's test (version_unix_test.go,
+built for every unix system) does not compile for qnx, and neither does
+cmd/internal/metadata, which cmd/dist runs with go run.
+
+QNX 8.0 has uname(3) in libc and struct utsname with char arrays, as
+the other systems that use os_uname.go. Package syscall for qnx does
+not provide Uname, so osinfo takes it from golang.org/x/sys/unix, whose
+qnx Utsname is generated from the SDP 8.0 headers; cmd/go's
+telemetrystats uses the same function.
+
+diff --git a/src/cmd/go/internal/lockedfile/internal/filelock/filelock_unix.go b/src/cmd/go/internal/lockedfile/internal/filelock/filelock_unix.go
+index 6f73b1bfee..965f85803d 100644
+--- a/src/cmd/go/internal/lockedfile/internal/filelock/filelock_unix.go
++++ b/src/cmd/go/internal/lockedfile/internal/filelock/filelock_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || illumos || linux || netbsd || openbsd
++//go:build darwin || dragonfly || freebsd || illumos || linux || netbsd || openbsd || qnx
+ 
+ package filelock
+ 
+diff --git a/src/cmd/internal/osinfo/os_qnx.go b/src/cmd/internal/osinfo/os_qnx.go
+new file mode 100644
+index 0000000000..6fdce0dd54
+--- /dev/null
++++ b/src/cmd/internal/osinfo/os_qnx.go
+@@ -0,0 +1,15 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++// Supporting definitions for os_uname.go on QNX.
++
++package osinfo
++
++import "golang.org/x/sys/unix"
++
++type utsname = unix.Utsname
++
++func uname(buf *utsname) error {
++	return unix.Uname(buf)
++}
+diff --git a/src/cmd/internal/osinfo/os_uname.go b/src/cmd/internal/osinfo/os_uname.go
+index 8066bd2569..cdd3a8dc78 100644
+--- a/src/cmd/internal/osinfo/os_uname.go
++++ b/src/cmd/internal/osinfo/os_uname.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || linux || solaris
++//go:build aix || linux || qnx || solaris
+ 
+ package osinfo
+ 

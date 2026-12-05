@@ -1,0 +1,411 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Tue, 1 Dec 2026 12:07:00 +0000
+Subject: [PATCH 07/12] net, internal/routebsd: support qnx
+
+QNX's io-sock network stack derives from FreeBSD: net uses the BSD
+socket option code, kern.ipc.somaxconn for the listen backlog, the TCP
+keepalive options (same values as FreeBSD) and SOCK_CLOEXEC.
+
+QNX defines MSG_CMSG_CLOEXEC but does not apply it: a descriptor
+received with it has FD_CLOEXEC clear (TestUnixConnReadMsgUnixSCMRights
+CloseOnExec on QNX 8.0). The flag is set after recvmsg instead, as on
+FreeBSD and Darwin.
+
+Interface and address enumeration. io-sock exports FreeBSD's
+CTL_NET/AF_ROUTE sysctl tree with FreeBSD's routing message formats
+(struct if_msghdr, ifa_msghdr, ifma_msghdr, if_data in the QNX SDP 8.0
+<net/if.h>; sizes generated, if_msghdr is 0xa8 bytes as on FreeBSD).
+
+  - internal/routebsd: build for qnx; sys_qnx.go with the QNX sizes;
+    interface_qnx.go is interface_freebsd.go unchanged.
+  - net: the BSD interface code and FreeBSD's multicast list
+    (NET_RT_IFMALIST).
+
+net.Interfaces, Addrs and MulticastAddrs on a QNX 8.0 target match
+ifconfig -a (names, indexes, MTUs, flags, MAC and IPv4/IPv6 addresses).
+
+diff --git a/src/internal/routebsd/address.go b/src/internal/routebsd/address.go
+index aa1bc21d3f..13f734d4bf 100644
+--- a/src/internal/routebsd/address.go
++++ b/src/internal/routebsd/address.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || netbsd || openbsd
++//go:build darwin || dragonfly || freebsd || netbsd || openbsd || qnx
+ 
+ package routebsd
+ 
+diff --git a/src/internal/routebsd/binary.go b/src/internal/routebsd/binary.go
+index 15f880472a..bd7247789b 100644
+--- a/src/internal/routebsd/binary.go
++++ b/src/internal/routebsd/binary.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || netbsd || openbsd
++//go:build darwin || dragonfly || freebsd || netbsd || openbsd || qnx
+ 
+ package routebsd
+ 
+diff --git a/src/internal/routebsd/interface.go b/src/internal/routebsd/interface.go
+index c517a38810..286275d8d9 100644
+--- a/src/internal/routebsd/interface.go
++++ b/src/internal/routebsd/interface.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || netbsd || openbsd
++//go:build darwin || dragonfly || freebsd || netbsd || openbsd || qnx
+ 
+ package routebsd
+ 
+diff --git a/src/internal/routebsd/interface_multicast.go b/src/internal/routebsd/interface_multicast.go
+index 8d2c7f56dc..089ab83a59 100644
+--- a/src/internal/routebsd/interface_multicast.go
++++ b/src/internal/routebsd/interface_multicast.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd
++//go:build darwin || dragonfly || freebsd || qnx
+ 
+ package routebsd
+ 
+diff --git a/src/internal/routebsd/interface_qnx.go b/src/internal/routebsd/interface_qnx.go
+new file mode 100644
+index 0000000000..d2a302c1a0
+--- /dev/null
++++ b/src/internal/routebsd/interface_qnx.go
+@@ -0,0 +1,68 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++// QNX's io-sock network stack derives from FreeBSD and produces
++// FreeBSD's interface messages (struct if_msghdr, ifa_msghdr and
++// ifma_msghdr in <net/if.h> have the FreeBSD layout), so this file is
++// interface_freebsd.go unchanged.
++
++package routebsd
++
++import "syscall"
++
++func (w *wireFormat) parseInterfaceMessage(b []byte) (Message, error) {
++	extOff := w.extOff
++	bodyOff := w.bodyOff
++	if len(b) < extOff || len(b) < bodyOff {
++		return nil, errInvalidMessage
++	}
++	l := int(nativeEndian.Uint16(b[:2]))
++	if len(b) < l {
++		return nil, errInvalidMessage
++	}
++	attrs := uint(nativeEndian.Uint32(b[4:8]))
++	if attrs&syscall.RTA_IFP == 0 {
++		return nil, nil
++	}
++	m := &InterfaceMessage{
++		Version: int(b[2]),
++		Type:    int(b[3]),
++		Flags:   int(nativeEndian.Uint32(b[8:12])),
++		Index:   int(nativeEndian.Uint16(b[12:14])),
++		Addrs:   make([]Addr, syscall.RTAX_MAX),
++		extOff:  extOff,
++		raw:     b[:l],
++	}
++	a, err := parseLinkAddr(b[bodyOff:])
++	if err != nil {
++		return nil, err
++	}
++	m.Addrs[syscall.RTAX_IFP] = a
++	m.Name = a.(*LinkAddr).Name
++	return m, nil
++}
++
++func (w *wireFormat) parseInterfaceAddrMessage(b []byte) (Message, error) {
++	bodyOff := w.bodyOff
++	if len(b) < bodyOff {
++		return nil, errInvalidMessage
++	}
++	l := int(nativeEndian.Uint16(b[:2]))
++	if len(b) < l {
++		return nil, errInvalidMessage
++	}
++	m := &InterfaceAddrMessage{
++		Version: int(b[2]),
++		Type:    int(b[3]),
++		Flags:   int(nativeEndian.Uint32(b[8:12])),
++		Index:   int(nativeEndian.Uint16(b[12:14])),
++		raw:     b[:l],
++	}
++	var err error
++	m.Addrs, err = parseAddrs(uint(nativeEndian.Uint32(b[4:8])), b[bodyOff:])
++	if err != nil {
++		return nil, err
++	}
++	return m, nil
++}
+diff --git a/src/internal/routebsd/message.go b/src/internal/routebsd/message.go
+index f08dfc25dd..7caae500b1 100644
+--- a/src/internal/routebsd/message.go
++++ b/src/internal/routebsd/message.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || netbsd || openbsd
++//go:build darwin || dragonfly || freebsd || netbsd || openbsd || qnx
+ 
+ package routebsd
+ 
+diff --git a/src/internal/routebsd/route.go b/src/internal/routebsd/route.go
+index 5b6062e125..dfb42f6c87 100644
+--- a/src/internal/routebsd/route.go
++++ b/src/internal/routebsd/route.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || netbsd || openbsd
++//go:build darwin || dragonfly || freebsd || netbsd || openbsd || qnx
+ 
+ // Package routebsd supports reading interface addresses on BSD systems.
+ // This is a very stripped down version of x/net/route,
+diff --git a/src/internal/routebsd/sys.go b/src/internal/routebsd/sys.go
+index 8805bca97e..7f659f5bc1 100644
+--- a/src/internal/routebsd/sys.go
++++ b/src/internal/routebsd/sys.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || netbsd || openbsd
++//go:build darwin || dragonfly || freebsd || netbsd || openbsd || qnx
+ 
+ package routebsd
+ 
+diff --git a/src/internal/routebsd/sys_qnx.go b/src/internal/routebsd/sys_qnx.go
+new file mode 100644
+index 0000000000..4be8a9e6d6
+--- /dev/null
++++ b/src/internal/routebsd/sys_qnx.go
+@@ -0,0 +1,40 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package routebsd
++
++import "syscall"
++
++// QNX's io-sock routing messages have FreeBSD's layout (<net/if.h>,
++// <net/route.h> in the QNX SDP 8.0). Sizes come from the generated
++// syscall package, not from FreeBSD constants.
++
++// MTU returns the interface MTU. ifi_mtu is at offset 8 of struct if_data.
++func (m *InterfaceMessage) MTU() int {
++	return int(nativeEndian.Uint32(m.raw[m.extOff+8 : m.extOff+12]))
++}
++
++const sizeofIfMsghdr = syscall.SizeofIfMsghdr
++
++func probeRoutingStack() (int, map[int]*wireFormat) {
++	// Socket addresses in routing messages are padded to a multiple of
++	// sizeof(long) (SA_SIZE in <net/route.h>).
++	const align = 8
++	// ifm_data (struct if_data) starts at offset 16 of struct if_msghdr:
++	// u_short msglen, u_char version, u_char type, int addrs, int flags,
++	// u_short index, u_short spare.
++	ifm := &wireFormat{extOff: 16, bodyOff: sizeofIfMsghdr}
++	ifm.parse = ifm.parseInterfaceMessage
++	ifam := &wireFormat{extOff: syscall.SizeofIfaMsghdr, bodyOff: syscall.SizeofIfaMsghdr}
++	ifam.parse = ifam.parseInterfaceAddrMessage
++	ifmam := &wireFormat{extOff: syscall.SizeofIfmaMsghdr, bodyOff: syscall.SizeofIfmaMsghdr}
++	ifmam.parse = ifmam.parseInterfaceMulticastAddrMessage
++	return align, map[int]*wireFormat{
++		syscall.RTM_NEWADDR:  ifam,
++		syscall.RTM_DELADDR:  ifam,
++		syscall.RTM_IFINFO:   ifm,
++		syscall.RTM_NEWMADDR: ifmam,
++		syscall.RTM_DELMADDR: ifmam,
++	}
++}
+diff --git a/src/net/interface_bsd.go b/src/net/interface_bsd.go
+index 0861610f16..f901cae943 100644
+--- a/src/net/interface_bsd.go
++++ b/src/net/interface_bsd.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || netbsd || openbsd
++//go:build darwin || dragonfly || freebsd || netbsd || openbsd || qnx
+ 
+ package net
+ 
+diff --git a/src/net/interface_qnx.go b/src/net/interface_qnx.go
+new file mode 100644
+index 0000000000..fea0fd9a8a
+--- /dev/null
++++ b/src/net/interface_qnx.go
+@@ -0,0 +1,52 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++// QNX's io-sock produces FreeBSD's routing messages, including the
++// multicast address list (NET_RT_IFMALIST), so this file is
++// interface_freebsd.go unchanged.
++
++package net
++
++import (
++	"internal/routebsd"
++	"syscall"
++)
++
++func interfaceMessages(ifindex int) ([]routebsd.Message, error) {
++	return routebsd.FetchRIBMessages(syscall.NET_RT_IFLIST, ifindex)
++}
++
++// interfaceMulticastAddrTable returns addresses for a specific
++// interface.
++func interfaceMulticastAddrTable(ifi *Interface) ([]Addr, error) {
++	msgs, err := routebsd.FetchRIBMessages(syscall.NET_RT_IFMALIST, ifi.Index)
++	if err != nil {
++		return nil, err
++	}
++	ifmat := make([]Addr, 0, len(msgs))
++	for _, m := range msgs {
++		switch m := m.(type) {
++		case *routebsd.InterfaceMulticastAddrMessage:
++			if ifi.Index != m.Index {
++				continue
++			}
++			var ip IP
++			switch sa := m.Addrs[syscall.RTAX_IFA].(type) {
++			case *routebsd.InetAddr:
++				if sa.IP.Is4() {
++					a := sa.IP.As4()
++					ip = IPv4(a[0], a[1], a[2], a[3])
++				} else if sa.IP.Is6() {
++					a := sa.IP.As16()
++					ip = make(IP, IPv6len)
++					copy(ip, a[:])
++				}
++			}
++			if ip != nil {
++				ifmat = append(ifmat, &IPAddr{IP: ip})
++			}
++		}
++	}
++	return ifmat, nil
++}
+diff --git a/src/net/internal/socktest/sys_cloexec.go b/src/net/internal/socktest/sys_cloexec.go
+index d57f44d9ee..3157513197 100644
+--- a/src/net/internal/socktest/sys_cloexec.go
++++ b/src/net/internal/socktest/sys_cloexec.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build dragonfly || freebsd || linux || netbsd || openbsd || solaris
++//go:build dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris
+ 
+ package socktest
+ 
+diff --git a/src/net/sock_bsd.go b/src/net/sock_bsd.go
+index 27daf722b5..16655b5035 100644
+--- a/src/net/sock_bsd.go
++++ b/src/net/sock_bsd.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || netbsd || openbsd
++//go:build darwin || dragonfly || freebsd || netbsd || openbsd || qnx
+ 
+ package net
+ 
+@@ -25,6 +25,10 @@ func maxListenerBacklog() int {
+ 		// NOTE: NetBSD has no somaxconn-like kernel state so far
+ 	case "openbsd":
+ 		n, err = syscall.SysctlUint32("kern.somaxconn")
++	case "qnx":
++		// io-sock (FreeBSD-derived) has kern.ipc.somaxconn (verified
++		// with sysctl(8) on QNX 8.0).
++		n, err = syscall.SysctlUint32("kern.ipc.somaxconn")
+ 	}
+ 	if n == 0 || err != nil {
+ 		return syscall.SOMAXCONN
+diff --git a/src/net/sock_cloexec.go b/src/net/sock_cloexec.go
+index 043522f0b6..84285b66ac 100644
+--- a/src/net/sock_cloexec.go
++++ b/src/net/sock_cloexec.go
+@@ -5,7 +5,7 @@
+ // This file implements sysSocket for platforms that provide a fast path for
+ // setting SetNonblock and CloseOnExec.
+ 
+-//go:build dragonfly || freebsd || linux || netbsd || openbsd
++//go:build dragonfly || freebsd || linux || netbsd || openbsd || qnx
+ 
+ package net
+ 
+diff --git a/src/net/sockopt_bsd.go b/src/net/sockopt_bsd.go
+index ff99811980..368114d247 100644
+--- a/src/net/sockopt_bsd.go
++++ b/src/net/sockopt_bsd.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || netbsd || openbsd
++//go:build darwin || dragonfly || freebsd || netbsd || openbsd || qnx
+ 
+ package net
+ 
+diff --git a/src/net/sockoptip4_bsdvar.go b/src/net/sockoptip4_bsdvar.go
+index 3e9ba1ee78..ea74b5c2ae 100644
+--- a/src/net/sockoptip4_bsdvar.go
++++ b/src/net/sockoptip4_bsdvar.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || netbsd || openbsd || solaris
++//go:build aix || darwin || dragonfly || freebsd || netbsd || openbsd || qnx || solaris
+ 
+ package net
+ 
+diff --git a/src/net/tcpsockopt_unix.go b/src/net/tcpsockopt_unix.go
+index 1f7617897a..0fc2a3e65f 100644
+--- a/src/net/tcpsockopt_unix.go
++++ b/src/net/tcpsockopt_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || dragonfly || freebsd || illumos || linux || netbsd
++//go:build aix || dragonfly || freebsd || illumos || linux || netbsd || qnx
+ 
+ package net
+ 
+diff --git a/src/net/unixsock_readmsg_cloexec.go b/src/net/unixsock_readmsg_cloexec.go
+index fa4fd7d933..6e43530432 100644
+--- a/src/net/unixsock_readmsg_cloexec.go
++++ b/src/net/unixsock_readmsg_cloexec.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || freebsd || solaris
++//go:build aix || darwin || freebsd || qnx || solaris
+ 
+ package net
+ 

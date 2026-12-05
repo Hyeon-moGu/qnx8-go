@@ -229,7 +229,7 @@ index 5aa20c6..8a53106 100644
  		// Convert *int8 to *byte in Iovec.Base like on every other platform.
  		convertIovecBase := regexp.MustCompile(`Base\s+\*int8`)
 diff --git a/unix/mksyscall.go b/unix/mksyscall.go
-index 53d2c66..2c2808e 100644
+index 53d2c66..13f40a7 100644
 --- a/unix/mksyscall.go
 +++ b/unix/mksyscall.go
 @@ -40,6 +40,7 @@ var (
@@ -240,7 +240,7 @@ index 53d2c66..2c2808e 100644
  	arm       = flag.Bool("arm", false, "arm") // 64-bit value should use (even, odd)-pair
  	tags      = flag.String("tags", "", "build tags")
  	filename  = flag.String("output", "", "output file name (standard output if omitted)")
-@@ -47,6 +48,35 @@ var (
+@@ -47,6 +48,65 @@ var (
  	libcPath = "libc.so"
  )
  
@@ -273,10 +273,40 @@ index 53d2c66..2c2808e 100644
 +	"sysctlnametomib": true,
 +}
 +
++// QNX has no SA_RESTART: a signal that arrives while a thread waits for a
++// server's reply makes the call fail with EINTR, even calls that never do
++// so elsewhere (fstat, lseek). On QNX the wrapper of a //sys function
++// therefore restarts the call while it fails with EINTR, as SA_RESTART
++// does on other systems and package syscall does on qnx, except for the
++// libc functions below, which SA_RESTART would not restart either or
++// which have their own handling: close (Close is syscall.Close, which
++// closes again), closedir (frees the stream whatever the result), connect
++// (the connection goes on; callers handle EINTR), and the calls that wait
++// for a time or for a signal, whose timeout would start again. //sysnb
++// functions are kernel calls that do not block and are not restarted.
++var qnxNoRestart = map[string]bool{
++	"close":           true,
++	"closedir":        true,
++	"connect":         true,
++	"select":          true,
++	"pselect":         true,
++	"poll":            true,
++	"ppoll":           true,
++	"nanosleep":       true,
++	"clock_nanosleep": true,
++	"usleep":          true,
++	"sleep":           true,
++	"pause":           true,
++	"sigsuspend":      true,
++	"sigtimedwait":    true,
++	"sigwaitinfo":     true,
++	"sigwait":         true,
++}
++
  var (
  	regexpComma          = regexp.MustCompile(`\s*,\s*`)
  	regexpParamKV        = regexp.MustCompile(`^(\S*) (\S*)$`)
-@@ -307,6 +337,25 @@ func main() {
+@@ -307,6 +367,25 @@ func main() {
  						sysname = "sysctl"
  					}
  				}
@@ -302,7 +332,36 @@ index 53d2c66..2c2808e 100644
  				libcFn = sysname
  				sysname = "libc_" + sysname + "_trampoline_addr"
  			}
-@@ -385,7 +434,14 @@ func main() {
+@@ -315,9 +394,16 @@ func main() {
+ 			arglist := strings.Join(args, ", ")
+ 			call := fmt.Sprintf("%s(%s, %s)", asm, sysname, arglist)
+ 
++			// On QNX, restart the call while it fails with EINTR (see
++			// qnxNoRestart).
++			restart := *qnx && *libc && nonblock == nil && !qnxNoRestart[libcFn]
++
+ 			// Assign return values.
+ 			body := ""
+ 			ret := []string{"_", "_", "_"}
++			if restart {
++				ret[2] = "e1"
++			}
+ 			doErrno := false
+ 			for i := 0; i < len(out); i++ {
+ 				p := parseParam(out[i])
+@@ -364,6 +450,11 @@ func main() {
+ 					text += fmt.Sprintf("\t%s, %s, %s := %s\n", ret[0], ret[1], ret[2], call)
+ 				}
+ 			}
++			if restart {
++				text += "\tfor e1 == EINTR {\n"
++				text += fmt.Sprintf("\t\t%s, %s, e1 = %s\n", ret[0], ret[1], call)
++				text += "\t}\n"
++			}
+ 			text += body
+ 
+ 			if *plan9 && ret[2] == "e1" {
+@@ -385,7 +476,14 @@ func main() {
  				text += fmt.Sprintf("var libc_%s_trampoline_addr uintptr\n\n", libcFn)
  				// Assembly trampoline calls the libc_* function, which this magic
  				// redirects to use the function from libSystem.

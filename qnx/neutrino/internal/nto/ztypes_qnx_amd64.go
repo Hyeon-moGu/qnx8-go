@@ -253,6 +253,12 @@ type Stat64_2008 struct {
 	Pad_cgo_2       [8]byte
 }
 
+type SchedParam struct {
+	Priority    int32
+	Curpriority int32
+	X__ss_un    [40]byte
+}
+
 const (
 	NTO_CHF_FIXED_PRIORITY  = 0x1
 	NTO_CHF_UNBLOCK         = 0x2
@@ -266,6 +272,8 @@ const (
 	NTO_CHF_MSG_PAUSING     = 0x2000
 	NTO_CHF_INHERIT_RUNMASK = 0x4000
 	NTO_CHF_UNBLOCK_TIMER   = 0x8000
+
+	SCHED_NOCHANGE = 0x0
 
 	NTO_COF_CLOEXEC    = 0x1
 	NTO_SIDE_CHANNEL   = 0x40000000

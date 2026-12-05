@@ -233,7 +233,9 @@ const maxIO = 1 << 20
 
 // NewServer creates a Server with a channel of its own
 // (neutrino.ServerFlags) and no paths; Link adds them. Clients that open a
-// path block until Serve runs.
+// path block until Serve runs. Because the channel has
+// neutrino.ChannelFixedPriority, receiving a request does not give the
+// receiving thread the client's priority (see neutrino.ServerFlags).
 func NewServer(opts *Options) (*Server, error) {
 	ch, err := neutrino.NewChannel(neutrino.ServerFlags)
 	if err != nil {

@@ -7,6 +7,7 @@
 package nto
 
 import (
+	"runtime"
 	"syscall"
 	"testing"
 	"time"
@@ -77,4 +78,38 @@ func TestHelper(t *testing.T) {
 	if e := ConnectDetach(0x40001234); e != syscall.EINVAL {
 		t.Errorf("ConnectDetach(bad) = %v, want EINVAL", e)
 	}
+}
+
+// TestSched checks SchedGet and SchedSet on a thread of the test's own,
+// and that the error of SchedGet_r is decoded.
+func TestSched(t *testing.T) {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		runtime.LockOSThread() // never unlocked: the thread ends with the goroutine
+		var p SchedParam
+		policy, e := SchedGet(0, 0, &p)
+		if e != 0 || policy < 0 || p.Priority <= 0 || p.Curpriority != p.Priority {
+			t.Errorf("SchedGet = %d, %v, %+v", policy, e, p)
+			return
+		}
+		prio := p.Priority
+		p.Priority = prio - 1
+		if e := SchedSet(0, 0, SCHED_NOCHANGE, &p); e != 0 {
+			t.Errorf("SchedSet: %v", e)
+			return
+		}
+		var q SchedParam
+		if pol, e := SchedGet(0, PthreadSelf(), &q); e != 0 || pol != policy || q.Priority != prio-1 || q.Curpriority != prio-1 {
+			t.Errorf("after SchedSet(%d): SchedGet = %d, %v, %+v", prio-1, pol, e, q)
+		}
+		if _, e := SchedGet(0, 1<<30, &q); e != syscall.ESRCH {
+			t.Errorf("SchedGet(no such thread) = %v, want ESRCH", e)
+		}
+		p.Priority = 1000
+		if e := SchedSet(0, 0, SCHED_NOCHANGE, &p); e != syscall.EINVAL {
+			t.Errorf("SchedSet(priority 1000) = %v, want EINVAL", e)
+		}
+	}()
+	<-done
 }

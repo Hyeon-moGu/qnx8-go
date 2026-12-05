@@ -1,0 +1,874 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Tue, 1 Dec 2026 12:11:00 +0000
+Subject: [PATCH 11/12] all: run on qnx the tests that left it out
+
+Add qnx to the test files and test helpers that name the systems they
+apply to, and adapt the tests whose expectations do not hold on QNX
+8.0. Each difference below was verified on a QNX 8.0 target, mostly
+with a C program; "passes" means on QNX 8.0 x86_64 unless said
+otherwise.
+
+Tests that now run unchanged:
+
+  - internal/routebsd: the package parses the routing messages that
+    net.Interfaces reads on qnx, but its test files listed only the
+    BSDs and darwin. TestParseAddrs, TestFetchRIBMessages (NET_RT_DUMP
+    and NET_RT_IFLIST fetched from io-sock and every message validated)
+    and TestParseRIBWithFuzz pass. message_freebsd_test.go stays
+    FreeBSD-only (file name).
+  - net: ten test files did not name qnx although the code under test
+    is built for qnx: address selection (addrselect.go), nsswitch.conf
+    parsing (nss.go), the accept4 test hook (sock_cloexec.go), TCP
+    keep-alive configuration (tcpsockopt_unix.go; TCP_KEEPIDLE,
+    TCP_KEEPINTVL and TCP_KEEPCNT have FreeBSD's values in io-sock),
+    the endless-write test, and the interface tests that create and
+    destroy interfaces with ifconfig (FreeBSD's, as on the other BSDs).
+    Twelve tests pass: TestSortByRFC6724, five TestRFC6724* tests,
+    TestParseNSSConf, TestTCPConnKeepAliveConfigDialer,
+    TestTCPConnKeepAliveConfigListener, TestTCPConnKeepAliveConfig and
+    TestEndlessWrite, plus every other test with the accept4 hook
+    installed. TestPointToPointInterface and
+    TestInterfaceArrivalAndDeparture skip in short mode as everywhere;
+    run once with -test.short=false as root they passed (gif and vlan
+    interfaces created and destroyed);
+    TestInterfaceArrivalAndDepartureZoneCache skips because setLinkLocal
+    is not implemented for the BSDs. Buffers.WriteTo uses writev on qnx,
+    as on the other Unix systems (writev_test.go).
+  - net: internal/testpty had no implementation without cgo except on
+    darwin, so TestCopyFromTTY skipped on qnx ("testpty.Open not
+    implemented on this platform"). darwin's implementation, on the
+    pseudo-terminal functions of internal/syscall/unix, serves qnx too
+    (pty_darwin.go becomes pty_libc.go, built for darwin and qnx), and
+    TestCopyFromTTY passes.
+  - os: fifo_test.go named the BSDs, darwin and linux only. QNX has
+    mkfifo, FIFOs are served by the pipe server like pipes, and
+    O_NONBLOCK opens work, so TestFifoEOF, TestOpenFileNonBlocking,
+    TestNewFileNonBlocking and TestFIFONonBlockingEOF pass.
+    TestNonPollable skips in short mode, and would skip anyway: there is
+    no /dev/net/tun.
+  - os: TestNonpollableDeadline ran on linux and windows only. Package
+    os keeps regular files out of the poller on qnx, so SetDeadline,
+    SetReadDeadline and SetWriteDeadline on a file must return
+    ErrNoDeadline; the test passes.
+  - runtime: TestCrashDumpsAllThreads (SIGQUIT with GOTRACEBACK=crash
+    must show the stack of every thread), TestSignalDuringExec (SIGWINCH
+    sent to a process group while its members start processes; its
+    program in testprognet was not built for qnx either) and
+    TestGoroutineProfile (runtime_unix_test.go, goroutine profiles while
+    goroutines enter and leave system calls) pass with the go command
+    on the target. The runtime exports Pipe for its tests on qnx, which
+    has pipe2.
+  - runtime/debug: TestPanicOnFault passes: the write to a read-only
+    mapping faults, SetPanicOnFault turns the fault into a panic, and
+    the address taken from the signal's si_addr is the exact byte
+    written.
+  - internal/cpu: the runtime reads GODEBUG before internal/cpu
+    initializes on qnx (getGodebugEarly lists it), which is what cpu
+    feature options need. TestDisableAllCapabilities and TestDisableSSE3
+    pass: each starts the test binary again with GODEBUG=cpu.all=off or
+    cpu.sse3=off, where TestAllCapabilitiesDisabled and
+    TestSSE3DebugOption pass. Run directly, those two skip as on every
+    system because the variable is not set.
+  - internal/trace: TestTraceWaitOnPipe needs syscall.Pipe, which qnx
+    has; a goroutine blocked in read on a pipe for a whole trace
+    generation gives a valid trace.
+  - internal/poll: specialFiles lists the special files that
+    TestRead/SpecialFile reads concurrently, per system; for qnx it was
+    empty, so the subtest passed without reading anything. QNX has
+    /dev/null (served by procnto); the subtest reads it from four
+    goroutines and passes.
+  - internal/coverage/pods: TestPodCollection checks that CollectPods
+    fails for a path that is not a directory, /dev/null, on linux only.
+    os.ReadDir of /dev/null fails on QNX too, and the check passes.
+  - syscall: Tcgetpgrp and Tcsetpgrp are exported for the tests on qnx.
+
+Tests adapted to QNX:
+
+  - os, path semantics: QNX resolves ".." textually, before following
+    symbolic links, so the "dotdot in path after symlink" Root
+    consistency case and renaming "." differ between Root and the plain
+    functions; directory descriptors are resolved by path, so openat
+    through a descriptor fails after its parent is renamed
+    (TestRootRenameAfterOpen); no path can exceed PATH_MAX (1024), so
+    TestGetwdDeep cannot create deeper directories; the qnx6 file
+    system stores one-second timestamps.
+  - os, TestRootMultiRename: rename and renameat behave the same on
+    QNX: both follow a symbolic link in the last component of the
+    target when the source is spelled with a trailing slash ("dir/"
+    onto a link to an empty directory or onto a dangling link
+    succeeds), and both fail with ENOTDIR without the slash. The
+    difference the test sees comes from Go: os.Rename passes the
+    trailing slash to the system, Root.Rename strips it. The test skips
+    only the os.Rename side, only for a directory source with a
+    trailing slash and a symbolic-link target that does not lead to a
+    file; Root.Rename is checked in these cases.
+  - os, TestRemoveAllLongPath: mkdir fails with ENAMETOOLONG ("filename
+    too long") at the ninth of 41 nested 100-byte directories. QNX
+    resolves a relative path against the working directory, so no path,
+    the working directory included, can exceed PATH_MAX (1024): the
+    qnx8-go reproducer qnx/tests/facts/fsfacts.c, step 6, stops with
+    ENAMETOOLONG once the working directory plus the new name would pass
+    1023 bytes. A path of over 4096 bytes, which the test is about,
+    cannot exist there. On qnx the test stops nesting at that error
+    (after at least one level) and removes the deepest tree QNX allows,
+    as TestGetwdDeep is adapted; it passes, stopping at depth 9.
+  - os and syscall: TestSyncDirectory (os) and TestFsyncDirectory
+    (syscall) are new. They fail with EINVAL on QNX 8.0 x86_64 unless
+    package syscall syncs a directory through a plain descriptor, and
+    pass with it; they pass on linux/amd64. They run on linux and qnx,
+    the systems they were run on, and skip elsewhere: fsync of a
+    directory is documented to fail on aix (not a regular file), and on
+    windows FlushFileBuffers needs write access.
+  - runtime, TestPhysPageSize: QNX's mmap accepts a MAP_FIXED address
+    that is not page aligned (it maps the enclosing pages and returns
+    the address asked for), so only the half-page assertion is skipped
+    and the full-page check runs.
+  - net, TestUnixConnSpecificMethods: QNX cannot queue even a 13-byte
+    datagram on a unix datagram socket with SO_RCVBUF 2048 (ENOBUFS;
+    4096 works, verified with a C program), so the test uses 4096 there.
+  - syscall, TestOpenFileLimit: opens 768 files on qnx, whose default
+    RLIMIT_NOFILE is 1000 (soft and hard).
+  - crypto/internal/sysrand: the urandom fallback is expected on qnx,
+    which has no getrandom/getentropy/arc4random_buf, as on AIX.
+  - os/signal: signal names come from the system's strsignal; QNX calls
+    SIGTERM "software termination signal".
+
+debug/elf TestLargeNumberOfSegments and debug/gosym's skipIfNotELF name
+qnx among the ELF systems, so that the tests skip for the reason that
+applies (no C compiler on the target, no .gosymtab section) instead of
+reporting qnx as a non-ELF system.
+
+diff --git a/src/crypto/internal/sysrand/rand_test.go b/src/crypto/internal/sysrand/rand_test.go
+index 1e81974b2f..9fae52f57f 100644
+--- a/src/crypto/internal/sysrand/rand_test.go
++++ b/src/crypto/internal/sysrand/rand_test.go
+@@ -73,8 +73,8 @@ func TestConcurrentRead(t *testing.T) {
+ // normal operations.
+ func TestNoUrandomFallback(t *testing.T) {
+ 	expectFallback := false
+-	if runtime.GOOS == "aix" {
+-		// AIX always uses the urandom fallback.
++	if runtime.GOOS == "aix" || runtime.GOOS == "qnx" {
++		// AIX and QNX always use the urandom fallback.
+ 		expectFallback = true
+ 	}
+ 	if os.Getenv("GO_GETRANDOM_DISABLED") == "1" {
+diff --git a/src/debug/elf/file_test.go b/src/debug/elf/file_test.go
+index e976f744c0..d07d7e81e0 100644
+--- a/src/debug/elf/file_test.go
++++ b/src/debug/elf/file_test.go
+@@ -1685,7 +1685,7 @@ func TestNewFileShortReader(t *testing.T) {
+ 
+ func TestLargeNumberOfSegments(t *testing.T) {
+ 	switch runtime.GOOS {
+-	case "dragonfly", "freebsd", "linux", "netbsd", "openbsd", "solaris":
++	case "dragonfly", "freebsd", "linux", "netbsd", "openbsd", "qnx", "solaris":
+ 	default:
+ 		t.Skipf("ELF binaries not generated on %s", runtime.GOOS)
+ 	}
+diff --git a/src/debug/gosym/pclntab_test.go b/src/debug/gosym/pclntab_test.go
+index e380bb5ad7..411536021d 100644
+--- a/src/debug/gosym/pclntab_test.go
++++ b/src/debug/gosym/pclntab_test.go
+@@ -61,7 +61,7 @@ func endtest() {
+ // These tests open and examine the test binary, and use elf.Open to do so.
+ func skipIfNotELF(t *testing.T) {
+ 	switch runtime.GOOS {
+-	case "dragonfly", "freebsd", "linux", "netbsd", "openbsd", "solaris", "illumos":
++	case "dragonfly", "freebsd", "linux", "netbsd", "openbsd", "qnx", "solaris", "illumos":
+ 		// OK.
+ 	default:
+ 		t.Skipf("skipping on non-ELF system %s", runtime.GOOS)
+diff --git a/src/internal/coverage/pods/pods_test.go b/src/internal/coverage/pods/pods_test.go
+index eed01698e2..c18995a506 100644
+--- a/src/internal/coverage/pods/pods_test.go
++++ b/src/internal/coverage/pods/pods_test.go
+@@ -136,7 +136,7 @@ o2/covcounters.0880952783ab1be95aa0733055a4d1a6.38.1 o:1
+ 	}
+ 
+ 	// Check handling of bad/unreadable dir.
+-	if runtime.GOOS == "linux" {
++	if runtime.GOOS == "linux" || runtime.GOOS == "qnx" {
+ 		dbad := "/dev/null"
+ 		_, err = pods.CollectPods([]string{dbad}, true)
+ 		if err == nil {
+diff --git a/src/internal/cpu/cpu_test.go b/src/internal/cpu/cpu_test.go
+index 62e250d1e8..9d6fc26591 100644
+--- a/src/internal/cpu/cpu_test.go
++++ b/src/internal/cpu/cpu_test.go
+@@ -15,7 +15,7 @@ import (
+ 
+ func MustHaveDebugOptionsSupport(t *testing.T) {
+ 	switch runtime.GOOS {
+-	case "aix", "darwin", "ios", "dragonfly", "freebsd", "netbsd", "openbsd", "illumos", "solaris", "linux":
++	case "aix", "darwin", "ios", "dragonfly", "freebsd", "netbsd", "openbsd", "illumos", "qnx", "solaris", "linux":
+ 	default:
+ 		t.Skipf("skipping test: cpu feature options not supported by OS")
+ 	}
+diff --git a/src/internal/poll/read_test.go b/src/internal/poll/read_test.go
+index 598a52ee44..4e9e130e41 100644
+--- a/src/internal/poll/read_test.go
++++ b/src/internal/poll/read_test.go
+@@ -37,7 +37,7 @@ func TestRead(t *testing.T) {
+ func specialFiles() []string {
+ 	var ps []string
+ 	switch runtime.GOOS {
+-	case "darwin", "ios", "dragonfly", "freebsd", "netbsd", "openbsd":
++	case "darwin", "ios", "dragonfly", "freebsd", "netbsd", "openbsd", "qnx":
+ 		ps = []string{
+ 			"/dev/null",
+ 		}
+diff --git a/src/internal/routebsd/address_test.go b/src/internal/routebsd/address_test.go
+index 29de22b413..614e9db24e 100644
+--- a/src/internal/routebsd/address_test.go
++++ b/src/internal/routebsd/address_test.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || netbsd || openbsd
++//go:build darwin || dragonfly || freebsd || netbsd || openbsd || qnx
+ 
+ package routebsd
+ 
+diff --git a/src/internal/routebsd/message_test.go b/src/internal/routebsd/message_test.go
+index 958f201062..506e1cde13 100644
+--- a/src/internal/routebsd/message_test.go
++++ b/src/internal/routebsd/message_test.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || netbsd || openbsd
++//go:build darwin || dragonfly || freebsd || netbsd || openbsd || qnx
+ 
+ package routebsd
+ 
+diff --git a/src/internal/routebsd/route_test.go b/src/internal/routebsd/route_test.go
+index 613175e388..8d65887f99 100644
+--- a/src/internal/routebsd/route_test.go
++++ b/src/internal/routebsd/route_test.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || netbsd || openbsd
++//go:build darwin || dragonfly || freebsd || netbsd || openbsd || qnx
+ 
+ package routebsd
+ 
+diff --git a/src/internal/testpty/pty_darwin.go b/src/internal/testpty/pty_libc.go
+similarity index 96%
+rename from src/internal/testpty/pty_darwin.go
+rename to src/internal/testpty/pty_libc.go
+index f29517c0e2..87d9601bb0 100644
+--- a/src/internal/testpty/pty_darwin.go
++++ b/src/internal/testpty/pty_libc.go
+@@ -2,6 +2,8 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
++//go:build darwin || qnx
++
+ package testpty
+ 
+ import (
+diff --git a/src/internal/testpty/pty_none.go b/src/internal/testpty/pty_none.go
+index 4f9e2b7c17..7dba273819 100644
+--- a/src/internal/testpty/pty_none.go
++++ b/src/internal/testpty/pty_none.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !(cgo && (aix || dragonfly || freebsd || (linux && !android) || netbsd || openbsd)) && !darwin
++//go:build !(cgo && (aix || dragonfly || freebsd || (linux && !android) || netbsd || openbsd)) && !darwin && !qnx
+ 
+ package testpty
+ 
+diff --git a/src/internal/trace/trace_test.go b/src/internal/trace/trace_test.go
+index da7d26325b..ab78c6f6a2 100644
+--- a/src/internal/trace/trace_test.go
++++ b/src/internal/trace/trace_test.go
+@@ -535,7 +535,7 @@ func TestTraceManyStartStop(t *testing.T) {
+ 
+ func TestTraceWaitOnPipe(t *testing.T) {
+ 	switch runtime.GOOS {
+-	case "dragonfly", "freebsd", "linux", "netbsd", "openbsd", "solaris":
++	case "dragonfly", "freebsd", "linux", "netbsd", "openbsd", "qnx", "solaris":
+ 		testTraceProg(t, "wait-on-pipe.go", nil)
+ 		return
+ 	}
+diff --git a/src/net/addrselect_test.go b/src/net/addrselect_test.go
+index 7e8134d754..614256b6ea 100644
+--- a/src/net/addrselect_test.go
++++ b/src/net/addrselect_test.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris
++//go:build darwin || dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris
+ 
+ package net
+ 
+diff --git a/src/net/interface_bsd_test.go b/src/net/interface_bsd_test.go
+index ce59962f61..6ccf2b9ea9 100644
+--- a/src/net/interface_bsd_test.go
++++ b/src/net/interface_bsd_test.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || netbsd || openbsd
++//go:build darwin || dragonfly || freebsd || netbsd || openbsd || qnx
+ 
+ package net
+ 
+diff --git a/src/net/interface_unix_test.go b/src/net/interface_unix_test.go
+index b0a9bcf253..8eda391871 100644
+--- a/src/net/interface_unix_test.go
++++ b/src/net/interface_unix_test.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || linux || netbsd || openbsd
++//go:build darwin || dragonfly || freebsd || linux || netbsd || openbsd || qnx
+ 
+ package net
+ 
+diff --git a/src/net/main_cloexec_test.go b/src/net/main_cloexec_test.go
+index 6ea99ad646..d7ac5cc170 100644
+--- a/src/net/main_cloexec_test.go
++++ b/src/net/main_cloexec_test.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build dragonfly || freebsd || linux || netbsd || openbsd || solaris
++//go:build dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris
+ 
+ package net
+ 
+diff --git a/src/net/nss_test.go b/src/net/nss_test.go
+index 94e6b5fc0a..2c27bcabbd 100644
+--- a/src/net/nss_test.go
++++ b/src/net/nss_test.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris
++//go:build darwin || dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris
+ 
+ package net
+ 
+diff --git a/src/net/protoconn_test.go b/src/net/protoconn_test.go
+index a617470580..ad657502d3 100644
+--- a/src/net/protoconn_test.go
++++ b/src/net/protoconn_test.go
+@@ -244,6 +244,14 @@ func TestUnixListenerSpecificMethods(t *testing.T) {
+ }
+ 
+ func TestUnixConnSpecificMethods(t *testing.T) {
++	// QNX cannot queue even a 13-byte datagram on a unix datagram socket
++	// whose SO_RCVBUF is 2048 (sendto fails with ENOBUFS; 4096 works,
++	// verified with a C program on QNX 8.0).
++	bufSize := 2048
++	if runtime.GOOS == "qnx" {
++		bufSize = 4096
++	}
++
+ 	if !testableNetwork("unixgram") {
+ 		t.Skip("unixgram test")
+ 	}
+@@ -265,8 +273,8 @@ func TestUnixConnSpecificMethods(t *testing.T) {
+ 	c1.SetDeadline(time.Now().Add(someTimeout))
+ 	c1.SetReadDeadline(time.Now().Add(someTimeout))
+ 	c1.SetWriteDeadline(time.Now().Add(someTimeout))
+-	c1.SetReadBuffer(2048)
+-	c1.SetWriteBuffer(2048)
++	c1.SetReadBuffer(bufSize)
++	c1.SetWriteBuffer(bufSize)
+ 
+ 	a2, err := ResolveUnixAddr("unixgram", addr2)
+ 	if err != nil {
+@@ -283,8 +291,8 @@ func TestUnixConnSpecificMethods(t *testing.T) {
+ 	c2.SetDeadline(time.Now().Add(someTimeout))
+ 	c2.SetReadDeadline(time.Now().Add(someTimeout))
+ 	c2.SetWriteDeadline(time.Now().Add(someTimeout))
+-	c2.SetReadBuffer(2048)
+-	c2.SetWriteBuffer(2048)
++	c2.SetReadBuffer(bufSize)
++	c2.SetWriteBuffer(bufSize)
+ 
+ 	a3, err := ResolveUnixAddr("unixgram", addr3)
+ 	if err != nil {
+@@ -301,8 +309,8 @@ func TestUnixConnSpecificMethods(t *testing.T) {
+ 	c3.SetDeadline(time.Now().Add(someTimeout))
+ 	c3.SetReadDeadline(time.Now().Add(someTimeout))
+ 	c3.SetWriteDeadline(time.Now().Add(someTimeout))
+-	c3.SetReadBuffer(2048)
+-	c3.SetWriteBuffer(2048)
++	c3.SetReadBuffer(bufSize)
++	c3.SetWriteBuffer(bufSize)
+ 
+ 	wb := []byte("UNIXCONN TEST")
+ 	rb1 := make([]byte, 128)
+diff --git a/src/net/tcpconn_keepalive_conf_posix_test.go b/src/net/tcpconn_keepalive_conf_posix_test.go
+index 3cf5f7e66c..2d1506e48a 100644
+--- a/src/net/tcpconn_keepalive_conf_posix_test.go
++++ b/src/net/tcpconn_keepalive_conf_posix_test.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || illumos || linux || netbsd || windows
++//go:build aix || darwin || dragonfly || freebsd || illumos || linux || netbsd || qnx || windows
+ 
+ package net
+ 
+diff --git a/src/net/tcpconn_keepalive_conf_unix_test.go b/src/net/tcpconn_keepalive_conf_unix_test.go
+index 95f3213811..e0c57a8cdd 100644
+--- a/src/net/tcpconn_keepalive_conf_unix_test.go
++++ b/src/net/tcpconn_keepalive_conf_unix_test.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || dragonfly || freebsd || illumos || linux || netbsd
++//go:build aix || dragonfly || freebsd || illumos || linux || netbsd || qnx
+ 
+ package net
+ 
+diff --git a/src/net/tcpconn_keepalive_posix_test.go b/src/net/tcpconn_keepalive_posix_test.go
+index f897e226bf..fc380360a9 100644
+--- a/src/net/tcpconn_keepalive_posix_test.go
++++ b/src/net/tcpconn_keepalive_posix_test.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || windows
++//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || qnx || windows
+ 
+ package net
+ 
+diff --git a/src/net/tcpconn_keepalive_test.go b/src/net/tcpconn_keepalive_test.go
+index 4bf2f9ef20..b69b209a02 100644
+--- a/src/net/tcpconn_keepalive_test.go
++++ b/src/net/tcpconn_keepalive_test.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || solaris || windows
++//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || qnx || solaris || windows
+ 
+ package net
+ 
+diff --git a/src/net/write_unix_test.go b/src/net/write_unix_test.go
+index 23e8befa92..18e82d2085 100644
+--- a/src/net/write_unix_test.go
++++ b/src/net/write_unix_test.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris
++//go:build darwin || dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris
+ 
+ package net
+ 
+diff --git a/src/net/writev_test.go b/src/net/writev_test.go
+index e4e88c4fac..142975d1ea 100644
+--- a/src/net/writev_test.go
++++ b/src/net/writev_test.go
+@@ -151,7 +151,7 @@ func testBuffer_writeTo(t *testing.T, chunks int, useCopy bool) {
+ 
+ 		var wantSum int
+ 		switch runtime.GOOS {
+-		case "aix", "android", "darwin", "ios", "dragonfly", "freebsd", "illumos", "linux", "netbsd", "openbsd", "solaris":
++		case "aix", "android", "darwin", "ios", "dragonfly", "freebsd", "illumos", "linux", "netbsd", "openbsd", "qnx", "solaris":
+ 			var wantMinCalls int
+ 			wantSum = want.Len()
+ 			v := chunks
+diff --git a/src/os/fifo_test.go b/src/os/fifo_test.go
+index 111dd2aaeb..78984e3418 100644
+--- a/src/os/fifo_test.go
++++ b/src/os/fifo_test.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || (linux && !android) || netbsd || openbsd
++//go:build darwin || dragonfly || freebsd || (linux && !android) || netbsd || openbsd || qnx
+ 
+ package os_test
+ 
+diff --git a/src/os/getwd_unix_test.go b/src/os/getwd_unix_test.go
+index de33f15618..163acb7792 100644
+--- a/src/os/getwd_unix_test.go
++++ b/src/os/getwd_unix_test.go
+@@ -44,6 +44,12 @@ func testGetwdDeep(t *testing.T, setPWD bool) {
+ 	name := strings.Repeat("a", 200)
+ 	for {
+ 		if err := Mkdir(name, 0o700); err != nil {
++			if runtime.GOOS == "qnx" && errors.Is(err, syscall.ENAMETOOLONG) {
++				// QNX resolves relative paths against the working
++				// directory, so no directory deeper than PATH_MAX can
++				// be created or entered.
++				t.Skipf("QNX limits paths to PATH_MAX: %v", err)
++			}
+ 			t.Fatal(err)
+ 		}
+ 		if err := Chdir(name); err != nil {
+diff --git a/src/os/os_test.go b/src/os/os_test.go
+index 62c8544333..2d2e92c973 100644
+--- a/src/os/os_test.go
++++ b/src/os/os_test.go
+@@ -2859,6 +2859,34 @@ func TestKillFindProcess(t *testing.T) {
+ 	})
+ }
+ 
++// Syncing a directory after creating a file in it is how a program
++// makes the new entry durable on most Unix systems.
++func TestSyncDirectory(t *testing.T) {
++	switch runtime.GOOS {
++	case "linux", "qnx":
++		// The systems the test was run on. Where the others stand:
++		// fsync of a directory is documented to fail on aix (not a
++		// regular file) and on windows (FlushFileBuffers needs write
++		// access); the remaining systems have not been tried.
++	default:
++		t.Skipf("syncing a directory has not been verified on %s", runtime.GOOS)
++	}
++	t.Parallel()
++
++	dir := t.TempDir()
++	if err := WriteFile(filepath.Join(dir, "file"), []byte("data"), 0o644); err != nil {
++		t.Fatal(err)
++	}
++	d, err := Open(dir)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer d.Close()
++	if err := d.Sync(); err != nil {
++		t.Errorf("Sync of a directory: %v", err)
++	}
++}
++
+ var nilFileMethodTests = []struct {
+ 	name string
+ 	f    func(*File) error
+diff --git a/src/os/removeall_test.go b/src/os/removeall_test.go
+index cef6e6e196..968b7e18dd 100644
+--- a/src/os/removeall_test.go
++++ b/src/os/removeall_test.go
+@@ -14,6 +14,7 @@ import (
+ 	"runtime"
+ 	"strconv"
+ 	"strings"
++	"syscall"
+ 	"testing"
+ )
+ 
+@@ -154,7 +155,7 @@ func TestRemoveAllLarge(t *testing.T) {
+ 
+ func TestRemoveAllLongPath(t *testing.T) {
+ 	switch runtime.GOOS {
+-	case "aix", "darwin", "ios", "dragonfly", "freebsd", "linux", "netbsd", "openbsd", "illumos", "solaris":
++	case "aix", "darwin", "ios", "dragonfly", "freebsd", "linux", "netbsd", "openbsd", "illumos", "qnx", "solaris":
+ 		break
+ 	default:
+ 		t.Skip("skipping for not implemented platforms")
+@@ -167,6 +168,14 @@ func TestRemoveAllLongPath(t *testing.T) {
+ 	name := strings.Repeat("a", 100)
+ 	for i := 0; i < 41; i++ {
+ 		if err := Mkdir(name, 0755); err != nil {
++			if runtime.GOOS == "qnx" && i > 0 && errors.Is(err, syscall.ENAMETOOLONG) {
++				// QNX resolves relative paths against the working
++				// directory, so no path, the working directory
++				// included, can exceed PATH_MAX (1024). Remove the
++				// deepest path that can be made.
++				t.Logf("QNX limits paths to PATH_MAX: stopped at depth %d: %v", i, err)
++				break
++			}
+ 			t.Fatalf("Could not mkdir %s: %s", name, err)
+ 		}
+ 		if err := Chdir(name); err != nil {
+diff --git a/src/os/root_test.go b/src/os/root_test.go
+index 353218a095..2a1745703e 100644
+--- a/src/os/root_test.go
++++ b/src/os/root_test.go
+@@ -523,7 +523,9 @@ func TestRootChtimes(t *testing.T) {
+ 				mtime: time.Time{},
+ 			}} {
+ 				switch runtime.GOOS {
+-				case "js", "plan9":
++				case "js", "plan9", "qnx":
++					// On QNX, the qnx6 file system stores one-second
++					// timestamps.
+ 					times.atime = times.atime.Truncate(1 * time.Second)
+ 					times.mtime = times.mtime.Truncate(1 * time.Second)
+ 				case "illumos":
+@@ -1292,6 +1294,13 @@ func (test rootConsistencyTest) run(t *testing.T, f func(t *testing.T, path stri
+ 	}
+ 
+ 	t.Run(test.name, func(t *testing.T) {
++		if runtime.GOOS == "qnx" && test.name == "dotdot in path after symlink" {
++			// QNX resolves ".." textually, before following symbolic
++			// links: with a -> b/c, "a/../target" names "target", not
++			// "b/target" (verified on QNX 8.0). Root follows the link
++			// first, as POSIX requires, so the results differ.
++			t.Skip("QNX resolves .. lexically")
++		}
+ 		if test.check != nil {
+ 			test.check(t)
+ 		}
+@@ -1564,11 +1573,12 @@ func testRootConsistencyMove(t *testing.T, rename bool) {
+ 	for _, name := range []string{"from", "to"} {
+ 		t.Run(name, func(t *testing.T) {
+ 			for _, test := range rootConsistencyTestCases {
+-				if runtime.GOOS == "windows" {
++				if runtime.GOOS == "windows" || runtime.GOOS == "qnx" {
+ 					// On Windows, Rename("/path/to/.", x) succeeds,
+ 					// because Windows cleans the path to just "/path/to".
++					// QNX also resolves "." and ".." textually.
+ 					// Root.Rename(".", x) fails as expected.
+-					// Don't run this consistency test on Windows.
++					// Don't run this consistency test on these systems.
+ 					if test.open == "." || test.open == "./" {
+ 						continue
+ 					}
+@@ -1663,6 +1673,11 @@ func TestRootRenameAfterOpen(t *testing.T) {
+ 		if os.Getenv("GOWASIRUNTIME") == "wazero" {
+ 			t.Skip("wazero does not track renamed directories")
+ 		}
++	case "qnx":
++		// QNX directory descriptors are resolved by path: after the
++		// parent of an open directory is renamed, openat through the
++		// descriptor fails with ENOENT (verified on QNX 8.0).
++		t.Skip("QNX does not track renamed directories")
+ 	}
+ 
+ 	dir := t.TempDir()
+@@ -3263,6 +3278,18 @@ func TestRootMultiRename(t *testing.T) {
+ 			return "", errSkipRootConsistencyCheck
+ 		}
+ 
++		if runtime.GOOS == "qnx" && test.root == nil && test.source.slashSuffix() &&
++			test.source.lfinalKind() == testFileDir && test.target.kind == testFileSymlink &&
++			test.target.finalKind() != testFileFile {
++			// On QNX 8.0, rename("dir/", "link") follows the link: if it
++			// points to an empty directory or to nothing, dir is moved there
++			// and the call succeeds; rename("dir", "link") fails with
++			// ENOTDIR. renameat behaves the same (verified on target).
++			// os.Rename passes the slash on; Root.Rename strips it and
++			// fails with ENOTDIR. Skip the checks for os.Rename only.
++			return "", errSkipRootConsistencyCheck
++		}
++
+ 		switch {
+ 		case test.root != nil && test.source.lescapes():
+ 			test.wantError(t, gotErr, os.ErrPathEscapes)
+diff --git a/src/os/signal/signal_test.go b/src/os/signal/signal_test.go
+index 693e40c90a..7d5d3ac054 100644
+--- a/src/os/signal/signal_test.go
++++ b/src/os/signal/signal_test.go
+@@ -880,6 +880,11 @@ func TestNotifyContextStringer(t *testing.T) {
+ 	defer stop()
+ 
+ 	want := `signal.NotifyContext(context.Background.WithCancel, [hangup interrupt terminated])`
++	if runtime.GOOS == "qnx" {
++		// Signal names come from the system's strsignal (mkerrors.sh);
++		// QNX calls SIGTERM "software termination signal".
++		want = `signal.NotifyContext(context.Background.WithCancel, [hangup interrupt software termination signal])`
++	}
+ 	if got := fmt.Sprint(c); got != want {
+ 		t.Errorf("c.String() = %q, want %q", got, want)
+ 	}
+diff --git a/src/os/timeout_test.go b/src/os/timeout_test.go
+index a8a38d24a1..47b99ca031 100644
+--- a/src/os/timeout_test.go
++++ b/src/os/timeout_test.go
+@@ -19,8 +19,9 @@ import (
+ 
+ func TestNonpollableDeadline(t *testing.T) {
+ 	// On BSD systems regular files seem to be pollable,
+-	// so just run this test on Linux and Windows.
+-	if runtime.GOOS != "linux" && runtime.GOOS != "windows" {
++	// so just run this test on Linux, QNX and Windows.
++	// (On QNX package os keeps regular files out of the poller.)
++	if runtime.GOOS != "linux" && runtime.GOOS != "qnx" && runtime.GOOS != "windows" {
+ 		t.Skipf("skipping on %s", runtime.GOOS)
+ 	}
+ 	t.Parallel()
+diff --git a/src/runtime/crash_unix_test.go b/src/runtime/crash_unix_test.go
+index f9c12d5404..2a33d41808 100644
+--- a/src/runtime/crash_unix_test.go
++++ b/src/runtime/crash_unix_test.go
+@@ -60,7 +60,7 @@ func TestCrashDumpsAllThreads(t *testing.T) {
+ 	}
+ 
+ 	switch runtime.GOOS {
+-	case "darwin", "dragonfly", "freebsd", "linux", "netbsd", "openbsd", "illumos", "solaris":
++	case "darwin", "dragonfly", "freebsd", "linux", "netbsd", "openbsd", "illumos", "qnx", "solaris":
+ 	default:
+ 		t.Skipf("skipping; not supported on %v", runtime.GOOS)
+ 	}
+@@ -276,7 +276,7 @@ func TestSignalIgnoreSIGTRAP(t *testing.T) {
+ 
+ func TestSignalDuringExec(t *testing.T) {
+ 	switch runtime.GOOS {
+-	case "darwin", "dragonfly", "freebsd", "linux", "netbsd", "openbsd":
++	case "darwin", "dragonfly", "freebsd", "linux", "netbsd", "openbsd", "qnx":
+ 	default:
+ 		t.Skipf("skipping test on %s", runtime.GOOS)
+ 	}
+diff --git a/src/runtime/debug/panic_test.go b/src/runtime/debug/panic_test.go
+index ec5294ce4c..84ce2f8f6e 100644
+--- a/src/runtime/debug/panic_test.go
++++ b/src/runtime/debug/panic_test.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd
++//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || qnx
+ 
+ // TODO: test on Windows?
+ 
+diff --git a/src/runtime/export_pipe2_test.go b/src/runtime/export_pipe2_test.go
+index 8d49009b43..e82a0ad7a8 100644
+--- a/src/runtime/export_pipe2_test.go
++++ b/src/runtime/export_pipe2_test.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build dragonfly || freebsd || linux || netbsd || openbsd || solaris
++//go:build dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris
+ 
+ package runtime
+ 
+diff --git a/src/runtime/runtime_mmap_test.go b/src/runtime/runtime_mmap_test.go
+index 456f913954..1a23a59c34 100644
+--- a/src/runtime/runtime_mmap_test.go
++++ b/src/runtime/runtime_mmap_test.go
+@@ -39,10 +39,15 @@ func TestPhysPageSize(t *testing.T) {
+ 		runtime.Munmap(unsafe.Pointer(uintptr(b)), 2*ps)
+ 	}
+ 
+-	// Mmap should fail at a half page into the buffer.
+-	_, err = runtime.Mmap(unsafe.Pointer(uintptr(b)+ps/2), ps, 0, runtime.MAP_ANON|runtime.MAP_PRIVATE|runtime.MAP_FIXED, -1, 0)
+-	if err == 0 {
+-		t.Errorf("Mmap should have failed with half-page alignment %d, but succeeded: %v", ps/2, err)
++	// Mmap should fail at a half page into the buffer. QNX's mmap
++	// accepts a MAP_FIXED address that is not page aligned (it maps the
++	// enclosing pages and returns the address asked for), so only the
++	// full-page check below applies there.
++	if runtime.GOOS != "qnx" {
++		_, err = runtime.Mmap(unsafe.Pointer(uintptr(b)+ps/2), ps, 0, runtime.MAP_ANON|runtime.MAP_PRIVATE|runtime.MAP_FIXED, -1, 0)
++		if err == 0 {
++			t.Errorf("Mmap should have failed with half-page alignment %d, but succeeded: %v", ps/2, err)
++		}
+ 	}
+ 
+ 	// Mmap should succeed at a full page into the buffer.
+diff --git a/src/runtime/runtime_unix_test.go b/src/runtime/runtime_unix_test.go
+index 642a946280..19f363640f 100644
+--- a/src/runtime/runtime_unix_test.go
++++ b/src/runtime/runtime_unix_test.go
+@@ -6,7 +6,7 @@
+ // We need a fast system call to provoke the race,
+ // and Close(-1) is nearly universally fast.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || plan9
++//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || plan9 || qnx
+ 
+ package runtime_test
+ 
+diff --git a/src/runtime/testdata/testprognet/signalexec.go b/src/runtime/testdata/testprognet/signalexec.go
+index 7e7591e8f7..bed9671ec5 100644
+--- a/src/runtime/testdata/testprognet/signalexec.go
++++ b/src/runtime/testdata/testprognet/signalexec.go
+@@ -2,8 +2,8 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || linux || netbsd || openbsd
+-// +build darwin dragonfly freebsd linux netbsd openbsd
++//go:build darwin || dragonfly || freebsd || linux || netbsd || openbsd || qnx
++// +build darwin dragonfly freebsd linux netbsd openbsd qnx
+ 
+ // This is in testprognet instead of testprog because testprog
+ // must not import anything (like net, but also like os/signal)
+diff --git a/src/syscall/export_bsd_test.go b/src/syscall/export_bsd_test.go
+index 457203f1c0..175bcf6707 100644
+--- a/src/syscall/export_bsd_test.go
++++ b/src/syscall/export_bsd_test.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || netbsd || openbsd
++//go:build darwin || dragonfly || freebsd || netbsd || openbsd || qnx
+ 
+ package syscall
+ 
+diff --git a/src/syscall/rlimit_test.go b/src/syscall/rlimit_test.go
+index 764694fe2d..53904c0bb1 100644
+--- a/src/syscall/rlimit_test.go
++++ b/src/syscall/rlimit_test.go
+@@ -26,6 +26,11 @@ func TestOpenFileLimit(t *testing.T) {
+ 		fileCount = 768
+ 	}
+ 
++	// QNX 8.0 has a default soft and hard limit of 1000.
++	if runtime.GOOS == "qnx" {
++		fileCount = 768
++	}
++
+ 	var files []*os.File
+ 	for i := 0; i < fileCount; i++ {
+ 		f, err := os.Open("rlimit.go")
+diff --git a/src/syscall/syscall_unix_test.go b/src/syscall/syscall_unix_test.go
+index 8c6de43231..024eb7e8b5 100644
+--- a/src/syscall/syscall_unix_test.go
++++ b/src/syscall/syscall_unix_test.go
+@@ -125,6 +125,31 @@ func TestFcntlFlock(t *testing.T) {
+ 	}
+ }
+ 
++// TestFsyncDirectory checks that a directory can be synced, which is how a
++// program makes a new entry in it durable.
++func TestFsyncDirectory(t *testing.T) {
++	switch runtime.GOOS {
++	case "linux", "qnx":
++		// The systems the test was run on; fsync of a directory is
++		// documented to fail on aix, and the other systems have not
++		// been tried.
++	default:
++		t.Skipf("fsync of a directory has not been verified on %s", runtime.GOOS)
++	}
++	dir := t.TempDir()
++	if err := os.WriteFile(filepath.Join(dir, "file"), []byte("data"), 0o644); err != nil {
++		t.Fatal(err)
++	}
++	fd, err := syscall.Open(dir, syscall.O_RDONLY|syscall.O_CLOEXEC, 0)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer syscall.Close(fd)
++	if err := syscall.Fsync(fd); err != nil {
++		t.Errorf("Fsync of a directory: %v", err)
++	}
++}
++
+ // TestPassFD tests passing a file descriptor over a Unix socket.
+ //
+ // This test involved both a parent and child process. The parent

@@ -245,3 +245,13 @@ TEXT libc_pthread_kill_trampoline<>(SB),NOSPLIT,$0-0
 	JMP	libc_pthread_kill(SB)
 GLOBL	·libc_pthread_kill_trampoline_addr(SB), RODATA, $8
 DATA	·libc_pthread_kill_trampoline_addr(SB)/8, $libc_pthread_kill_trampoline<>(SB)
+
+TEXT libc_SchedGet_r_trampoline<>(SB),NOSPLIT,$0-0
+	JMP	libc_SchedGet_r(SB)
+GLOBL	·libc_SchedGet_r_trampoline_addr(SB), RODATA, $8
+DATA	·libc_SchedGet_r_trampoline_addr(SB)/8, $libc_SchedGet_r_trampoline<>(SB)
+
+TEXT libc_SchedSet_r_trampoline<>(SB),NOSPLIT,$0-0
+	JMP	libc_SchedSet_r(SB)
+GLOBL	·libc_SchedSet_r_trampoline_addr(SB), RODATA, $8
+DATA	·libc_SchedSet_r_trampoline_addr(SB)/8, $libc_SchedSet_r_trampoline<>(SB)

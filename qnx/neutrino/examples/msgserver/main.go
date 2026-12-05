@@ -25,6 +25,9 @@
 //
 // The types are above _IO_MAX (0x1ff): name_attach channels also receive
 // resource-manager messages, which package neutrino answers itself.
+// name_attach's channel does not have neutrino.ChannelFixedPriority: the
+// thread that receives a message takes the priority of the client that
+// sent it (see neutrino.Attach).
 //
 // Usage:
 //

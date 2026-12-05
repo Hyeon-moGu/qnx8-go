@@ -35,6 +35,11 @@
 // because an EINTR there can mean that the server already has the message
 // (see Connection.Send).
 //
+// A thread that receives a message takes the sender's priority unless the
+// channel has ChannelFixedPriority, which ServerFlags includes: goroutines
+// move between threads, so an inherited priority would carry over to
+// unrelated goroutines (see ServerFlags; Attach's channel inherits).
+//
 // Channel and connection IDs are process-wide, and a received message may
 // be replied to from any goroutine, on any thread. Channel and Connection
 // are safe for concurrent use. Closing one ends the calls blocked on it.

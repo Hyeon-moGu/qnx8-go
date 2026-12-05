@@ -75,6 +75,8 @@ var layoutStructs = []layoutStruct{
 	{"struct _io_utime64", "IoUtime64", []layoutMember{
 		{"type", "Type", 0}, {"atime_s", "Atime_s", 0}, {"atime_ns", "Atime_ns", 0}, {"mtime_s", "Mtime_s", 0},
 		{"mtime_ns", "Mtime_ns", 0}}},
+	{"struct sched_param", "SchedParam", []layoutMember{
+		{"sched_priority", "Priority", 0}, {"sched_curpriority", "Curpriority", 0}, {"__ss_un", "X__ss_un", 0}}},
 }
 
 type layoutStruct struct {
