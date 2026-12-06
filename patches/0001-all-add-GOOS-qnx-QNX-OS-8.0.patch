@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Tue, 1 Dec 2026 12:01:00 +0000
-Subject: [PATCH 01/12] all: add GOOS=qnx (QNX OS 8.0)
+Subject: [PATCH 01/14] all: add GOOS=qnx (QNX OS 8.0)
 
 Register qnx, for QNX OS 8.0 (SDP 8.0), as a known and Unix GOOS with
 the ports qnx/amd64 and qnx/arm64, both without cgo. internal/goos and

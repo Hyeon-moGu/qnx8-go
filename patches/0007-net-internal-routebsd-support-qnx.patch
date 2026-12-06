@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Tue, 1 Dec 2026 12:07:00 +0000
-Subject: [PATCH 07/12] net, internal/routebsd: support qnx
+Subject: [PATCH 07/14] net, internal/routebsd: support qnx
 
 QNX's io-sock network stack derives from FreeBSD: net uses the BSD
 socket option code, kern.ipc.somaxconn for the listen backlog, the TCP

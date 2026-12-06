@@ -1,0 +1,143 @@
+# Uses of runtime/testdata/testprogcgo by the runtime's tests, for
+# scripts/m6-testprog.sh, which builds testprogcgo on the host for qnx,
+# runs each entry point on the target and checks its output here.
+#
+# One row per use: a test function and the entry point it runs. Where a
+# test runs several entry points, or one entry point several ways, a label
+# follows the test name after "/" (the subtest name where there is one).
+# Lines starting with "#" are comments; fields are separated by one TAB;
+# "-" is an empty field. Columns:
+#
+#   test     the test function in src/runtime/*_test.go (and subtest)
+#   site     the function whose body names "testprogcgo" (the test itself,
+#            or a helper: testCrashHandler) or, for a helper that takes
+#            the entry point from its callers (testCgoPprof), the caller.
+#            The runner's completeness check derives (site, entry) pairs
+#            from the test sources and compares them with the table.
+#   harness  runTestProg: run as runTestProg/runBuiltTestProg run it
+#            (combined output; exit status not checked unless a check says
+#            so; RUNTIME_TEST_SHORT=1 in short mode). exec: the test runs
+#            the binary itself with exec.Command (no RUNTIME_TEST_SHORT).
+#   build    the build of testprogcgo the test uses: default; secret
+#            (GOEXPERIMENT=runtimesecret, as TestSecretCgo builds it);
+#            pie (-buildmode=pie)
+#   entry    the entry point (argument 1 of testprogcgo)
+#   env      environment the test adds, as NAME=value words
+#   check    what the test checks, as checks joined by " && ", evaluated in
+#            order (TEXT takes backslash escapes as printf %b: \n newline,
+#            \x20 space):
+#              exact:TEXT        the output is TEXT
+#              prefix:TEXT       the output starts with TEXT
+#              contains:TEXT     the output contains TEXT
+#              absent:TEXT       the output does not contain TEXT
+#              status:N          the exit status is N
+#              intmax:N          the output is an integer no larger than N
+#              skipif-exact:TEXT, skipif-contains:TEXT
+#                                the test skips itself when the output is
+#                                (contains) TEXT: reported as not run,
+#                                unless an earlier check failed
+#              coro              checkCoroTestProgOutput: the first line is
+#                                "expect: X"; X == "OK" needs the rest to be
+#                                "OK\n", else the rest must contain X
+#              pprof:TOP:BOTTOM  the output names a CPU profile file; on the
+#                                host, go tool pprof -tagignore=ignore
+#                                -traces, with and without the executable,
+#                                must show a trace that starts at TOP and
+#                                ends at BOTTOM (testCgoPprof's findTrace)
+#              trace:CAT,...     run twice, with GODEBUG=tracefpunwindoff=1
+#                                and 0; the output is "trace path:FILE"; on
+#                                the host, go tool trace -d=parsed of each
+#                                trace must have exactly one log event of
+#                                each category, with the same stack
+#                                (function, file and line) in both
+#              cgocheckbytes     TestCgoCheckBytes: up to 10 tries of the
+#                                entry with GODEBUG=cgocheck=0 (d1) and
+#                                without (d2), GO_CGOCHECKBYTES_TRY=try,
+#                                timed on the target; passes on the first
+#                                try with 20*d1 > d2
+#   arch     any, or the only GOARCH on which the test runs the entry
+#   verdict  run, or not-run
+#   reason   "-" for run; for not-run one of:
+#              os-only:OS,...    the test skips on every OS but these
+#              short             the test skips in -short mode (run with
+#                                M6TP_LONG=1)
+#              needs-race        the test runs only in a -race build of the
+#                                runtime tests (testprogcgo built with -race)
+#              no-pie            needs -buildmode=pie, which the go command
+#                                does not support for qnx
+#              no-ucontext       needs getcontext, makecontext and
+#                                swapcontext, which the QNX 8.0 C library
+#                                does not provide; the entry point's files
+#                                are left out of the qnx build
+#              linux-only-source the entry point is defined in a _linux.go
+#                                file, and the test runs it on linux only
+#
+# Not covered here: cmd/link's TestDWARF and TestNooptCgoBuild build
+# testprogcgo without running it (link tests); syscall_windows_test.go
+# builds testdata/testprogcgo/bigstack_windows.c on windows only.
+test	site	harness	build	entry	env	check	arch	verdict	reason
+TestCgoCrashHandler	testCrashHandler	runTestProg	default	Crash	-	exact:main: recovered done\nnew-thread: recovered done\nsecond-new-thread: recovered done\nmain-again: recovered done\n	any	run	-
+TestCgoSignalDeadlock	TestCgoSignalDeadlock	runTestProg	default	CgoSignalDeadlock	-	exact:OK\n	any	run	-
+TestCgoTraceback	TestCgoTraceback	runTestProg	default	CgoTraceback	-	exact:OK\n	any	run	-
+TestCgoCallbackGC	TestCgoCallbackGC	runTestProg	default	CgoCallbackGC	-	exact:OK\n	any	run	-
+TestCgoCallbackPprof	TestCgoCallbackPprof	runTestProg	default	CgoCallbackPprof	-	exact:OK\n	any	run	-
+TestCgoCallbackX15	TestCgoCallbackX15	runTestProg	default	CgoCallbackX15	-	exact:OK\n	amd64	run	-
+TestSecretCgo	TestSecretCgo	runTestProg	secret	SecretCgo	-	exact:OK\n	any	run	-
+TestCgoExternalThreadPanic	TestCgoExternalThreadPanic	runTestProg	default	CgoExternalThreadPanic	-	contains:panic: BOOM	any	run	-
+TestCgoExternalThreadSIGPROF	TestCgoExternalThreadSIGPROF	runTestProg	default	CgoExternalThreadSIGPROF	GO_START_SIGPROF_THREAD=1	exact:OK\n	any	run	-
+TestCgoExternalThreadSignal	TestCgoExternalThreadSignal	runTestProg	default	CgoExternalThreadSignal	-	exact:OK\n	any	run	-
+TestCgoDLLImports	TestCgoDLLImports	runTestProg	default	CgoDLLImportsMain	-	exact:OK\n	any	not-run	os-only:windows
+TestCgoExecSignalMask	TestCgoExecSignalMask	runTestProg	default	CgoExecSignalMask	GOTRACEBACK=system	exact:OK\n	any	run	-
+TestEnsureDropM	TestEnsureDropM	runTestProg	default	EnsureDropM	-	exact:OK\n	any	run	-
+TestCgoCheckBytes	TestCgoCheckBytes	exec	default	CgoCheckBytes	-	cgocheckbytes	any	run	-
+TestCgoPanicDeadlock	TestCgoPanicDeadlock	runTestProg	default	CgoPanicDeadlock	-	prefix:panic: cgo error\n\n	any	run	-
+TestCgoCCodeSIGPROF	TestCgoCCodeSIGPROF	runTestProg	default	CgoCCodeSIGPROF	-	exact:OK\n	any	run	-
+TestCgoPprofCallback	TestCgoPprofCallback	runTestProg	default	CgoPprofCallback	-	exact:OK\n	any	not-run	short
+TestCgoCrashTraceback	TestCgoCrashTraceback	runTestProg	default	CrashTraceback	-	contains:cgo symbolizer:1 && contains:cgo symbolizer:2 && contains:cgo symbolizer:3	any	not-run	os-only:darwin,linux
+TestCgoCrashTracebackGo	TestCgoCrashTracebackGo	runTestProg	default	CrashTracebackGo	-	contains:main.h1 && contains:main.h2 && contains:main.h3	any	not-run	os-only:darwin,linux
+TestCgoTracebackContext	TestCgoTracebackContext	runTestProg	default	TracebackContext	-	exact:OK\n	any	run	-
+TestCgoTracebackContextPreemption	TestCgoTracebackContextPreemption	runTestProg	default	TracebackContextPreemption	-	exact:OK\n	any	run	-
+TestCgoTracebackContextProfile	TestCgoTracebackContextProfile	runTestProg	default	TracebackContextProfile	-	exact:OK\n	any	run	-
+TestCgoPprof	TestCgoPprof	exec	default	CgoPprof	-	status:0 && pprof:cpuHog:runtime.main	any	not-run	os-only:linux
+TestCgoPprofPIE	TestCgoPprofPIE	exec	pie	CgoPprof	-	status:0 && pprof:cpuHog:runtime.main	any	not-run	no-pie
+TestCgoPprofThread	TestCgoPprofThread	exec	default	CgoPprofThread	-	status:0 && pprof:cpuHogThread:cpuHogThread2	any	not-run	os-only:linux
+TestCgoPprofThreadNoTraceback	TestCgoPprofThreadNoTraceback	exec	default	CgoPprofThreadNoTraceback	-	status:0 && pprof:cpuHogThread:runtime._ExternalCode	any	not-run	os-only:linux
+TestRaceProf	TestRaceProf	exec	default	CgoRaceprof	-	status:0 && exact:OK\n	any	not-run	needs-race
+TestRaceSignal	TestRaceSignal	exec	default	CgoRaceSignal	-	status:0 && exact:OK\n	any	not-run	needs-race
+TestCgoNumGoroutine	TestCgoNumGoroutine	runTestProg	default	NumGoroutine	-	exact:OK\n	any	run	-
+TestCatchPanic/early	TestCatchPanic	exec	default	CgoCatchPanic	GOTRACEBACK=crash CGOCATCHPANIC_EARLY_HANDLER=1	status:0	any	run	-
+TestCatchPanic/late	TestCatchPanic	exec	default	CgoCatchPanic	GOTRACEBACK=crash	status:0	any	run	-
+TestCgoLockOSThreadExit/main	TestCgoLockOSThreadExit	runTestProg	default	LockOSThreadMain	GOMAXPROCS=1	exact:OK\n	any	run	-
+TestCgoLockOSThreadExit/alt	TestCgoLockOSThreadExit	runTestProg	default	LockOSThreadAlt	-	exact:OK\n	any	run	-
+TestWindowsStackMemoryCgo	TestWindowsStackMemoryCgo	runTestProg	default	StackMemory	-	intmax:102400	any	not-run	os-only:windows
+TestSigStackSwapping	TestSigStackSwapping	runTestProg	default	SigStack	-	exact:OK\n	any	run	-
+TestCgoTracebackSigpanic	TestCgoTracebackSigpanic	runTestProg	default	TracebackSigpanic	-	contains:main.TracebackSigpanic && absent:runtime.sigpanic && absent:runtime:\x20	any	run	-
+TestCgoPanicCallback	TestCgoPanicCallback	runTestProg	default	PanicCallback	-	contains:panic: runtime error: invalid memory address or nil pointer dereference && contains:panic_callback && contains:PanicCallback && absent:runtime:\x20	any	run	-
+TestBigStackCallbackCgo	TestBigStackCallbackCgo	runTestProg	default	BigStack	-	exact:OK\n	any	not-run	os-only:windows
+TestSegv/SegvInCgo	TestSegv	runTestProg	default	SegvInCgo	-	contains:SIGSEGV && skipif-contains:unknown pc && absent:fatal error:\x20 && absent:runtime:\x20	any	run	-
+TestSegv/TgkillSegvInCgo	TestSegv	runTestProg	default	TgkillSegvInCgo	-	contains:SIGSEGV && absent:fatal error:\x20 && absent:runtime:\x20	any	not-run	linux-only-source
+TestAbortInCgo	TestAbortInCgo	runTestProg	default	Abort	-	contains:SIGABRT && absent:runtime:\x20	any	run	-
+TestEINTR	TestEINTR	runTestProg	default	EINTR	-	exact:OK\n	any	run	-
+TestNeedmDeadlock	TestNeedmDeadlock	runTestProg	default	NeedmDeadlock	-	exact:OK\n	any	run	-
+TestCgoNoCallback	TestCgoNoCallback	runTestProg	default	CgoNoCallback	-	contains:function marked with #cgo nocallback called back into Go	any	run	-
+TestCgoNoEscape	TestCgoNoEscape	runTestProg	default	CgoNoEscape	-	exact:OK\n	any	run	-
+TestCgoEscapeWithMultiplePointers	TestCgoEscapeWithMultiplePointers	runTestProg	default	CgoEscapeWithMultiplePointers	-	exact:OK\n	any	run	-
+TestCgoTracebackGoroutineProfile	TestCgoTracebackGoroutineProfile	runTestProg	default	GoroutineProfile	-	exact:OK\n	any	run	-
+TestCgoSigfwd	TestCgoSigfwd	runTestProg	default	CgoSigfwd	GO_TEST_CGOSIGFWD=1	exact:OK\n	any	run	-
+TestDestructorCallback	TestDestructorCallback	runTestProg	default	DestructorCallback	-	exact:OK\n	any	run	-
+TestEnsureBindM	TestEnsureBindM	runTestProg	default	EnsureBindM	-	exact:OK\n	any	run	-
+TestStackSwitchCallback	TestStackSwitchCallback	runTestProg	default	StackSwitchCallback	-	skipif-exact:SKIP\n && exact:OK\n	any	not-run	no-ucontext
+TestCgoToGoCallGoexit	TestCgoToGoCallGoexit	runTestProg	default	CgoToGoCallGoexit	-	contains:runtime.Goexit called in a thread that was not created by the Go runtime	any	run	-
+TestCoroCgoCallback/CoroCgoIterCallback	TestCoroCgoCallback	runTestProg	default	CoroCgoIterCallback	-	coro	any	run	-
+TestCoroCgoCallback/CoroCgoIterCallbackYield	TestCoroCgoCallback	runTestProg	default	CoroCgoIterCallbackYield	-	coro	any	run	-
+TestCoroCgoCallback/CoroCgoCallback	TestCoroCgoCallback	runTestProg	default	CoroCgoCallback	-	coro	any	run	-
+TestCoroCgoCallback/CoroCgoCallbackIterNested	TestCoroCgoCallback	runTestProg	default	CoroCgoCallbackIterNested	-	coro	any	run	-
+TestCoroCgoCallback/CoroCgoCallbackIterCallback	TestCoroCgoCallback	runTestProg	default	CoroCgoCallbackIterCallback	-	coro	any	run	-
+TestCoroCgoCallback/CoroCgoCallbackIterCallbackYield	TestCoroCgoCallback	runTestProg	default	CoroCgoCallbackIterCallbackYield	-	coro	any	run	-
+TestCoroCgoCallback/CoroCgoCallbackAfterPull	TestCoroCgoCallback	runTestProg	default	CoroCgoCallbackAfterPull	-	coro	any	run	-
+TestCoroCgoCallback/CoroCgoStopCallback	TestCoroCgoCallback	runTestProg	default	CoroCgoStopCallback	-	coro	any	run	-
+TestCoroCgoCallback/CoroCgoStopCallbackIterNested	TestCoroCgoCallback	runTestProg	default	CoroCgoStopCallbackIterNested	-	coro	any	run	-
+TestNotInGoMetric/CgoCall	TestNotInGoMetric	runTestProg	default	NotInGoMetricCgoCall	-	exact:OK\n	any	run	-
+TestNotInGoMetric/CgoCallback	TestNotInGoMetric	runTestProg	default	NotInGoMetricCgoCallback	-	exact:OK\n	any	run	-
+TestNotInGoMetric/CgoCallAndCallback	TestNotInGoMetric	runTestProg	default	NotInGoMetricCgoCallAndCallback	-	exact:OK\n	any	run	-
+TestTraceUnwindCGO	TestTraceUnwindCGO	runTestProg	default	Trace	-	trace:goCalledFromC,goCalledFromCThread	any	run	-

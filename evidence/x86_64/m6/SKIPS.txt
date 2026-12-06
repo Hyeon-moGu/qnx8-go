@@ -1,0 +1,265 @@
+# skipped top-level tests: package, test, reason printed by the test
+cmd/cgo/internal/test	Test3250	skipped, see golang.org/issue/5885
+cmd/cgo/internal/test	Test8517	skipping windows only test
+cmd/cgo/internal/test	Test21897	test runs only on darwin+cgo
+cmd/cgo/internal/test	Test24206	skipping on qnx/amd64
+cmd/cgo/internal/test	Test42018	skipping Windows-only test
+cmd/cgo/internal/test	TestDITCgo	CPU does not support DIT
+cmd/cgo/internal/test	TestDITCgoCallback	CPU does not support DIT
+cmd/cgo/internal/test	TestDITCgoCallbackEnableDIT	CPU does not support DIT
+cmd/cgo/internal/test	TestDITCgoCallbackDisableDIT	CPU does not support DIT
+cmd/cgo/internal/test	Test18146	skipping in short mode
+runtime	TestAtomicAlignment	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestCheckPtr	skipping test in -short mode
+runtime	TestCheckPtr2	skipping test in -short mode
+runtime	TestCoroCgoCallback	skipping test: no cgo
+runtime	TestCgoSignalDeadlock	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestCgoDLLImports	skipping windows specific test
+runtime	TestCgoPprofCallback	skipping in short mode
+runtime	TestRaceProf	skipping: race detector not enabled
+runtime	TestRaceSignal	skipping: race detector not enabled
+runtime	TestWindowsStackMemoryCgo	skipping windows specific test
+runtime	TestBigStackCallbackCgo	skipping windows specific test
+runtime	TestNeedmDeadlock	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestCgoNoCallback	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestCgoNoEscape	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestCgoEscapeWithMultiplePointers	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestCgoTracebackGoroutineProfile	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestCgoToGoCallGoexit	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestCrashHandler	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestSimpleDeadlock	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestInitDeadlock	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestLockedDeadlock	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestLockedDeadlock2	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestGoexitDeadlock	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestStackOverflow	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestThreadExhaustion	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestRecursivePanic	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestRecursivePanic2	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestRecursivePanic3	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestRecursivePanic4	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestRecursivePanic5	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestRepanickedPanic	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestRepanickedMiddlePanic	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestRepanickedPanicSandwich	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestDoublePanicWithSameValue	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestGoexitCrash	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestGoNil	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestMainGoroutineID	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestNoHelperGoroutines	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestBreakpoint	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestGoexitInPanic	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestPanicAfterGoexit	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestRecoveredPanicAfterGoexit	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestPanicDeadlockGosched	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestPanicDeadlockSyscall	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestPanicLoop	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestMemPprof	skipping test: 'go run' not available on qnx/amd64
+runtime	TestConcurrentMapWrites	skipping without -run_concurrent_map_tests
+runtime	TestConcurrentMapReadWrite	skipping without -run_concurrent_map_tests
+runtime	TestConcurrentMapIterateWrite	skipping without -run_concurrent_map_tests
+runtime	TestConcurrentMapWritesIssue69447	skipping test: 'go run' not available on qnx/amd64
+runtime	TestPanicRace	skipping test: 'go run' not available on qnx/amd64
+runtime	TestBadTraceback	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestTimePprof	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestAbort	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestDoublePanic	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestPanicWhilePanicking	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestPanicOnUnsafeSlice	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestCrashDumpsAllThreads	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestPanicSystemstack	Skipping in short mode (GOTRACEBACK=crash is slow)
+runtime	TestSignalExitStatus	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestSignalIgnoreSIGTRAP	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestSignalDuringExec	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestDecorateMappings	decoratemappings is only supported on Linux
+runtime	TestExitHooks	skipping due to -short
+runtime	TestCheckFDs	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestGcSys	skipping known-flaky test; golang.org/issue/37331
+runtime	TestGcZombieReporting	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestPrintGC	Skipping in short mode
+runtime	TestMemoryLimit	stress test that takes time to run
+runtime	TestMemoryLimitNoGCPercent	stress test that takes time to run
+runtime	TestDetectFinalizerAndCleanupLeaks	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestGoroutineLeakProfile	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestMemHash32Equality	skipping since AES hash implementation is used
+runtime	TestMemHash64Equality	skipping since AES hash implementation is used
+runtime	TestSmhasherTwoNonzero	Skipping in short mode
+runtime	TestSmhasherCyclic	Skipping in short mode
+runtime	TestSmhasherSparse	Skipping in short mode
+runtime	TestSmhasherPermutation	Skipping in short mode
+runtime	TestSmhasherAvalanche	Skipping in short mode
+runtime	TestSmhasherText	Skipping in short mode
+runtime	TestCollisions	Skipping in short mode
+runtime	TestLockRankGenerated	skipping test: 'go run' not available on qnx/amd64
+runtime	TestPhysicalMemoryUtilization	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestMkmalloc	skipping test: 'go run' not available on qnx/amd64
+runtime	TestMemmoveLarge0x180000	-short
+runtime	TestMemmoveOverlapLarge0x120000	-short
+runtime	TestReadMetricsSched	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestPanicRecoverSpeed	This test is too flaky at the moment. But it does normally pass. Suggestions for making it less flaky are welcome.
+runtime	TestStopTheWorldDeadlock	skipping during short test
+runtime	TestAsyncPreempt	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestGCFairness	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestGCFairness2	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestNumGoroutine	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestPingPongHog	skipping in -short mode
+runtime	TestPreemptSplitBig	skipping in -short mode
+runtime	TestLockOSThreadExit	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestLockOSThreadAvoidsStatePropagation	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestLockOSThreadTemplateThreadRace	skipping test: 'go run' not available on qnx/amd64
+runtime	TestLockOSThreadVgetrandom	vgetrandom only relevant on Linux
+runtime	TestTraceSTW	skipping in -short mode
+runtime	TestTraceGCSTW	skipping in -short mode
+runtime	TestMexitSTW	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestGdbPython	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestGdbPythonCgo	skipping test: no cgo
+runtime	TestGdbBacktrace	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestGdbAutotmpTypes	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestGdbConst	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestGdbPanic	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestGdbInfCallstack	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestGdbCoreSignalBacktrace	Test only supported on Linux
+runtime	TestGdbCoreCrashThreadBacktrace	Test only supported on Linux
+runtime	TestLldbPython	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestSUID	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestTracebackAncestors	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestDeferLiveness	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestFramePointerAdjust	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestLargeStringConcat	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestSynctest	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestSyscallArgs	skipping test: GOARCH=amd64
+runtime	TestTraceUnwindCGO	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestSetCgoTracebackNoCgo	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestTypelinksRace	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestUnsafePoint	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestUnsafePointTailCall	test not enabled for amd64
+runtime	TestCgoPanicCallback	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestSignalBogus	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestSpuriousWakeupsNeverHangSemasleep	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestBigGOMAXPROCS	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestFakeTime	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestSmhasherWindowed	Skipping in short mode
+runtime	TestNetpollWaiters	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestPanicTraceback	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestNetpollDeadlock	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestRecoverBeforePanicAfterGoexit2	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestRecoverBeforePanicAfterGoexit	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestVDSO	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestStackSwitchCallback	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestEnsureBindM	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestDestructorCallback	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestCgoSigfwd	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestEINTR	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestAbortInCgo	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestCgoCheckBytes	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestCgoTracebackSigpanic	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestSigStackSwapping	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestCgoLockOSThreadExit	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestCatchPanic	skipping test: 'go run' not available on qnx/amd64
+runtime	TestCgoNumGoroutine	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestCgoPprofThreadNoTraceback	not yet supported on qnx/amd64
+runtime	TestCgoPprofThread	not yet supported on qnx/amd64
+runtime	TestCgoPprofPIE	not yet supported on qnx/amd64
+runtime	TestCgoPprof	not yet supported on qnx/amd64
+runtime	TestCgoTracebackContextProfile	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestCgoTracebackContextPreemption	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestCgoTracebackContext	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestCgoCrashTracebackGo	not yet supported on qnx/amd64
+runtime	TestCgoCrashTraceback	not yet supported on qnx/amd64
+runtime	TestCgoCCodeSIGPROF	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestCgoPanicDeadlock	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestHasAVX	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestEnsureDropM	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestCgoExecSignalMask	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestCgoExternalThreadSignal	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestCgoExternalThreadSIGPROF	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestCgoExternalThreadPanic	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestSecretCgo	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestCgoCallbackX15	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestCgoCallbackPprof	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestCgoCallbackGC	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestCgoTraceback	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestCgoCrashHandler	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+os	TestProcessReleaseTwice	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+os	TestErrProcessDone	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+os	TestUNIXProcessAlive	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+os	TestExecutableDeleted	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+os	TestNonPollable	skipping test with tight loops in short mode
+os	TestGetwdDeep	QNX limits paths to PATH_MAX: mkdir aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: filename too long
+os	TestGetwdDeepWithPWDSet	QNX limits paths to PATH_MAX: mkdir aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: filename too long
+os	TestReaddirNValues	test.short; skipping
+os	TestFilePermissions	skipping test when running as root
+os	TestLargeWriteToConsole	skipping console-flooding test; enable with -large_write
+os	TestMkdirAllAtSlash	skipping non-hermetic test outside of Go builders
+os	TestReadOnlyWriteFile	Root can write to read-only files anyway, so skip the read-only test.
+os	TestReadDirFD	skipping on qnx: stat /dev/fd: no such file or directory
+os	TestRemoveAllLarge	skipping in short mode
+os	TestRemoveAllButReadOnlyAndPathError	skipping test: running as root (which ignores file permissions)
+os	TestRemoveUnreadableDir	skipping test when running as root
+os	TestRemoveAllWithMoreErrorThanReqSize	skipping in short mode
+os	TestRemoveAllNoFcntl	skipping in short mode
+os	TestRemoveAllSymlinkRemovalFailure	skipping test: running as root (which ignores file permissions)
+os	TestRootRenameAfterOpen	QNX does not track renamed directories
+os	TestStatConsole	skipping on non-Windows
+os	TestVariousDeadlines1Proc	skipping in short mode
+os	TestVariousDeadlines4Proc	skipping in short mode
+os	TestTTYClose	skipping because opening /dev/tty failed: open /dev/tty: no such device or address
+os	TestDirFSReadFileProc	(no message)
+os	TestReadFileProc	stat /proc/sys/fs/pipe-max-size: no such file or directory
+os/exec	TestExtraFiles	skipping test in short mode that would build a helper binary
+os/exec	TestAbsPathExec	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+os/exec	TestCommandRelativeName	skipping; running test at root somehow
+os/signal	TestDetectNohup	cannot find nohup; skipping second half of test
+syscall	TestForeground	Can't test Foreground. Couldn't open /dev/tty: open /dev/tty: no such device or address
+syscall	TestForegroundSignal	couldn't open /dev/tty: open /dev/tty: no such device or address
+syscall	TestRlimitRestored	skipping test because rlimit not adjusted at startup
+time	TestMultiWakeupTicker	-short
+time	TestMultiWakeupTimer	-short
+time	TestCountMallocs	skipping malloc count in short mode
+net	TestCgoLookupCNAME	skipping test: no external network in -short mode
+net	TestProhibitionaryDialArg	skipping test: no external network in -short mode
+net	TestDialerFallbackDelay	skipping test: no external network in -short mode
+net	TestDialerDualStack	skipping known flaky test without the -flaky flag; see golang.org/issue/13324
+net	TestDialCancel	skipping test: no external network in -short mode
+net	TestCancelAfterDial	avoiding time.Sleep
+net	TestDialClosedPortFailFast	skipping windows only test
+net	TestResolveGoogle	skipping test: no external network in -short mode
+net	TestDialGoogle	skipping test: no external network in -short mode
+net	TestPointToPointInterface	avoid external network
+net	TestInterfaceArrivalAndDeparture	avoid external network
+net	TestInterfaceArrivalAndDepartureZoneCache	avoid external network
+net	TestWildWildcardListener	skipping test: no external network in -short mode
+net	TestIPv4MulticastListener	skipping test: no external network in -short mode
+net	TestIPv6MulticastListener	skipping test: no external network in -short mode
+net	TestLookupGooglePublicDNSAddr	skipping test: no external network in -short mode
+net	TestLookupIPv6LinkLocalAddr	IPv6 is required
+net	TestLookupIPv6LinkLocalAddrWithZone	IPv6 is required
+net	TestLookupCNAME	skipping test: no external network in -short mode
+net	TestLookupGoogleHost	skipping test: no external network in -short mode
+net	TestLookupLongTXT	skipping known flaky test without the -flaky flag; see golang.org/issue/22857
+net	TestLookupGoogleIP	skipping test: no external network in -short mode
+net	TestDNSFlood	test disabled; use -dnsflood to enable
+net	TestLookupDotsWithLocalSource	skipping test: no external network in -short mode
+net	TestLookupDotsWithRemoteSource	skipping test: no external network in -short mode
+net	TestLookupContextCancel	skipping test: no external network in -short mode
+net	TestNilResolverLookup	skipping test: no external network in -short mode
+net	TestLookupHostCancel	skipping test: no external network in -short mode
+net	TestConcurrentPreferGoResolversDial	skipping test: no external network in -short mode
+net	TestLookupNullByte	skipping test: no external network in -short mode
+net	TestResolverLookupIP	skipping test: no external network in -short mode
+net	TestLookupNoData	skipping test: no external network in -short mode
+net	TestLookupNoSuchHost	skipping test: no external network in -short mode
+net	TestSendfileWithLargeFile	Skip it during short testing
+net	TestTCPListenerName	skipping test: no external network in -short mode
+net	TestIPv6LinkLocalUnicastTCP	skipping test: no external network in -short mode
+net	TestTCPBig	test disabled; use -tcpbig to enable
+net	TestTCPSpuriousConnSetupCompletion	skipping in short mode
+net	TestTCPSpuriousConnSetupCompletionWithCancel	skipping test: no external network in -short mode
+net	TestVariousDeadlines1Proc	skipping in short mode
+net	TestVariousDeadlines4Proc	skipping in short mode
+net	TestUDPConnLocalName	skipping test: no external network in -short mode
+net	TestIPv6LinkLocalUnicastUDP	skipping test: no external network in -short mode
+net	TestLookupGoogleSRV	skipping test: no external network in -short mode
+net	TestLookupGmailNS	(no message)
+net	TestLookupGmailTXT	skipping test: no external network in -short mode
+net	TestLookupGmailMX	skipping test: no external network in -short mode

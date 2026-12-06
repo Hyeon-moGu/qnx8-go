@@ -1,0 +1,49 @@
+# skipped top-level tests: package, test, reason printed by the test
+net	TestCgoLookupCNAME	skipping test: no external network in -short mode
+net	TestProhibitionaryDialArg	skipping test: no external network in -short mode
+net	TestDialerFallbackDelay	skipping test: no external network in -short mode
+net	TestDialerDualStack	skipping known flaky test without the -flaky flag; see golang.org/issue/13324
+net	TestDialCancel	skipping test: no external network in -short mode
+net	TestCancelAfterDial	avoiding time.Sleep
+net	TestDialClosedPortFailFast	skipping windows only test
+net	TestLookupOrderFilesNoSuchHost	hostLookupOrder did not return hostLookupFiles
+net	TestResolveGoogle	skipping test: no external network in -short mode
+net	TestDialGoogle	skipping test: no external network in -short mode
+net	TestPointToPointInterface	avoid external network
+net	TestInterfaceArrivalAndDeparture	avoid external network
+net	TestInterfaceArrivalAndDepartureZoneCache	avoid external network
+net	TestWildWildcardListener	skipping test: no external network in -short mode
+net	TestIPv4MulticastListener	skipping test: no external network in -short mode
+net	TestIPv6MulticastListener	skipping test: no external network in -short mode
+net	TestLookupGooglePublicDNSAddr	skipping test: no external network in -short mode
+net	TestLookupIPv6LinkLocalAddr	IPv6 is required
+net	TestLookupIPv6LinkLocalAddrWithZone	IPv6 is required
+net	TestLookupCNAME	skipping test: no external network in -short mode
+net	TestLookupGoogleHost	skipping test: no external network in -short mode
+net	TestLookupLongTXT	skipping known flaky test without the -flaky flag; see golang.org/issue/22857
+net	TestLookupGoogleIP	skipping test: no external network in -short mode
+net	TestDNSFlood	test disabled; use -dnsflood to enable
+net	TestLookupDotsWithLocalSource	skipping test: no external network in -short mode
+net	TestLookupDotsWithRemoteSource	skipping test: no external network in -short mode
+net	TestLookupContextCancel	skipping test: no external network in -short mode
+net	TestNilResolverLookup	skipping test: no external network in -short mode
+net	TestLookupHostCancel	skipping test: no external network in -short mode
+net	TestConcurrentPreferGoResolversDial	skipping test: no external network in -short mode
+net	TestLookupNullByte	skipping test: no external network in -short mode
+net	TestResolverLookupIP	skipping test: no external network in -short mode
+net	TestLookupNoData	skipping test: no external network in -short mode
+net	TestLookupNoSuchHost	skipping test: no external network in -short mode
+net	TestSendfileWithLargeFile	Skip it during short testing
+net	TestTCPListenerName	skipping test: no external network in -short mode
+net	TestIPv6LinkLocalUnicastTCP	skipping test: no external network in -short mode
+net	TestTCPBig	test disabled; use -tcpbig to enable
+net	TestTCPSpuriousConnSetupCompletion	skipping in short mode
+net	TestTCPSpuriousConnSetupCompletionWithCancel	skipping test: no external network in -short mode
+net	TestVariousDeadlines1Proc	skipping in short mode
+net	TestVariousDeadlines4Proc	skipping in short mode
+net	TestUDPConnLocalName	skipping test: no external network in -short mode
+net	TestIPv6LinkLocalUnicastUDP	skipping test: no external network in -short mode
+net	TestLookupGoogleSRV	skipping test: no external network in -short mode
+net	TestLookupGmailTXT	skipping test: no external network in -short mode
+net	TestLookupGmailNS	skipping test: no external network in -short mode
+net	TestLookupGmailMX	skipping test: no external network in -short mode

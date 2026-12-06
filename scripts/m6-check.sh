@@ -1,0 +1,270 @@
+#!/usr/bin/env bash
+# M6 check (first version): cgo programs on the target.
+#
+# Builds for $QNX_ARCH each program of qnx/tests/cgo/ with cgo
+# (GOOS=qnx, CGO_ENABLED=1, CC=ntox86_64-gcc or ntoaarch64-gcc from the
+# SDP, $QNX8GO_GOROOT/bin/go; netcgo also with -tags netcgo), copies them
+# to a scratch directory on the target and runs them, printing each
+# command with its output and exit status:
+#
+#   m6-hello     Go calls C, C prints through stdio, C.CString, C.GoString,
+#                C.malloc, C.free
+#   m6-callback  C calls exported Go functions, with allocation and
+#                collections in the callbacks
+#   m6-errno     n, err := C.f() returns the thread's errno
+#   m6-block     goroutines blocked in C while others run; threads started
+#                for goroutines in C calls
+#   m6-ctor      the crt1.o start-up: C constructors before Go's
+#                initialization; argv, environment and auxiliary vector
+#   m6-tlsvar    C __thread variables next to the runtime's slot for g
+#   m6-netcgo    net (-tags netcgo) and os/user built with cgo
+#   m6-stackbound  the stack bounds runtime/cgo reports for the main
+#                thread, a runtime thread and C threads (default, 1 MB, a
+#                stack of the caller's), from C and from Go callbacks
+#   m6-prof      CPU profiling of Go code called by generations of C
+#                threads that reuse the extra Ms; a C thread holding a
+#                CPU-time timer of its own; no timer left to exited threads
+#   m6-sigthread signals on C threads (Notify'd ones by pthread_kill and to
+#                the process, on threads in and out of Go), forwarding to C
+#                handlers installed before and after the runtime started,
+#                alternate signal stacks around callbacks, SIGSEGV in C
+#                code on Go and C threads
+#
+# Then, on the host: the ELF facts of the cgo executables (ELF type,
+# interpreter, NEEDED libraries, BIND_NOW, PT_GNU_STACK, the QNX stack
+# note), where the C linker put the runtime's TLS slot for g (the
+# relocations against it in go.o and the instructions that use it), that
+# a cgo program cannot be linked by Go's internal linker, that
+# "go env CGO_ENABLED" is 0 for a cross build that does not set it, and
+# that "go build std cmd" succeeds with cgo (GOOS=qnx, CGO_ENABLED=1 and
+# the GCC driver as CC; the commands are written to a temporary directory
+# and discarded).
+#
+# Every program checks itself and exits non-zero on any mismatch. The
+# script ends with a count of passed and failed steps and exits non-zero
+# if any step failed. On exit the scratch directory on the target is
+# removed.
+#
+# Usage: scripts/m6-check.sh > evidence/$QNX_ARCH/m6.txt
+# Environment: QNX_ARCH, QNX_SDP, QNX8GO_WORK (see lib.sh);
+#   M6_TARGET_DIR  where the scratch directory is made on the target
+#                  (default /data/tmp)
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+. "$here/lib.sh"
+qnx_sdp_env
+
+case "$QNX_ARCH" in
+	x86_64)    goarch=amd64; nto=ntox86_64; gslot=runtime.tlsg ;;
+	aarch64le) goarch=arm64; nto=ntoaarch64; gslot=runtime.tls_g ;;
+esac
+cc=$nto-gcc
+readelf=$nto-readelf
+objdump=$nto-objdump
+go=$QNX8GO_GOROOT/bin/go
+src=$QNX8GO_ROOT/qnx/tests/cgo
+tmp=$(mktemp -d)
+rdir=${M6_TARGET_DIR:-/data/tmp}/m6check.$$
+progs="m6-hello m6-callback m6-errno m6-block m6-ctor m6-tlsvar m6-netcgo m6-stackbound m6-prof m6-sigthread"
+pass=0
+fail=0
+
+cleanup() {
+	qnx_ssh "slay -f -Q -s KILL $progs >/dev/null 2>&1; rm -rf $rdir" || true
+	rm -rf "$tmp"
+}
+trap cleanup EXIT
+
+# The repository may be under the host account's home directory or, on
+# WSL, under the Windows one (/mnt/c/Users/NAME): neither name goes into
+# the output.
+scrub() { sed "s#$QNX8GO_ROOT/#\$QNX8GO_ROOT/#g; s#$HOME/#/home/user/#g; s#$tmp/#\$tmp/#g"; }
+
+ok() {
+	echo "# ok: $1"
+	pass=$((pass + 1))
+}
+
+bad() {
+	echo "# FAIL: $1"
+	fail=$((fail + 1))
+}
+
+# step CMD: run CMD in the scratch directory on the target, print it, its
+# output and its exit status, and count it. The output is also left in
+# $tmp/out.
+step() {
+	echo
+	echo "\$ $1"
+	local rc=0
+	qnx_ssh "cd $rdir && $1" >"$tmp/out" 2>&1 || rc=$?
+	scrub <"$tmp/out"
+	echo "exit status: $rc"
+	if [ "$rc" -eq 0 ]; then pass=$((pass + 1)); else fail=$((fail + 1)); fi
+}
+
+# expect PATTERN WHAT: the output of the last step matches PATTERN
+# (grep -E).
+expect() {
+	if grep -Eq -- "$1" "$tmp/out"; then ok "$2"; else bad "$2: output does not match /$1/"; fi
+}
+
+# build NAME [ARGS...]: build qnx/tests/cgo/NAME as $tmp/m6-NAME with cgo.
+build() {
+	local name=$1
+	shift
+	echo "\$ cd qnx/tests/cgo/$name && GOOS=qnx GOARCH=$goarch CGO_ENABLED=1 CC=$cc go build ${*:+$* }-o m6-$name ." | scrub
+	if (cd "$src/$name" && GOOS=qnx GOARCH=$goarch CGO_ENABLED=1 CC=$cc GO111MODULE=off "$go" build "$@" -o "$tmp/m6-$name" .) >"$tmp/build.out" 2>&1; then
+		scrub <"$tmp/build.out"
+		pass=$((pass + 1))
+	else
+		scrub <"$tmp/build.out"
+		bad "build of $name"
+	fi
+}
+
+echo "# M6 check evidence (qnx/$QNX_ARCH), generated by scripts/m6-check.sh"
+echo "# date: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+echo "# upstream: $(upstream_get tag) ($(upstream_get commit))"
+echo "# toolchain: $("$go" version), checkout at $(cd "$QNX8GO_GOROOT" && git rev-parse --short HEAD)$( [ -z "$(cd "$QNX8GO_GOROOT" && git status --porcelain --untracked-files=no)" ] || echo ' (dirty)')"
+echo "# C compiler: $($cc --version | head -1)"
+echo "# target: $(qnx_ssh uname -a)"
+[ ! -s "$QNX8GO_IMAGE_DIR/output/target.opts" ] || echo "# target started with: $(cat "$QNX8GO_IMAGE_DIR/output/target.opts")"
+echo "# source: qnx/tests/cgo"
+
+echo
+echo "# build (host)"
+build hello
+build callback
+build errno
+build block
+build ctor
+# go.o is kept for the look at the TLS relocations below.
+mkdir -p "$tmp/link"
+build tlsvar "-ldflags=-tmpdir=$tmp/link"
+build netcgo -tags netcgo
+build stackbound
+build prof
+build sigthread
+for p in $progs; do
+	[ -f "$tmp/$p" ] || continue
+	echo "#   $p: $(file -b "$tmp/$p" | cut -d, -f1-2)"
+done
+
+qnx_ssh "mkdir -p $rdir"
+for p in $progs; do
+	[ -f "$tmp/$p" ] || continue
+	qnx_ssh "cat > $rdir/$p && chmod +x $rdir/$p" <"$tmp/$p"
+done
+
+echo
+echo "# on the target"
+step "./m6-hello"
+expect "^C says: hello from Go$" "the line printed by C through stdio is in the output"
+step "./m6-callback"
+step "./m6-errno"
+step "./m6-block"
+step "./m6-ctor one 'two words' three"
+step "./m6-tlsvar"
+cp "$tmp/out" "$tmp/tlsvar.out"
+step "GODEBUG=netdns=2 ./m6-netcgo"
+expect "hostLookupOrder\(localhost\) = cgo" "net resolved localhost with the C library (GODEBUG=netdns=2)"
+step "./m6-stackbound"
+step "./m6-prof"
+step "./m6-sigthread"
+
+echo
+echo "# ELF facts of the cgo executables (host)"
+cd "$tmp"
+echo "\$ $readelf -hlW m6-tlsvar | grep -E 'Type:|interpreter|GNU_STACK|TLS'"
+$readelf -hlW m6-tlsvar | grep -E 'Type:|interpreter|GNU_STACK|TLS' | sed 's/^ *//' || true
+echo "\$ $readelf -dW m6-tlsvar | grep -E 'NEEDED|BIND_NOW|FLAGS'"
+$readelf -dW m6-tlsvar | grep -E 'NEEDED|BIND_NOW|FLAGS' | sed 's/^ *//' || true
+echo "\$ $readelf -nW m6-tlsvar (QNX stack note)"
+$readelf -nW m6-tlsvar | grep -A3 'QNX stack' | sed 's/^ *//' || true
+if $readelf -hW m6-tlsvar | grep -q 'Type:.*EXEC'; then ok "ELF type EXEC: not position-independent, as -buildmode=exe without cgo"; else bad "ELF type is not EXEC"; fi
+if $readelf -lW m6-tlsvar | grep -q 'interpreter: /usr/lib/ldqnx-64.so.2'; then ok "interpreter /usr/lib/ldqnx-64.so.2"; else bad "interpreter"; fi
+if $readelf -dW m6-tlsvar | grep -q '(BIND_NOW)' && $readelf -dW m6-tlsvar | grep -q 'Flags: NOW'; then ok "DT_BIND_NOW and DF_1_NOW: all symbols bound at load time"; else bad "BIND_NOW"; fi
+if $readelf -lW m6-tlsvar | grep 'GNU_STACK' | grep -q ' RW  '; then ok "PT_GNU_STACK is RW"; else bad "PT_GNU_STACK is not RW"; fi
+if $readelf -nW m6-tlsvar | grep -A3 'QNX stack' | grep -q 'Executable: no'; then ok "QNX stack note: stack not executable"; else bad "QNX stack note"; fi
+for p in m6-hello m6-netcgo; do
+	echo "\$ $readelf -dW $p | grep NEEDED"
+	$readelf -dW $p | grep NEEDED | sed 's/^ *//' || true
+done
+needed() { $readelf -dW "$1" | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p' | tr '\n' ' '; }
+if [ "$(needed m6-hello)" = "libc.so.6 " ]; then ok "m6-hello, which makes no socket calls, needs libc.so.6 only"; else bad "m6-hello needs $(needed m6-hello)"; fi
+case "$(needed m6-netcgo)" in
+	*libsocket.so.4*) ok "m6-netcgo needs libsocket.so.4" ;;
+	*) bad "m6-netcgo needs $(needed m6-netcgo)" ;;
+esac
+
+echo
+echo "# the runtime's TLS slot for g ($gslot) in m6-tlsvar, which has C __thread variables, one aligned to 64 bytes"
+echo "\$ $readelf -rW go.o | grep $gslot (relocation types, count)"
+$readelf -rW link/go.o | awk -v s="$gslot" '$5 == s {print $3}' | sort | uniq -c | sed 's/^ *//'
+nrel=$($readelf -rW link/go.o | awk -v s="$gslot" '$5 == s' | wc -l)
+echo "\$ $readelf -sW m6-tlsvar | grep ' TLS '"
+$readelf -sW m6-tlsvar | awk '$4 == "TLS" && $8 !~ /^\$/ {print $2, $3, $5, $8}'
+read -r memsz align < <($readelf -lW m6-tlsvar | awk '$1 == "TLS" {print $6, $8}')
+value=$($readelf -sW m6-tlsvar | awk -v s="$gslot" '$8 == s {print $2}')
+memsz=$((memsz)); align=$((align)); value=$((16#$value))
+if [ "$goarch" = amd64 ]; then
+	# TLS variant II: the block ends at the thread pointer.
+	goff=$((value - (memsz + align - 1) / align * align))
+else
+	# TLS variant I: a 16-byte TCB, then the block, aligned.
+	goff=$(((16 + align - 1) / align * align + value))
+fi
+echo "# $gslot: offset $value in a TLS segment of $memsz bytes aligned to $align, so $goff from the thread pointer"
+$objdump -d --no-show-raw-insn m6-tlsvar >dis.txt
+if [ "$goarch" = amd64 ]; then
+	hex=$(printf '0x%x' $((goff & 0xffffffffffffffff)))
+	nuse=$(grep -c "%fs:$hex" dis.txt || true)
+	echo "# instructions that address %fs:$hex: $nuse; other %fs-relative operands, by function:"
+	awk '/^[0-9a-f]+ <.*>:$/ {f = $2} /%fs:/ && $0 !~ /%fs:'"$hex"'/ {sub(/.*%fs:/, "%fs:"); sub(/,.*/, ""); print f, $0}' dis.txt | sort | uniq -c | sed 's/^ */#   /'
+	if [ "$nrel" -gt 0 ] && [ "$nuse" -eq "$nrel" ]; then ok "all $nrel R_X86_64_TPOFF32 relocations against $gslot resolve to %fs:$goff"; else bad "$nrel relocations, $nuse uses of %fs:$goff"; fi
+else
+	for f in runtime.load_g runtime.save_g; do
+		echo "\$ $objdump -d m6-tlsvar: $f"
+		awk -v f="<$f.abi0>:" '$2 == f {p = 1} p && /^$/ {p = 0} p' dis.txt
+	done
+	nuse=$(awk '/<runtime\.(load|save)_g\.abi0>:/ {p = 1} p && /^$/ {p = 0} p && /mov\tx27, #/' dis.txt | grep -c "#$goff\$" || true)
+	if [ "$nrel" -gt 0 ] && [ "$nuse" -eq "$nrel" ]; then ok "both R_AARCH64_TLSLE_MOVW_TPREL_G0 relocations against $gslot resolve to $goff (not the 16 of a Go-linked program)"; else bad "$nrel relocations, $nuse uses of $goff"; fi
+fi
+if grep -q "^ok: g's slot overlaps no C variable: $gslot at $goff from the thread pointer\$" "$tmp/tlsvar.out"; then
+	ok "m6-tlsvar, from its own ELF file on the target, found $gslot at the same offset"
+else
+	bad "m6-tlsvar did not report $gslot at $goff"
+fi
+
+echo
+echo "# a cgo program cannot be linked by Go's internal linker"
+echo "\$ cd qnx/tests/cgo/hello && GOOS=qnx GOARCH=$goarch CGO_ENABLED=1 CC=$cc go build -ldflags=-linkmode=internal -o m6-internal ."
+rc=0
+(cd "$src/hello" && GOOS=qnx GOARCH=$goarch CGO_ENABLED=1 CC=$cc GO111MODULE=off "$go" build -ldflags=-linkmode=internal -o "$tmp/m6-internal" .) >"$tmp/out" 2>&1 || rc=$?
+scrub <"$tmp/out"
+echo "exit status: $rc"
+if [ "$rc" -ne 0 ] && [ ! -e "$tmp/m6-internal" ] && grep -q 'external linking required' "$tmp/out"; then ok "refused, no binary written"; else bad "internal linking of a cgo program"; fi
+
+echo
+echo "# cgo stays off for a cross build that does not ask for it"
+echo "\$ env -u CGO_ENABLED -u CC GOOS=qnx GOARCH=$goarch go env CGO_ENABLED"
+v=$(env -u CGO_ENABLED -u CC GOOS=qnx GOARCH=$goarch "$go" env CGO_ENABLED)
+echo "$v"
+if [ "$v" = 0 ]; then ok "CGO_ENABLED=0 by default"; else bad "CGO_ENABLED=$v by default"; fi
+
+echo
+echo "# the standard library and the commands build with cgo"
+echo "\$ GOOS=qnx GOARCH=$goarch CGO_ENABLED=1 CC=$cc go build -o \$tmp/stdcmd/ std cmd"
+rc=0
+mkdir -p "$tmp/stdcmd"
+(cd "$QNX8GO_GOROOT/src" && GOOS=qnx GOARCH=$goarch CGO_ENABLED=1 CC=$cc GOFLAGS= GOTOOLCHAIN=local \
+	"$go" build -o "$tmp/stdcmd/" std cmd) >"$tmp/out" 2>&1 || rc=$?
+scrub <"$tmp/out"
+echo "exit status: $rc"
+if [ "$rc" -eq 0 ]; then ok "go build std cmd with cgo ($(find "$tmp/stdcmd" -type f | wc -l) commands written and discarded)"; else bad "go build std cmd with cgo"; fi
+rm -rf "$tmp/stdcmd"
+
+echo
+echo "# result: $pass passed, $fail failed"
+[ "$fail" -eq 0 ]

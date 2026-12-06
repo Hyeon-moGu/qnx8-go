@@ -6,7 +6,7 @@
 # directory to a scratch directory on the target, run it there with
 # -test.short, and save the full output to a log file.
 #
-# Usage: scripts/qnx-test.sh [-out DIR] [-run REGEXP] [-v] [-goroot] [-gotool] PACKAGE...
+# Usage: scripts/qnx-test.sh [-out DIR] [-run REGEXP] [-v] [-goroot] [-gotool] [-cgo] [-tags LIST] PACKAGE...
 #   -out DIR     where logs go (default: evidence/$QNX_ARCH/tests/YYYY-MM-DD)
 #   -run REGEXP  passed as -test.run
 #   -v           passed as -test.v; the summary line then also counts the
@@ -22,6 +22,13 @@
 #                tree has the whole source, so -goroot is implied). Tests
 #                that build and run programs (testenv.MustHaveGoBuild) then
 #                run instead of skipping. Off by default.
+#   -cgo         build the test binaries with cgo: CGO_ENABLED=1 and the
+#                SDP's GCC driver as CC (nto<arch>-gcc), linked by it against
+#                the target's C library. Needs the SDP (QNX_SDP). Without
+#                it the binaries are pure Go (CGO_ENABLED=0), as in every
+#                gate.
+#   -tags LIST   passed as -tags to go test -c (for example netcgo); the
+#                log is then named PACKAGE-LIST.txt
 # Environment:
 #   QNX_ARCH, QNX8GO_WORK  see lib.sh
 #   QNX8GO_TEST_TIMEOUT  -test.timeout value (default 10m)
@@ -34,6 +41,7 @@
 #                        /tmp, see below)
 #   QNX8GO_GOTOOL        1: as -gotool (so that the gates can pass it on)
 #   QNX8GO_GOTOOL_DIR    the shipped GOROOT (default /data/qnx8go/goroot)
+#   QNX8GO_CGO           1: as -cgo
 #
 # Prints one summary line per package: ok, FAIL (exit N), BUILD-FAIL or
 # no-tests, and exits non-zero if any package did not pass. A package is ok
@@ -52,6 +60,9 @@ verbose=""
 fullsrc=""
 gotool=""
 [ "${QNX8GO_GOTOOL:-}" = 1 ] && gotool=1
+cgo=""
+[ "${QNX8GO_CGO:-}" = 1 ] && cgo=1
+tags=""
 while [ $# -gt 0 ]; do
 	case "$1" in
 	-out) out=$2; shift 2 ;;
@@ -59,12 +70,14 @@ while [ $# -gt 0 ]; do
 	-v) verbose=1; shift ;;
 	-goroot) fullsrc=1; shift ;;
 	-gotool) gotool=1; shift ;;
+	-cgo) cgo=1; shift ;;
+	-tags) tags=$2; shift 2 ;;
 	-*) echo "unknown flag $1" >&2; exit 2 ;;
 	*) break ;;
 	esac
 done
 if [ $# -eq 0 ]; then
-	echo "usage: $0 [-out DIR] [-run REGEXP] [-v] [-goroot] [-gotool] PACKAGE..." >&2
+	echo "usage: $0 [-out DIR] [-run REGEXP] [-v] [-goroot] [-gotool] [-cgo] [-tags LIST] PACKAGE..." >&2
 	exit 2
 fi
 mkdir -p "$out"
@@ -74,6 +87,16 @@ case "$QNX_ARCH" in
 	aarch64le) goarch=arm64 ;;
 esac
 go=$QNX8GO_GOROOT/bin/go
+# The build environment of the test binaries: pure Go unless -cgo.
+buildenv="CGO_ENABLED=0"
+if [ -n "$cgo" ]; then
+	qnx_sdp_env
+	case "$QNX_ARCH" in
+		x86_64)    cc=ntox86_64-gcc ;;
+		aarch64le) cc=ntoaarch64-gcc ;;
+	esac
+	buildenv="CGO_ENABLED=1 CC=$cc"
+fi
 timeout=${QNX8GO_TEST_TIMEOUT:-10m}
 # Host-side limit in seconds: the test timeout plus two minutes for the
 # test binary's own timeout panic to be printed.
@@ -137,6 +160,7 @@ tmpdir=${QNX8GO_TMPDIR:-$(qnx_ssh "cd /tmp && pwd -P")}
 failed=0
 for pkg in "$@"; do
 	name=${pkg//\//_}
+	[ -z "$tags" ] || name+="-${tags//,/+}"
 	log=$out/$name.txt
 	shown=${log#"$QNX8GO_ROOT/"}
 	bin=$tmp/$name.test
@@ -153,6 +177,7 @@ for pkg in "$@"; do
 		echo "# upstream: $(upstream_get tag), checkout $checkout$dirty"
 		echo "# target: $(qnx_ssh uname -a)"
 		echo "# test binary args: $args"
+		[ -z "$cgo$tags" ] || echo "# test binary build: $buildenv${tags:+ -tags $tags}"
 		[ -z "${QNX8GO_TEST_ENV:-}" ] || echo "# extra environment: $QNX8GO_TEST_ENV"
 		echo "# target memory: $(qnx_ssh "pidin info | head -1" | grep -o 'FreeMem:[0-9]*[MG]B/[0-9]*[MG]B' | cut -d/ -f2)"
 		[ ! -s "$QNX8GO_IMAGE_DIR/output/target.opts" ] || echo "# target started with: $(cat "$QNX8GO_IMAGE_DIR/output/target.opts")"
@@ -164,8 +189,9 @@ for pkg in "$@"; do
 		echo
 	} > "$log"
 
-	if ! (cd "$QNX8GO_GOROOT/src" && GOOS=qnx GOARCH=$goarch CGO_ENABLED=0 \
-		"$go" test -c -o "$bin" "$pkg") >> "$log" 2>&1; then
+	# shellcheck disable=SC2086 # buildenv is split into its words on purpose
+	if ! (cd "$QNX8GO_GOROOT/src" && env GOOS=qnx GOARCH=$goarch $buildenv \
+		"$go" test -c ${tags:+-tags "$tags"} -o "$bin" "$pkg") >> "$log" 2>&1; then
 		qnx8go_scrub "$log"
 		echo "BUILD-FAIL $pkg (see $shown)"
 		failed=1

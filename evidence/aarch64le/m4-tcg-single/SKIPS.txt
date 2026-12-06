@@ -190,10 +190,10 @@ net	TestVariousDeadlines1Proc	skipping in short mode
 net	TestVariousDeadlines4Proc	skipping in short mode
 net	TestUDPConnLocalName	skipping test: no external network in -short mode
 net	TestIPv6LinkLocalUnicastUDP	skipping test: no external network in -short mode
-net	TestLookupGoogleSRV	skipping test: no external network in -short mode
 net	TestLookupGmailNS	skipping test: no external network in -short mode
-net	TestLookupGmailMX	skipping test: no external network in -short mode
 net	TestLookupGmailTXT	skipping test: no external network in -short mode
+net	TestLookupGmailMX	skipping test: no external network in -short mode
+net	TestLookupGoogleSRV	skipping test: no external network in -short mode
 net/http	TestHeaderWriteSubsetAllocs	skipping alloc test in short mode
 net/http	TestWriteDeadlineEnforcedPerStream	skipping in short mode
 net/http	TestNoWriteDeadline	skipping in short mode
@@ -201,7 +201,7 @@ net/http	TestRequestBodyTimeoutClosesConnection	skipping in -short mode
 net/http	TestTransportPoolConnHTTP2StrictMaxConcurrentRequests	skipped until h2_bundle.go includes support for StrictMaxConcurrentRequests
 net/http	TestTransportTLSHandshakeTimeout	skipping in short mode
 net/http	TestHandlerBodyClose	skipping in -short mode
-net/http	TestLinuxSendfile	(no message)
+net/http	TestLinuxSendfile	skipping; linux-only test
 net/http/internal	TestChunkReaderAllocs	skipping in short mode
 net/http/internal/http2	TestTransportExternal	skipping external network test
 net/http/internal/http2	TestTransportFailureErrorForHTTP1Response	test is racy

@@ -12,6 +12,13 @@
 # net, time, syscall and golang.org/x/sys/unix under signals; 60 s without
 # and 60 s with -signals, built with the patched x/sys of
 # $QNX8GO_WORK/x-sys) need the built toolchain and are run the same way.
+# A fact that needs several files (objects, shared libraries, its own
+# start code) is a directory qnx/tests/facts/NAME/ with a build.sh, called
+# as "build.sh CC OUTDIR" with CC the SDP's GCC driver for $QNX_ARCH
+# (ntox86_64-gcc, ntoaarch64-gcc). It writes its programs and libraries
+# into OUTDIR (no subdirectories) and OUTDIR/run, one command per line.
+# OUTDIR is copied to a scratch directory on the target, each command
+# runs there with LD_LIBRARY_PATH set to it, and the directory is removed.
 # With no NAME, all of them are run. A NAME fails when one of its runs
 # exits with a status other than 0.
 # Usage: scripts/facts-check.sh [NAME...]
@@ -27,12 +34,12 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 case "$QNX_ARCH" in
-	x86_64)    variant=gcc_ntox86_64; goarch=amd64 ;;
-	aarch64le) variant=gcc_ntoaarch64le; goarch=arm64 ;;
+	x86_64)    variant=gcc_ntox86_64; goarch=amd64; cc=ntox86_64-gcc ;;
+	aarch64le) variant=gcc_ntoaarch64le; goarch=arm64; cc=ntoaarch64-gcc ;;
 esac
 
 if [ $# -eq 0 ]; then
-	set -- $(cd "$src" && ls *.c | sed 's/\.c$//') spawnsem memreturn rootswap-go eintrnet
+	set -- $(cd "$src" && ls *.c */build.sh | sed 's/\.c$//; s#/build\.sh$##') spawnsem memreturn rootswap-go eintrnet
 fi
 
 header() {
@@ -109,6 +116,26 @@ EOF
 				echo "exit status: $?"
 			done
 		} > "$log"
+	elif [ -d "$src/$name" ]; then
+		out=$tmp/$name
+		mkdir -p "$out"
+		bash "$src/$name/build.sh" "$cc" "$out" || { rc=1; continue; }
+		rdir=/data/tmp/qnx8go-facts.$name.$$
+		qnx_ssh "mkdir -p $rdir" || { rc=1; continue; }
+		for f in "$out"/*; do
+			[ "$(basename "$f")" = run ] && continue
+			qnx_ssh "cat > $rdir/$(basename "$f") && chmod +x $rdir/$(basename "$f")" < "$f"
+		done
+		{
+			header "$name" "qnx/tests/facts/$name/"
+			echo "# each command runs in the directory it was copied to, with LD_LIBRARY_PATH set to that directory"
+			while read -r cmd; do
+				echo "\$ $cmd"
+				qnx_ssh "cd $rdir && LD_LIBRARY_PATH=$rdir $cmd" < /dev/null 2>&1
+				echo "exit status: $?"
+			done < "$out/run"
+		} > "$log"
+		qnx_ssh "rm -rf $rdir" || true
 	else
 		qcc -V"$variant" -o "$tmp/$name" "$src/$name.c" -lsocket || { rc=1; continue; }
 		{

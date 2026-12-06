@@ -1,0 +1,11 @@
+# go test on QNX, one line per package (scripts/qnx-test.sh); [pass skip fail] count top-level tests
+# first log: 2026-12-06T10:10:08Z, last log: 2026-12-06T10:10:08Z
+# upstream: go1.27.4, checkout adbd1fd968
+# target: QNX qnx8go 8.0.0 2026/10/30-09:09:47EDT QEMU_virt aarch64le
+# test binary args: -test.short -test.timeout=90m -test.paniconexit0 -test.v
+# test binary build: CGO_ENABLED=1 CC=ntoaarch64-gcc -tags netcgo
+# go command on the target: no (tests that need it skip)
+# target memory: 2048MB
+# target started with: QEMU -accel tcg,thread=single
+# full logs are kept for packages that did not pass; skipped tests are listed in SKIPS.txt
+ok         net -tags netcgo (21s) [pass 261 skip 48 fail 0]

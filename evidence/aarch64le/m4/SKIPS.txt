@@ -7,7 +7,7 @@ archive/zip	TestZip64DirectoryOffset	skipping in short mode
 archive/zip	TestZip64ManyRecords	skipping in short mode
 archive/zip	TestZip64LargeDirectory	skipping in short mode
 compress/flate	TestVeryLongSparseChunk	skipping sparse chunk during short test
-compress/flate	TestDeflateInflateString	#1: write 4-8
+compress/flate	TestDeflateInflateString	skipping in short mode
 compress/gzip	TestGZIPFilesHaveZeroMTimes	skipping test on non-builder
 crypto/dsa	TestParameterGeneration	skipping parameter generation test in short mode
 crypto/dsa	TestDSAWycheproof	skipping test: no external network in -short mode
@@ -106,7 +106,7 @@ hash/maphash	TestSmhasherSparse	Skipping in short mode
 hash/maphash	TestSmhasherPermutation	Skipping in short mode
 hash/maphash	TestSmhasherAvalanche	Skipping in short mode
 hash/maphash	TestSmhasherText	Skipping in short mode
-hash/maphash	TestSmhasherWindowed	Skipping in short mode
+hash/maphash	TestSmhasherWindowed	(no message)
 html/template	TestMaxExecDepth	skipping in -short mode
 html/template	TestIssue31810	broken in html/template
 html/template	TestTemplateLookUp	broken on html/template
@@ -190,7 +190,7 @@ net	TestVariousDeadlines1Proc	skipping in short mode
 net	TestVariousDeadlines4Proc	skipping in short mode
 net	TestUDPConnLocalName	skipping test: no external network in -short mode
 net	TestIPv6LinkLocalUnicastUDP	skipping test: no external network in -short mode
-net	TestLookupGoogleSRV	skipping test: no external network in -short mode
+net	TestLookupGoogleSRV	(no message)
 net	TestLookupGmailNS	skipping test: no external network in -short mode
 net	TestLookupGmailTXT	skipping test: no external network in -short mode
 net	TestLookupGmailMX	skipping test: no external network in -short mode
@@ -200,8 +200,8 @@ net/http	TestNoWriteDeadline	skipping in short mode
 net/http	TestRequestBodyTimeoutClosesConnection	skipping in -short mode
 net/http	TestTransportPoolConnHTTP2StrictMaxConcurrentRequests	skipped until h2_bundle.go includes support for StrictMaxConcurrentRequests
 net/http	TestTransportTLSHandshakeTimeout	skipping in short mode
-net/http	TestHandlerBodyClose	(no message)
 net/http	TestLinuxSendfile	skipping; linux-only test
+net/http	TestHandlerBodyClose	skipping in -short mode
 net/http/internal	TestChunkReaderAllocs	skipping in short mode
 net/http/internal/http2	TestTransportExternal	skipping external network test
 net/http/internal/http2	TestTransportFailureErrorForHTTP1Response	test is racy
@@ -285,9 +285,9 @@ runtime	TestSUID	unable to set permissions on test binary, likely no passwordles
 runtime	TestSyscallArgs	skipping test: GOARCH=arm64
 runtime	TestUnsafePointTailCall	test not enabled for arm64
 runtime	TestGdbAutotmpTypes	skipping: error executing gdb: exec: "gdb": executable file not found in $PATH
-runtime	TestSmhasherWindowed	Skipping in short mode
 runtime	TestGdbBacktrace	skipping: error executing gdb: exec: "gdb": executable file not found in $PATH
-runtime	TestGdbPython	(no message)
+runtime	TestGdbPython	skipping: error executing gdb: exec: "gdb": executable file not found in $PATH
+runtime	TestSmhasherWindowed	Skipping in short mode
 runtime	TestGdbPanic	skipping: error executing gdb: exec: "gdb": executable file not found in $PATH
 runtime	TestGdbConst	skipping: error executing gdb: exec: "gdb": executable file not found in $PATH
 runtime/debug	TestSetGCPercent	skipping known flaky test without the -flaky flag; see golang.org/issue/20076

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Tue, 1 Dec 2026 12:08:00 +0000
-Subject: [PATCH 08/12] crypto, archive/tar, runtime/pprof, time: support qnx
+Subject: [PATCH 08/14] crypto, archive/tar, runtime/pprof, time: support qnx
 
   - crypto/internal/sysrand: use /dev/urandom on qnx. QNX 8.0 libc has
     no getrandom, getentropy or arc4random_buf; the random(8) service
