@@ -1,27 +1,30 @@
 #!/usr/bin/env bash
 # Regenerate the machine-generated files of the qnx port from the QNX SDP
-# headers and libraries, in the upstream checkout ($QNX8GO_GOROOT):
+# headers and libraries, in the upstream checkout ($QNX8GO_GOROOT).
+# Usage: scripts/gen-syscall.sh [types|errors|syscall|all]   (default all)
+# Environment: QNX_ARCH, QNX_SDP, QNX8GO_WORK (see lib.sh)
 #
-#   runtime/defs_qnx_$GOARCH.go is NOT regenerated here: it is converted to
-#   runtime naming by hand (see the comment at its top); this script only
-#   prints the raw cgo -godefs output for comparison.
+# The generated files:
+#
 #   syscall/ztypes_qnx_$GOARCH.go   cgo -godefs types_qnx.go | mkpost.go
 #   syscall/zerrors_qnx_$GOARCH.go  mkerrors.sh (runs a program on the target)
 #   syscall/zsyscall_qnx_$GOARCH.go mksyscall.pl -qnx -libc (syscall_qnx.go, dirfd_qnx.go, syscall_qnx_$GOARCH.go)
 #   syscall/zsyscall_qnx_$GOARCH.s  mkasm.go
 #
-# Requires the SDP environment, the built toolchain and (for zerrors) a
-# running target.
-# Usage: scripts/gen-syscall.sh [types|errors|syscall|all]   (default all)
-# Environment: QNX_ARCH, QNX_SDP, QNX8GO_WORK (see lib.sh)
+# runtime/defs_qnx_$GOARCH.go is NOT regenerated here. It is converted to
+# runtime naming by hand, as the comment at its top says. This script only
+# prints the raw cgo -godefs output for comparison.
+#
+# The script needs the SDP environment and the built toolchain. The errors
+# step, which writes zerrors, also needs a running target.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
 qnx_sdp_env
 
-# char is unsigned on aarch64; generate with -fsigned-char, as upstream
-# does for linux/arm64 (syscall/mkall.sh), so that char arrays are [N]int8
-# on every architecture and the shared Go code compiles unchanged.
+# char is unsigned on aarch64. Generate with -fsigned-char, as upstream
+# does for linux/arm64 (syscall/mkall.sh). Then char arrays are [N]int8 on
+# every architecture, and the shared Go code compiles unchanged.
 case "$QNX_ARCH" in
 	x86_64)    goarch=amd64; cc=ntox86_64-gcc; cflags=() ;;
 	aarch64le) goarch=arm64; cc=ntoaarch64-gcc; cflags=(-- -fsigned-char) ;;
@@ -52,13 +55,14 @@ if [ "$what" = errors ] || [ "$what" = all ]; then
 	GOOS=qnx GOARCH=$goarch CC=$cc GORUN="bash $here/qnx-run.sh" ./mkerrors.sh >"$tmp/zerrors.go"
 	# mkerrors.sh ignores the exit status of go tool cgo -godefs. When cgo
 	# rejects a constant, it prints the error, exits 0 and writes a file
-	# whose constant, Errno and Signal blocks are empty; the error and
-	# signal tables, printed by a separate C program, are still there, so
-	# checking for them alone does not catch it. Refuse such a file.
+	# whose constant, Errno and Signal blocks are empty. A separate C
+	# program prints the error and signal tables, so they are still there,
+	# and checking for them alone does not catch the failure. Refuse such a
+	# file.
 	for want in '= Errno(' '= Signal(' '^var errors = ' '^var signals = '; do
 		if ! grep -q "$want" "$tmp/zerrors.go"; then
-			echo "mkerrors.sh output has no line matching '$want' (did cgo reject a constant? see above);" \
-				"zerrors_qnx_$goarch.go not written" >&2
+			echo "mkerrors.sh output has no line matching '$want', and zerrors_qnx_$goarch.go is not written." \
+				"Did cgo reject a constant? See the output above." >&2
 			exit 1
 		fi
 	done

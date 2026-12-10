@@ -20,7 +20,8 @@ for a in "$@"; do
     args+=" $(printf '%q' "$a")"
 done
 
-# Copy through ssh stdin: needs nothing beyond sshd and sh on the target.
+# Copy through the stdin of ssh, which needs nothing beyond sshd and sh on
+# the target.
 qnx_ssh "mkdir -p $dir && cat > $dir/$name && chmod +x $dir/$name" < "$bin"
 set +e
 qnx_ssh "cd $dir && ./$name$args"

@@ -24,19 +24,22 @@ import (
 )
 
 // The runtime's network poller sends ionotify, a message to the server of
-// a descriptor, twice: when package os registers the descriptor
-// (_NOTIFY_ACTION_POLL: does the server support notification?) and when a
-// goroutine is about to wait for it (_NOTIFY_ACTION_POLLARM). Package os
-// registers a file only if it is not a regular file or a directory and
-// fcntl(F_SETFL, O_NONBLOCK) succeeds on it. Package resmgr answers that
-// fcntl (a _IO_DEVCTL message) with ENOTTY and I/O notification with
-// ENOSYS, so its files are never registered; the tests below use a minimal
-// server of their own that accepts both, like the C library's resource
-// manager framework does: a character device whose first read on each
+// a descriptor, twice. It sends _NOTIFY_ACTION_POLL when package os
+// registers the descriptor, to ask whether the server supports
+// notification. It sends _NOTIFY_ACTION_POLLARM when a goroutine is about
+// to wait for the descriptor. Package os registers a file only if it is
+// not a regular file or a directory and fcntl(F_SETFL, O_NONBLOCK)
+// succeeds on it. Package resmgr answers that fcntl (a _IO_DEVCTL
+// message) for every file. It serves I/O notification for a Pollable file
+// and answers ENOSYS for any other file (poll_qnx.go). It answers an arm
+// without waiting and never refuses one with EAGAIN. The tests below need
+// a late answer and a refusal, so they use a separate minimal server. It
+// accepts fcntl and ionotify like the C library's resource manager
+// framework does. It serves a character device whose first read on each
 // open fails with EAGAIN.
 
 // Values from the SDP 8.0 headers sys/iomsg.h, sys/iomgr.h and
-// sys/dcmd_all.h (printed by a C program built with qcc on the target).
+// sys/dcmd_all.h. A C program built with qcc printed them on the target.
 const (
 	ioNotify            = 0x105      // _IO_NOTIFY
 	notifyActionPoll    = 2          // _NOTIFY_ACTION_POLL
@@ -52,9 +55,9 @@ const (
 
 // What the server does with an arm (_NOTIFY_ACTION_POLLARM).
 const (
-	readyArm  = iota // answers at once that input is there; reads then return "hello"
-	holdArm          // answers after a delay that nothing is there; reads fail with EAGAIN
-	refuseArm        // refuses with EAGAIN; reads fail with EAGAIN
+	readyArm  = iota // answers immediately that input is there, and reads then return "hello"
+	holdArm          // answers after a delay that nothing is there, and reads fail with EAGAIN
+	refuseArm        // refuses with EAGAIN, and reads fail with EAGAIN
 )
 
 type notifyServer struct {
@@ -76,7 +79,7 @@ type notifyServer struct {
 func serveNotify(t *testing.T, mode int, hold time.Duration) *notifyServer {
 	t.Helper()
 	s := &notifyServer{
-		path:  fmt.Sprintf("/dev/m7-notify-%d", os.Getpid()),
+		path:  fmt.Sprintf("/dev/qnx8go-notify-%d", os.Getpid()),
 		mode:  mode,
 		hold:  hold,
 		armed: make(chan time.Time, 1),
@@ -147,7 +150,7 @@ func (s *notifyServer) serve() {
 				m.Error(syscall.EINVAL)
 				continue
 			}
-			r := make([]byte, devctlReplySize+4) // ret_val 0; flags 0 for GETFLAGS
+			r := make([]byte, devctlReplySize+4) // ret_val 0, and flags 0 for GETFLAGS
 			switch binary.LittleEndian.Uint32(msg[devctlDcmdOffset:]) {
 			case dcmdAllGetFlags:
 				binary.LittleEndian.PutUint32(r[8:], 4) // nbytes
@@ -218,14 +221,14 @@ func (s *notifyServer) serve() {
 			s.mu.Unlock()
 			m.Reply(0, nil)
 		default:
-			m.Error(syscall.ENOSYS) // dup, lseek, ...
+			m.Error(syscall.ENOSYS) // dup, lseek and the rest
 		}
 	}
 }
 
 // TestArmHeldGC makes a goroutine wait in an arm that the server answers
-// after 500 ms and calls runtime.GC meanwhile: the stop-the-world must not
-// wait for the server.
+// after 500 ms, and calls runtime.GC meanwhile. The stop-the-world must
+// not wait for the server.
 func TestArmHeldGC(t *testing.T) {
 	if !inChild("TestArmHeldGC") {
 		out := runChild(t, "TestArmHeldGC", 10*time.Second, "GOMAXPROCS=4")
@@ -257,7 +260,7 @@ func TestArmHeldGC(t *testing.T) {
 		t.Errorf("runtime.GC took %v while a goroutine waited for the server's answer to its arm", gc)
 	}
 	// The arm is answered after 500 ms and the reader then waits for a
-	// pulse that never comes; closing the file ends its wait.
+	// pulse that never comes. Closing the file ends its wait.
 	time.Sleep(time.Until(armedAt.Add(600 * time.Millisecond)))
 	f.Close()
 	select {
@@ -272,8 +275,8 @@ func TestArmHeldGC(t *testing.T) {
 
 // TestArmRefused reads from a descriptor whose server accepts the poller's
 // _NOTIFY_ACTION_POLL but refuses every arm with EAGAIN, with a read
-// deadline of 1 s. Read must return an error at once, not spin until the
-// deadline.
+// deadline of 1 s. Read must return an error immediately, not spin until
+// the deadline.
 func TestArmRefused(t *testing.T) {
 	s := serveNotify(t, refuseArm, 0)
 	f, err := os.OpenFile(s.path, os.O_RDWR, 0)

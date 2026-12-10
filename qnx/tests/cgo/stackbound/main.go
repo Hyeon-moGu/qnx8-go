@@ -1,12 +1,17 @@
 // Command stackbound checks the stack bounds that runtime/cgo reports on
-// QNX (x_cgo_getstackbound, which gives the runtime the g0 stack of the
-// main thread and of a C thread that calls into Go): on the main thread,
-// on a thread the runtime started, and on C threads with default
-// attributes, with a 1 MB stack size and on a 256 KB stack of the
-// caller's (pthread_attr_setstack), each from C and from C called by a Go
-// callback on that thread. The bounds must be the usable stack the thread
-// structure records (__tls()->__stackaddr, __stacksize), contain the
-// caller's stack pointer, and match the size asked for. It prints one
+// QNX. x_cgo_getstackbound gives the runtime the g0 stack of the main
+// thread and of a C thread that calls into Go. The program checks the
+// bounds on these threads:
+//   - the main thread
+//   - a thread the runtime started
+//   - a C thread with default attributes
+//   - a C thread with a 1 MB stack size
+//   - a C thread on a 256 KB stack of the caller's (pthread_attr_setstack)
+//
+// On each C thread it checks from C and from C called by a Go callback on
+// that thread. The bounds must be the usable stack that the thread
+// structure records (__tls()->__stackaddr, __stacksize). They must contain
+// the caller's stack pointer and match the size asked for. It prints one
 // line per check and exits with status 1 if any check failed.
 package main
 
@@ -38,7 +43,7 @@ func init() {
 	runtime.LockOSThread()
 }
 
-// viewOK checks one view and returns a description of it.
+// viewOK checks one view and prints a line that describes it.
 func viewOK(what string, v C.struct_view, size uintptr) {
 	lo, hi, sp := uintptr(v.lo), uintptr(v.hi), uintptr(v.sp)
 	ok := lo != 0 && v.lo == v.tlslo && v.hi == v.tlshi && sp >= lo && sp < hi && (size == 0 || hi-lo == size)

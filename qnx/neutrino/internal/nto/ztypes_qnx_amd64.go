@@ -73,6 +73,32 @@ type Dirent struct {
 	Pad_cgo_0 [3]byte
 }
 
+type ClientInfo struct {
+	Nd    uint32
+	Pid   int32
+	Sid   int32
+	Flags uint32
+	Cred  CredInfo
+}
+
+type CredInfo struct {
+	Ruid      int32
+	Euid      int32
+	Suid      int32
+	Rgid      int32
+	Egid      int32
+	Sgid      int32
+	Ngroups   uint32
+	Grouplist [8]int32
+}
+
+type ClientAble struct {
+	Ability uint32
+	Flags   uint32
+	Lo      uint64
+	Hi      uint64
+}
+
 type IoConnect struct {
 	Type       uint16
 	Subtype    uint16
@@ -204,6 +230,12 @@ type IoUtime64 struct {
 	Mtime_s     int64
 	Mtime_ns    int64
 }
+type IoPathconf struct {
+	Type uint16
+	Len  uint16
+	Name int16
+	Zero uint16
+}
 
 type Stat struct {
 	Ino             uint64
@@ -280,6 +312,13 @@ const (
 	ND_LOCAL_NODE      = 0x0
 	NTO_MI_UNBLOCK_REQ = 0x100
 
+	NTO_CI_UNABLE      = 0x100
+	NTO_CI_LOADER      = 0x8000
+	NTO_CI_FULL_GROUPS = 0x80000000
+	NGROUPS_MAX        = 0x8
+	PROC_NGROUPS_MAX   = 0x180
+	NTO_DUPFD_VERIFY   = 0x5
+
 	NTO_TIMEOUT_RECEIVE = 0x20
 	NTO_TIMEOUT_SEND    = 0x10
 	NTO_TIMEOUT_REPLY   = 0x40
@@ -338,8 +377,10 @@ const (
 	IO_CONNECT_READLINK      = 0x6
 	IO_CONNECT_LINK          = 0x7
 	IO_CONNECT_EXTRA_RENAME  = 0x9
+	IO_PATHCONF              = 0x108
 	IO_FLAG_RD               = 0x1
 	IO_FLAG_WR               = 0x2
+	IO_FLAG_EX               = 0x4
 	IO_FLAG_MASK             = 0x7
 	IO_XTYPE_NONE            = 0x0
 	IO_XTYPE_OFFSET          = 0x5
@@ -354,6 +395,27 @@ const (
 	DCMD_CHR_ISATTY          = 0x318
 	DCMD_ALL_GETFLAGS        = 0x40040101
 	DCMD_ALL_SETFLAGS        = -0x7ffbfefe
+
+	DEVDIR_TO       = 0x80000000
+	DEVDIR_FROM     = 0x40000000
+	DEVDIR_CMD_MASK = 0xffff
+
+	LINK_MAX    = 0xffff
+	SYMLOOP_MAX = 0x10
+
+	PC_LINK_MAX           = 0x1
+	PC_NO_TRUNC           = 0x7
+	PC_CHOWN_RESTRICTED   = 0x9
+	PC_ASYNC_IO           = 0xc
+	PC_PRIO_IO            = 0xd
+	PC_SYNC_IO            = 0xe
+	PC_SYMLOOP_MAX        = 0x12
+	PC_LINK_DIR           = 0x13
+	PC_ALLOC_SIZE_MIN     = 0x15
+	PC_REC_INCR_XFER_SIZE = 0x16
+	PC_REC_MAX_XFER_SIZE  = 0x17
+	PC_REC_MIN_XFER_SIZE  = 0x18
+	PC_REC_XFER_ALIGN     = 0x19
 
 	NOTIFY_ACTION_TRANARM = 0x0
 	NOTIFY_ACTION_CONDARM = 0x1
@@ -386,6 +448,7 @@ const (
 	O_EXCL      = 0x400
 	O_TRUNC     = 0x200
 	O_DIRECTORY = 0x100000
+	O_REALIDS   = 0x4000
 	S_IFMT      = 0xf000
 	S_IFREG     = 0x8000
 	S_IFCHR     = 0x2000

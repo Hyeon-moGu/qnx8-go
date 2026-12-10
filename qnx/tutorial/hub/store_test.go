@@ -157,9 +157,9 @@ func TestWatch(t *testing.T) {
 	}
 }
 
-// TestConcurrent updates and reads the store from many goroutines; run
-// it with -race (on a system that has the race detector) to check the
-// locking.
+// TestConcurrent updates and reads the store from many goroutines. Run
+// it with -race to check the locking, on a system that has the race
+// detector.
 func TestConcurrent(t *testing.T) {
 	s := NewStore()
 	const writers, n = 8, 1000

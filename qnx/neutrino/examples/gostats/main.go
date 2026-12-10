@@ -4,8 +4,8 @@
 
 //go:build qnx
 
-// Gostats is a QNX resource manager written in Go that publishes the state
-// of its own Go runtime as a file, by default /dev/gostats:
+// Gostats is a QNX resource manager written in Go. It publishes the state
+// of the Go runtime it runs in as a file, by default /dev/gostats:
 //
 //	# cat /dev/gostats
 //	goroutines: 4

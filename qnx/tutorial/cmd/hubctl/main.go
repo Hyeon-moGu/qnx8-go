@@ -91,10 +91,10 @@ func call(method, url string, body []byte, out any) error {
 	if err != nil {
 		return err
 	}
-	// Close the body when call returns, whatever happens below.
+	// Close the body when call returns, on every path below.
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		msg, _ := io.ReadAll(resp.Body) // best effort: the status says enough
+		msg, _ := io.ReadAll(resp.Body) // best effort, because the status says enough
 		return fmt.Errorf("%s %s: %s: %s", method, url, resp.Status, bytes.TrimSpace(msg))
 	}
 	return json.NewDecoder(resp.Body).Decode(out)

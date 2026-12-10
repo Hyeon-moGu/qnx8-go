@@ -1,36 +1,41 @@
 // Command eintrnet checks that calls made through packages net, time,
-// syscall and golang.org/x/sys/unix do not fail with EINTR, and that
-// connections always know their addresses, while the process receives
-// signals. QNX has no SA_RESTART, so a signal that arrives while a thread
-// waits for the reply to a message (most C library calls are messages to
-// a server) can make the call fail with EINTR.
+// syscall and golang.org/x/sys/unix do not fail with EINTR while the
+// process receives signals. It also checks that connections always know
+// their addresses. QNX has no SA_RESTART. So a signal that arrives while
+// a thread waits for the reply to a message can make the call fail with
+// EINTR. Most C library calls are messages to a server.
 //
-// For the given number of seconds (default 10) the load is: child
-// processes started one after another by two goroutines (SIGCHLD), a
-// CPU-bound goroutine per P (preemption signals) and a goroutine that
-// runs the garbage collector in a loop (stop-the-world preemption); with
-// -signals also SIGUSR1 sent to the process by one of its goroutines as
-// fast as it can, caught with signal.Notify.
+// For the given number of seconds (default 10) the load is:
+//   - child processes started one after another by two goroutines, for
+//     SIGCHLD. The program asks for SIGCHLD with signal.Notify. On qnx the
+//     runtime otherwise leaves it at its default action and no handler
+//     runs.
+//   - a CPU-bound goroutine per P, for preemption signals
+//   - a goroutine that runs the garbage collector in a loop, for
+//     stop-the-world preemption
+//   - with -signals, also SIGUSR1 sent to the process by one of its
+//     goroutines as fast as it can, caught with signal.Notify
+//
 // Meanwhile goroutines loop over:
 //
-//   - net.Listen, net.Dial and Accept on 127.0.0.1, checking that the
-//     listener's Addr and both connections' LocalAddr and RemoteAddr are
-//     set, and SetNoDelay on the dialled connection;
-//   - time.LoadLocation of a zone in the directory named by ZONEINFO
-//     (written by the program);
-//   - syscall.Socket, Getsockname, Fstat, Open and Read;
-//   - the same five through golang.org/x/sys/unix.
+//   - net.Listen, net.Dial and Accept on 127.0.0.1. The loop checks that
+//     the listener's Addr and both connections' LocalAddr and RemoteAddr
+//     are set, and calls SetNoDelay on the dialled connection.
+//   - time.LoadLocation of a zone in the directory named by ZONEINFO,
+//     which the program writes
+//   - syscall.Socket, Getsockname, Fstat, Open and Read
+//   - the same five through golang.org/x/sys/unix
 //
 // It prints, per call, the number of calls, of EINTR errors, of other
-// errors and of missing addresses, and exits with status 1 if any of
-// them is not zero.
+// errors and of missing addresses. It exits with status 1 if any of them
+// is not zero.
 //
 // Usage: eintrnet [-signals] [seconds]
 //
-// golang.org/x/sys has no qnx support upstream, so build in a workspace
+// golang.org/x/sys has no qnx support upstream. So build in a workspace
 // that replaces it by the patched checkout ($QNX8GO_WORK/x-sys, see
-// scripts/xsys-apply.sh), as scripts/m8-check.sh does: a go.work outside
-// this directory with
+// scripts/xsys-apply.sh), as scripts/showcase-check.sh does. Use a
+// go.work outside this directory with
 //
 //	go 1.27
 //	use /path/to/qnx/tests/eintrnet
@@ -113,7 +118,8 @@ var (
 	cURead    = newCounter("unix.Read")
 )
 
-// tzif returns a minimal version 1 TZif file: one zone, "TST", UTC+1.
+// tzif returns a minimal version 1 TZif file with one zone, "TST", at
+// UTC+1.
 func tzif() []byte {
 	b := []byte("TZif")
 	b = append(b, 0) // version 1
@@ -133,9 +139,10 @@ func must(err error) {
 	}
 }
 
-// closeNoEINTR closes fd with close, which is not restarted: if it fails
-// with EINTR the descriptor is still open (QNX), so close it again until
-// it is not interrupted; EBADF then means that the first close did it.
+// closeNoEINTR closes fd with close, which is not restarted. On QNX, if
+// close fails with EINTR, the descriptor is still open. So closeNoEINTR
+// closes it again until the close is not interrupted. EBADF then means
+// that the first close did it.
 func closeNoEINTR(close func(int) error, fd int) {
 	if close(fd) == syscall.EINTR {
 		for {
@@ -243,6 +250,10 @@ func main() {
 		secs, err = strconv.Atoi(flag.Arg(0))
 		must(err)
 	}
+
+	// Ask for SIGCHLD, so that every child that exits runs the runtime's
+	// handler on some thread.
+	signal.Notify(make(chan os.Signal, 1), syscall.SIGCHLD)
 
 	dir, err := os.MkdirTemp("", "eintrnet")
 	must(err)

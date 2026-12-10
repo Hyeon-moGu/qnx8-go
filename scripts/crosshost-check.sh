@@ -1,37 +1,38 @@
 #!/usr/bin/env bash
-# Show that programs for GOOS=qnx build on a host without the QNX SDP and
-# without a C compiler: native Windows, with a Go toolchain cross-compiled
-# from the patched checkout. Runs in WSL2 and drives Windows through
-# powershell.exe. Steps:
-#   pack     scripts/crosshost-pack.sh windows/amd64 into a directory on the
-#            Windows file system; darwin/arm64 and darwin/amd64 into
-#            $QNX8GO_CROSSHOST_WORK (macOS: builds, not run)
-#   windows  scripts/crosshost-check.ps1 in Windows PowerShell: builds
-#            qnx/hello/{println,fmt,httpself} for qnx/amd64 and qnx/arm64,
-#            go build std, go vet std, and the checks that nothing outside
-#            the Go tree is used (PATH, QNX_HOST/QNX_TARGET, CC)
-#   compare  the same programs built here with the Linux toolchain, same
-#            flags (-trimpath, file arguments, module mode outside a
-#            module), SHA-256 compared with the Windows-built ones
-#   target   the Windows-built qnx/amd64 executables run on the x86_64
-#            target with scripts/qnx-run.sh (the arm64 ones are not run)
-# The Windows directory and the build caches in $QNX8GO_CROSSHOST_WORK are
-# removed at the start; the Windows directory also at the end, unless
-# QNX8GO_CROSSHOST_KEEP=1.
-#
+# Show that programs for GOOS=qnx build on native Windows, a host without
+# the QNX SDP and without a C compiler, with a Go toolchain cross-compiled
+# from the patched checkout.
 # Usage: scripts/crosshost-check.sh > evidence/x86_64/crosshost.txt
-# Environment: QNX8GO_WORK, QNX8GO_SSH_* (see lib.sh; the target is always
-#   x86_64);
+# Environment: QNX8GO_WORK, QNX8GO_SSH_* (see lib.sh). The target is always
+#   x86_64.
 #   QNX8GO_CROSSHOST_WORK    Linux-side directory for the build cache, the
 #                            Linux-built executables and the macOS GOROOTs
 #                            (default ~/qnx8go-crosshost)
 #   QNX8GO_CROSSHOST_WINDIR  Windows directory, in WSL form
 #                            (default %LOCALAPPDATA%\Temp\qnx8go-crosshost)
-#   QNX8GO_CROSSHOST_KEEP    1: keep the Windows directory
-#   QNX8GO_TARGET_LOCK       if set: a file; while it exists nothing is
-#                            started on the target (checked once a minute)
-# The home directory, the Windows user profile and the account names are
-# rewritten (/home/user, C:\Users\user, user) in the output.
+#   QNX8GO_CROSSHOST_KEEP    1 keeps the Windows directory
+#   QNX8GO_TARGET_LOCK       a file. While it exists, nothing is started on
+#                            the target. It is checked once a minute.
+#
+# The script runs in WSL2 and drives Windows through powershell.exe. Steps:
+#   pack     scripts/crosshost-pack.sh windows/amd64 into a directory on the
+#            Windows file system. darwin/arm64 and darwin/amd64 go into
+#            $QNX8GO_CROSSHOST_WORK. The macOS ones are built, not run.
+#   windows  scripts/crosshost-check.ps1 in Windows PowerShell. It builds
+#            qnx/hello/{println,fmt,httpself} for qnx/amd64 and qnx/arm64,
+#            runs go build std and go vet std, and checks that nothing
+#            outside the Go tree is used (PATH, QNX_HOST, QNX_TARGET, CC).
+#   compare  the same programs built here with the Linux toolchain and the
+#            same flags (-trimpath, file arguments, module mode outside a
+#            module). Their SHA-256 sums are compared with those of the
+#            Windows-built ones.
+#   target   the Windows-built qnx/amd64 executables run on the x86_64
+#            target with scripts/qnx-run.sh. The arm64 ones are not run.
+# The Windows directory and the build caches in $QNX8GO_CROSSHOST_WORK are
+# removed at the start. The Windows directory is also removed at the end,
+# unless QNX8GO_CROSSHOST_KEEP=1. The home directory, the Windows user
+# profile and the account names are rewritten in the output, to
+# /home/user, C:\Users\user and user.
 set -euo pipefail
 export QNX_ARCH=x86_64
 here=$(cd "$(dirname "$0")" && pwd)
@@ -82,7 +83,7 @@ main() {
 	echo "## pack: toolchains for other hosts"
 	if [ -e "$windir" ]; then
 		[ -f "$windir/go/.qnx8go-crosshost" ] || [ -z "$(ls -A "$windir")" ] || {
-			echo "refusing to remove $windir: not made by this script"; fail pack; return
+			echo "refusing to remove $windir, which this script did not make"; fail pack; return
 		}
 		rm -rf "$windir"
 	fi
@@ -191,6 +192,7 @@ main() {
 	else
 		echo "\$ uname -a"
 		qnx_ssh uname -a
+		qnx8go_target_header
 		for p in $progs; do
 			echo "\$ scripts/qnx-run.sh hello-$p   # built on Windows"
 			prc=0

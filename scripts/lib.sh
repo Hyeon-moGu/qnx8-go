@@ -1,7 +1,9 @@
-# Common settings for the scripts in this directory.
-# Usage: . "$(dirname "$0")/lib.sh"   (source it; do not run it)
+# Common settings for the scripts in this directory. Source the file, do not
+# run it.
+# Usage: . "$(dirname "$0")/lib.sh"
 #
-# Everything here runs inside WSL2/Linux. Overridable through the environment:
+# Everything here runs inside WSL2 or Linux. These settings can be overridden
+# through the environment:
 #   QNX_SDP            SDP 8.0 install root            (default ~/qnx800)
 #   QNX8GO_TARGET_DIR  where target images are built   (default ~/qnx8go-target)
 #   QNX_ARCH           x86_64 | aarch64le              (default x86_64)
@@ -12,7 +14,7 @@
 #   QNX8GO_BOOTSTRAP   bootstrap Go                    (default $QNX8GO_WORK/bootstrap)
 #
 # The target images contain QNX binaries and therefore live outside this
-# repository: QNX SDP material is proprietary and is never committed.
+# repository. QNX SDP material is proprietary and is never committed.
 
 QNX_SDP=${QNX_SDP:-$HOME/qnx800}
 QNX8GO_TARGET_DIR=${QNX8GO_TARGET_DIR:-$HOME/qnx8go-target}
@@ -37,10 +39,13 @@ QNX8GO_BOOTSTRAP=${QNX8GO_BOOTSTRAP:-$QNX8GO_WORK/bootstrap}
 QNX8GO_BRANCH=qnx
 
 # Evidence logs are published. The host account name gets into them through
-# the GOROOT path compiled into test binaries (tracebacks, file names), so
-# the home directory is rewritten to /home/user in the given log files.
+# the GOROOT path that test binaries carry into tracebacks and file names.
+# It also gets in through the repository path, which on WSL can be under the
+# Windows user directory. qnx8go_scrub rewrites the repository root to
+# $QNX8GO_ROOT and then the home directory to /home/user in the given log
+# files.
 qnx8go_scrub() {
-    sed -i "s#$HOME/#/home/user/#g" "$@"
+    sed -i "s#$QNX8GO_ROOT/#\$QNX8GO_ROOT/#g; s#$HOME/#/home/user/#g" "$@"
 }
 
 upstream_get() {
@@ -67,4 +72,56 @@ qnx_ssh() {
 
 qnx_target_alive() {
     qnx_ssh true 2>/dev/null
+}
+
+# qnx8go_target_info prints how QEMU runs the target, as
+# scripts/target-up.sh started it. The line comes from output/target.info
+# beside the image, for example "accel=kvm cpus=4 ram=2G". It is "unknown"
+# when target-up.sh did not write that file.
+qnx8go_target_info() {
+    local f=$QNX8GO_IMAGE_DIR/output/target.info
+    if [ -s "$f" ]; then
+        cat "$f"
+    else
+        echo "unknown (no target.info: the target was not started by scripts/target-up.sh)"
+    fi
+}
+
+# The run conditions in the header of a log. The line "# target:" with
+# qnx8go_target_info is always printed. The line "# target started with:"
+# follows when the CPU count or the TCG mode differs from the default
+# machine (target.opts). The amount of RAM is not part of target.opts or
+# target.tag. It is in the "# target:" line only.
+qnx8go_target_header() {
+    local opts
+    echo "# target: $(qnx8go_target_info)"
+    opts=$(cat "$QNX8GO_IMAGE_DIR/output/target.opts" 2>/dev/null || true)
+    [ -z "$opts" ] || echo "# target started with: $opts"
+}
+
+# qnx8go_gate_dir NAME prints the directory a gate writes its results to.
+# NAME is core, std, std-long or cgo. Each architecture has one boot its gate
+# results are published from. On x86_64 it is the default boot. On aarch64le
+# it is the boot started with QNX8GO_TARGET_TCG=single, tag tcg-single. The
+# reason is that QEMU's multi-threaded emulation of an arm64 guest does not
+# keep the order of a store and a later load (qnx/tests/facts/seqcst.c). A
+# gate on that boot writes to evidence/<arch>/NAME/. A gate on any other
+# boot writes outside the repository, to
+# $QNX8GO_WORK/evidence-other/<arch>/NAME-<tag>/. The tag is the one that
+# target-up.sh wrote to target.tag, or "default" when that file is empty.
+# One line on stderr says so.
+qnx8go_gate_dir() {
+    local name=$1 tag pub dir
+    tag=$(cat "$QNX8GO_IMAGE_DIR/output/target.tag" 2>/dev/null || true)
+    case "$QNX_ARCH" in
+        x86_64)    pub= ;;
+        aarch64le) pub=tcg-single ;;
+    esac
+    if [ "$tag" = "$pub" ]; then
+        echo "$QNX8GO_ROOT/evidence/$QNX_ARCH/$name"
+        return 0
+    fi
+    dir=$QNX8GO_WORK/evidence-other/$QNX_ARCH/$name-${tag:-default}
+    echo "$name: the target runs boot ${tag:-default}, and $QNX_ARCH results are published from boot ${pub:-default} only. Writing to $dir" >&2
+    echo "$dir"
 }

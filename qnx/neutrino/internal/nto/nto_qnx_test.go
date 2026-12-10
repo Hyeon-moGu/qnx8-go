@@ -31,7 +31,8 @@ func TestHelper(t *testing.T) {
 		t.Errorf("coid %#x is not a side channel", coid)
 	}
 
-	// Timed receive with nothing queued: ETIMEDOUT after about 50 ms.
+	// A timed receive with nothing queued returns ETIMEDOUT after about
+	// 50 ms.
 	var info MsgInfo
 	var buf [64]byte
 	t0 := time.Now()
@@ -60,7 +61,7 @@ func TestHelper(t *testing.T) {
 	}
 
 	// errno from a non-_r function.
-	p, _ := CString("/no/such/name/m7")
+	p, _ := CString("/no/such/name/qnx8go")
 	fd, errno := NameOpen(p, 0)
 	if fd != -1 || errno != syscall.ENOENT {
 		t.Fatalf("name_open of a missing name = %d, %v", fd, errno)
@@ -80,13 +81,13 @@ func TestHelper(t *testing.T) {
 	}
 }
 
-// TestSched checks SchedGet and SchedSet on a thread of the test's own,
-// and that the error of SchedGet_r is decoded.
+// TestSched checks SchedGet and SchedSet on a separate locked thread. It
+// also checks that the error of SchedGet_r is decoded.
 func TestSched(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		runtime.LockOSThread() // never unlocked: the thread ends with the goroutine
+		runtime.LockOSThread() // never unlocked, so the thread ends with the goroutine
 		var p SchedParam
 		policy, e := SchedGet(0, 0, &p)
 		if e != 0 || policy < 0 || p.Priority <= 0 || p.Curpriority != p.Priority {

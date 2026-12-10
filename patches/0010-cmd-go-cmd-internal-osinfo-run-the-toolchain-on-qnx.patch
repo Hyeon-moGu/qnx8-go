@@ -1,46 +1,38 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Tue, 1 Dec 2026 12:10:00 +0000
-Subject: [PATCH 10/14] cmd/go, cmd/internal/osinfo: run the toolchain on qnx
+Subject: [PATCH 10/22] cmd/go, cmd/internal/osinfo: run the toolchain on qnx
 
-cmd/go/internal/lockedfile/internal/filelock: use flock on qnx. The
-package has no implementation for qnx otherwise, and cmd/go does not
-build.
+cmd/go/internal/lockedfile/internal/filelock uses flock on qnx. Without
+an implementation for qnx, cmd/go does not build.
 
-QNX 8.0 has flock(2) in libc (syscall.Flock on qnx calls it), and on
-the qnx6 file system it behaves like flock on the BSDs and Linux: the
-lock belongs to the open file description. A LOCK_EX taken through one
-description makes LOCK_EX and LOCK_SH through a second description of
-the same file fail with EAGAIN (EWOULDBLOCK has the same value), in the
-same process and in another one; shared locks coexist; the lock
-survives the close of another descriptor of the file and of one of two
-duplicates of the locking descriptor, and goes away with the last
-duplicate and when the holding process is killed.
+QNX 8.0 has flock(2) in libc. On the qnx6 file system it behaves like
+flock on the BSDs and Linux, and the lock belongs to the open file
+description. An exclusive lock taken through one description makes a
+lock through a second description of the same file fail with EAGAIN, in
+the same process and in another. Shared locks coexist. The lock survives
+the close of another descriptor of the file, and goes away with the last
+duplicate of the locking descriptor or when the holding process is
+killed.
 
-fcntl(F_SETLK) locks, by contrast, have the POSIX semantics that
-filelock_fcntl.go works around: a second description in the same
-process gets the lock too, and closing any descriptor of the file drops
-the process's locks.
+fcntl(F_SETLK) locks have the POSIX semantics that filelock_fcntl.go
+works around. A second description in the same process gets the lock
+too, and closing any descriptor of the file drops the locks of the
+process.
 
-QNX has no SA_RESTART, so a blocked lock call is interrupted by a
-signal: flock(LOCK_EX) and fcntl(F_SETLKW) waiting for another process
-return EINTR when SIGALRM arrives, and the call then succeeds when
-retried. The Go runtime's preemption signals interrupt them the same
-way; lock in filelock_unix.go already retries on EINTR.
+QNX has no SA_RESTART, so a signal interrupts a lock call that waits.
+lock in filelock_unix.go already repeats the call after EINTR.
 
-Shown by qnx/tests/facts/filelock.c (steps 2 to 4) of this port on
-amd64 and arm64.
+qnx/tests/facts/filelock.c of qnx8-go checks these properties in steps 2
+to 4, on amd64 and arm64.
 
-cmd/internal/osinfo: support qnx. Without it only doc.go is built on
-qnx, so Version is missing: the package's test (version_unix_test.go,
-built for every unix system) does not compile for qnx, and neither does
-cmd/internal/metadata, which cmd/dist runs with go run.
+cmd/internal/osinfo supports qnx. Without it only doc.go is built, and
+cmd/internal/metadata, which cmd/dist runs, does not compile. QNX 8.0
+has uname(3) and a struct utsname of char arrays. Package syscall for
+qnx has no Uname, so osinfo takes it from golang.org/x/sys/unix, as
+telemetrystats in cmd/go does.
 
-QNX 8.0 has uname(3) in libc and struct utsname with char arrays, as
-the other systems that use os_uname.go. Package syscall for qnx does
-not provide Uname, so osinfo takes it from golang.org/x/sys/unix, whose
-qnx Utsname is generated from the SDP 8.0 headers; cmd/go's
-telemetrystats uses the same function.
+cmd/pprof builds its readline interface on qnx.
 
 diff --git a/src/cmd/go/internal/lockedfile/internal/filelock/filelock_unix.go b/src/cmd/go/internal/lockedfile/internal/filelock/filelock_unix.go
 index 6f73b1bfee..965f85803d 100644
@@ -88,4 +80,17 @@ index 8066bd2569..cdd3a8dc78 100644
 +//go:build aix || linux || qnx || solaris
  
  package osinfo
+ 
+diff --git a/src/cmd/pprof/readlineui.go b/src/cmd/pprof/readlineui.go
+index b0f998f719..6b7fbad5c3 100644
+--- a/src/cmd/pprof/readlineui.go
++++ b/src/cmd/pprof/readlineui.go
+@@ -5,7 +5,7 @@
+ // This file contains a driver.UI implementation
+ // that provides the readline functionality if possible.
+ 
+-//go:build (darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris || windows) && !appengine && !android
++//go:build (darwin || dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris || windows) && !appengine && !android
+ 
+ package main
  

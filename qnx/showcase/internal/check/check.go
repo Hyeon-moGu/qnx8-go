@@ -1,6 +1,9 @@
-// Package check holds what the showcase clients share: payloads that can
-// be verified from their sequence number alone, a tally of what a receiver
-// saw, latency statistics and the result lines.
+// Package check holds the code that the showcase clients share:
+//
+//   - payloads that can be verified from their sequence number alone
+//   - a tally of what a receiver saw
+//   - latency statistics
+//   - the result lines
 package check
 
 import (
@@ -13,9 +16,9 @@ import (
 	"time"
 )
 
-// Payload returns size bytes for sequence number seq: the number in the
-// first 8 bytes (big-endian), then a xorshift stream seeded by it. size
-// must be at least 8.
+// Payload returns size bytes for sequence number seq. The first 8 bytes
+// hold seq in big-endian order, and a xorshift stream seeded by seq fills
+// the rest. size must be at least 8.
 func Payload(seq uint64, size int) []byte {
 	b := make([]byte, size)
 	binary.BigEndian.PutUint64(b, seq)
@@ -37,7 +40,8 @@ func Seq(b []byte) uint64 {
 	return binary.BigEndian.Uint64(b)
 }
 
-// Valid reports whether b is the payload of its own sequence number.
+// Valid reports whether b is the payload for the sequence number that b
+// carries.
 func Valid(b []byte, size int) bool {
 	if len(b) != size {
 		return false
@@ -46,9 +50,14 @@ func Valid(b []byte, size int) bool {
 	return string(want) == string(b)
 }
 
-// Tally counts what one receiver saw of a stream of payloads numbered from
-// 1, in order: received, duplicated or out of order, missing (gaps),
-// corrupted, and a running CRC-32 over the payloads in arrival order.
+// Tally counts what one receiver saw of a stream of payloads numbered in
+// order from 1. It keeps these counts and sums:
+//
+//   - the payloads received
+//   - the payloads duplicated or out of order
+//   - the payloads missing, which are the gaps in the sequence numbers
+//   - the payloads corrupted
+//   - a running CRC-32 over the payloads in arrival order
 type Tally struct {
 	mu        sync.Mutex
 	Size      int
@@ -159,7 +168,8 @@ func OnExit(f func()) { exitHooks = append(exitHooks, f) }
 // Failed reports whether a result so far was a failure.
 func Failed() bool { return len(failed) > 0 }
 
-// Exit ends the program: status 0 if every result passed, 1 otherwise.
+// Exit ends the program. The exit status is 0 if every result passed and
+// 1 otherwise.
 func Exit() {
 	for i := len(exitHooks) - 1; i >= 0; i-- {
 		exitHooks[i]()

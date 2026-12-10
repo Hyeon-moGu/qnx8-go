@@ -1,0 +1,132 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Mon, 7 Dec 2026 00:00:00 +0000
+Subject: [PATCH 14/22] runtime: on qnx, preserve errno across the signal
+ handler
+
+sigtramp did not save errno, and neither does the libc stub that calls
+it. A libc call that fails inside the handler would change errno for the
+interrupted code, which may be between a failing libc call and its read
+of errno, in a trampoline or in C code.
+
+Save errno on entry to sigtramp and restore it before returning, on
+amd64 and arm64, as the Solaris and AIX ports do. The location comes
+from __get_errno_ptr, which only reads the thread's TLS. The save
+therefore does not depend on g and also covers C threads in a cgo
+program.
+
+diff --git a/src/runtime/sys_qnx_amd64.s b/src/runtime/sys_qnx_amd64.s
+index ed8ee19391..3639dbfefe 100644
+--- a/src/runtime/sys_qnx_amd64.s
++++ b/src/runtime/sys_qnx_amd64.s
+@@ -65,26 +65,49 @@ TEXT runtime·sigfwd(SB),NOSPLIT,$0-32
+ // sigtramp is installed with sigaction(SA_SIGINFO) and called by the
+ // kernel or libc as handler(int signo, siginfo_t *info, void *ucontext).
+ // Called using C ABI.
++//
++// The handler saves errno on entry and restores it before returning.
++// The signal may arrive between a failing libc call and the read of
++// errno that follows it, in a trampoline or in C code. The handler
++// itself calls libc functions that may set errno.
+ TEXT runtime·sigtramp(SB),NOSPLIT|TOPFRAME|NOFRAME,$0
+ 	// Transition from C ABI to Go ABI.
+ 	PUSH_REGS_HOST_TO_ABI0()
+ 
++	// Reserve space for the spill slots at 0-23, the saved errno
++	// location at 24 and its value at 32. SP is 16-byte aligned here.
++	NOP	SP		// disable vet stack checking
++	ADJSP   $40
++
++	// Save errno. __get_errno_ptr reads the thread's TLS and works on
++	// any thread, with or without a g. BX, R12 and R13 were saved by
++	// PUSH_REGS_HOST_TO_ABI0 and are preserved by the C call.
++	MOVQ	DI, BX	// sig
++	MOVQ	SI, R12	// info
++	MOVQ	DX, R13	// ctx
++	CALL	libc_errno(SB)
++	MOVQ	AX, 24(SP)
++	MOVL	(AX), AX
++	MOVL	AX, 32(SP)
++
++	// Call into the Go signal handler
++	MOVQ	BX, AX	// sig
++	MOVQ	R12, BX	// info
++	MOVQ	R13, CX	// ctx
++
+ 	// Set up ABIInternal environment: g in R14, cleared X15.
+ 	get_tls(R12)
+ 	MOVQ	g(R12), R14
+ 	PXOR	X15, X15
+ 
+-	// Reserve space for spill slots.
+-	NOP	SP		// disable vet stack checking
+-	ADJSP   $24
+-
+-	// Call into the Go signal handler
+-	MOVQ	DI, AX	// sig
+-	MOVQ	SI, BX	// info
+-	MOVQ	DX, CX	// ctx
+ 	CALL	·sigtrampgo<ABIInternal>(SB)
+ 
+-	ADJSP	$-24
++	// Restore errno.
++	MOVQ	24(SP), AX
++	MOVL	32(SP), CX
++	MOVL	CX, (AX)
++
++	ADJSP	$-40
+ 
+ 	POP_REGS_HOST_TO_ABI0()
+ 	RET
+diff --git a/src/runtime/sys_qnx_arm64.s b/src/runtime/sys_qnx_arm64.s
+index 632f29cd08..d05fa94435 100644
+--- a/src/runtime/sys_qnx_arm64.s
++++ b/src/runtime/sys_qnx_arm64.s
+@@ -60,22 +60,42 @@ TEXT runtime·sigfwd(SB),NOSPLIT,$0-32
+ 
+ // sigtramp is installed with sigaction(SA_SIGINFO) and called as
+ // handler(int signo, siginfo_t *info, void *ucontext).
++//
++// The handler saves errno on entry and restores it before returning,
++// as in sys_qnx_amd64.s.
+ TEXT runtime·sigtramp(SB),NOSPLIT|TOPFRAME,$192
+ 	// Save callee-save registers in the case of signal forwarding.
+ 	// Please refer to https://golang.org/issue/31827 .
+ 	SAVE_R19_TO_R28(8*4)
+ 	SAVE_F8_TO_F15(8*14)
+ 
++	// Save errno. Its location goes to 176(RSP) and its value to
++	// 184(RSP).
++	// __get_errno_ptr reads the thread's TLS and works on any thread,
++	// with or without a g. R19 to R21 were saved above and are
++	// preserved by the C call.
++	MOVW	R0, R19			// signum
++	MOVD	R1, R20			// info
++	MOVD	R2, R21			// ctx
++	CALL	libc_errno(SB)
++	MOVD	R0, 176(RSP)
++	MOVW	(R0), R1
++	MOVW	R1, 184(RSP)
++
+ 	// If called from an external code context, g will not be set.
+-	// Save R0, since runtime·load_g will clobber it.
+-	MOVW	R0, 8(RSP)		// signum
++	// runtime·load_g clobbers R0 and R27.
+ 	BL	runtime·load_g(SB)
+ 
+-	// Restore signum to R0.
+-	MOVW	8(RSP), R0
+-	// R1 and R2 already contain info and ctx, respectively.
++	MOVW	R19, R0
++	MOVD	R20, R1
++	MOVD	R21, R2
+ 	BL	runtime·sigtrampgo<ABIInternal>(SB)
+ 
++	// Restore errno.
++	MOVD	176(RSP), R0
++	MOVW	184(RSP), R1
++	MOVW	R1, (R0)
++
+ 	// Restore callee-save registers.
+ 	RESTORE_R19_TO_R28(8*4)
+ 	RESTORE_F8_TO_F15(8*14)

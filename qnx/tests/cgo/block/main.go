@@ -1,11 +1,15 @@
 // Command block checks goroutines in blocking and concurrent C calls on
-// QNX, with GOMAXPROCS=1 so that every check depends on the runtime
-// handing the P over: one goroutine blocked in read(2) on a pipe in C
-// while others run and the garbage collector completes, one sleeping in C
-// while a ticker keeps firing, many goroutines in C calls at once (the
-// runtime starts threads for them through runtime/cgo), and C code that
-// uses 128 KB of stack on those threads. It prints one line per check and
-// exits with status 1 if any check failed.
+// QNX. It runs with GOMAXPROCS=1, so every check depends on the runtime
+// handing the P over. The checks are:
+//   - one goroutine blocked in read(2) on a pipe in C while others run and
+//     the garbage collector completes
+//   - one goroutine sleeping in C while a ticker keeps firing
+//   - many goroutines in C calls at the same time, for which the runtime
+//     starts threads through runtime/cgo
+//   - C code that uses 128 KB of stack on those threads
+//
+// It prints one line per check and exits with status 1 if any check
+// failed.
 package main
 
 /*
@@ -175,8 +179,8 @@ loop:
 	el := time.Since(start)
 	check("a ticker fires while a goroutine sleeps 300 ms in C", ticks >= 10 && el >= 300*time.Millisecond, "%d ticks in %v", ticks, el.Round(time.Millisecond))
 
-	// Many goroutines blocked in C at once: each needs a thread of its
-	// own, which the runtime starts through runtime/cgo.
+	// Many goroutines blocked in C at the same time. Each needs a separate
+	// thread, which the runtime starts through runtime/cgo.
 	const workers = 32
 	ids := make([]C.ulong, workers)
 	var wg sync.WaitGroup
@@ -198,7 +202,7 @@ loop:
 	check("32 goroutines blocked in C at the same time, each on its own thread", len(distinct) == workers,
 		"%d distinct threads met in C; the runtime has started %d threads since main began", len(distinct), created)
 
-	// Many goroutines calling a short C function at once.
+	// Many goroutines calling a short C function at the same time.
 	const shortWorkers, shortCalls = 100, 10000
 	var wrong atomic.Int64
 	calls0 := runtime.NumCgoCall()

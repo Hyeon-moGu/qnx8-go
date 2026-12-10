@@ -4,24 +4,34 @@
 
 //go:build qnx
 
-// Command goserver is the Go counterpart of cserver.c: a resource manager
-// written with package resmgr (qnx/neutrino/resmgr) that serves a
-// character device whose readers wait, for the server-death reproducers
-// (cclient.c and goclient start it and kill it with SIGKILL while their
-// clients wait).
+// Command goserver is the Go counterpart of cserver.c. It is a resource
+// manager written with package resmgr (qnx/neutrino/resmgr) that serves a
+// character device whose readers wait. It is the server side of the
+// server-death reproducers. cclient.c and goclient start it and kill it
+// with SIGKILL while their clients wait.
 //
-// The path holds a count of bytes. A write adds to it, a read takes from
-// it. The File is a resmgr.Pollable, so the Server makes a reader on a
-// blocking open wait while the count is 0 (it gets no reply until data
-// arrives), answers EAGAIN on a non-blocking one, and serves I/O
-// notification (poll, select, ionotify, and the Go runtime's poller).
+// The path holds a count of bytes. A write adds to it, and a read takes
+// from it. The File is a resmgr.Pollable, so the Server does three things:
 //
-// Usage: goserver PATH [limit=N]   serves PATH until it is killed; prints
-// one line when the path is registered. With limit=N the count never
-// exceeds N: a write takes what fits, and a write when the count is N
-// waits (EAGAIN on a non-blocking open) until a read makes room; without
-// it output is always ready. Run as root (pathmgr_link needs it).
-// Build (in qnx/tests/serverdeath): GOOS=qnx CGO_ENABLED=0 go build ./goserver
+//   - It makes a reader on a blocking open wait while the count is 0. The
+//     reader gets no reply until data arrives.
+//   - It answers EAGAIN on a non-blocking open.
+//   - It serves I/O notification for poll, select, ionotify and the Go
+//     runtime's poller.
+//
+// Usage:
+//
+//	goserver PATH [limit=N]
+//
+// goserver serves PATH until it is killed, and prints one line when the
+// path is registered. With limit=N the count never exceeds N. A write
+// takes what fits. A write when the count is N waits until a read makes
+// room, or gets EAGAIN on a non-blocking open. Without limit=N, output is
+// always ready. Run goserver as root, because pathmgr_link needs it.
+//
+// Build it in qnx/tests/serverdeath with this command:
+//
+//	GOOS=qnx CGO_ENABLED=0 go build ./goserver
 package main
 
 import (
@@ -36,7 +46,7 @@ import (
 	"github.com/Hyeon-moGu/qnx8-go/qnx/neutrino/resmgr"
 )
 
-// counter is the served data: a number of bytes to read.
+// counter is the served data, a number of bytes to read.
 type counter struct {
 	mu      sync.Mutex
 	n       int

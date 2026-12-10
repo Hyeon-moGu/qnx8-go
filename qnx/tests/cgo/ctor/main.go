@@ -1,11 +1,16 @@
-// Command ctor checks the start of a cgo program on QNX, which is linked
-// by the C toolchain and entered from the C start-up file crt1.o: C
-// constructors ran, in priority order, after the C library was
-// initialized and before Go's package initialization; the arguments,
-// environment and auxiliary vector the Go runtime found are the ones the
-// C library has; os.Setenv and os.Unsetenv reach the C environment. It
-// prints one line per check and exits with status 1 if any check failed.
-// Run it with a few arguments, for example: ctor one "two words" three.
+// Command ctor checks the start of a cgo program on QNX. Such a program is
+// linked by the C toolchain and entered from the C start-up file crt1.o.
+// The checks are:
+//   - C constructors ran in priority order, after the C library was
+//     initialized and before Go's package initialization
+//   - the arguments, environment and auxiliary vector that the Go runtime
+//     found are the ones the C library has
+//   - os.Setenv and os.Unsetenv reach the C environment
+//
+// It prints one line per check and exits with status 1 if any check
+// failed. Run it with a few arguments, for example:
+//
+//	ctor one "two words" three
 package main
 
 /*
@@ -123,11 +128,11 @@ func main() {
 	check("the runtime's auxiliary vector is the C library's _auxv", ok && pagesz == uintptr(os.Getpagesize()),
 		"%d entries at the same address, AT_PAGESZ %d", len(auxv)/2, pagesz)
 
-	os.Setenv("M6_CTOR_SET", "yes")
-	v := C.getenv(C.CString("M6_CTOR_SET"))
+	os.Setenv("CGO_CTOR_SET", "yes")
+	v := C.getenv(C.CString("CGO_CTOR_SET"))
 	check("os.Setenv reaches the C environment", v != nil && C.GoString(v) == "yes", "getenv = %q", C.GoString(v))
-	os.Unsetenv("M6_CTOR_SET")
-	v = C.getenv(C.CString("M6_CTOR_SET"))
+	os.Unsetenv("CGO_CTOR_SET")
+	v = C.getenv(C.CString("CGO_CTOR_SET"))
 	check("os.Unsetenv reaches the C environment", v == nil, "getenv = %v", v)
 
 	if failed {

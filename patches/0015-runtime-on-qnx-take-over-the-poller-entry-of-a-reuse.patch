@@ -1,0 +1,670 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Mon, 7 Dec 2026 00:00:00 +0000
+Subject: [PATCH 15/22] runtime: on qnx, take over the poller entry of a reused
+ descriptor
+
+netpollopen refused with EEXIST a descriptor whose number still had a
+pollDesc. That happens when a registered descriptor is closed without
+the poller knowing, by syscall.Close on the number or by dup2 onto it,
+and the number is reused. The new descriptor could then not be
+registered. On linux, epoll drops a closed descriptor by itself.
+
+Take the entry over instead, as kqueue's EV_ADD does. Change the
+sequence number of the descriptor first, so that pulses armed for the
+earlier pollDesc no longer match. Then store the new pollDesc, and check
+the number again after the store, because the number and the pointer are
+two words. The displaced pollDesc no longer arms, because its arm could
+replace the arm of the new one. Its waits fail with ErrNotPollable.
+Goroutines that already wait for it are reported ready in both modes, so
+that they make their call again. An arm of the displaced pollDesc that
+was on its way when the entry was taken over is detected after it
+returns, and the descriptor of the new pollDesc is then reported ready,
+so that its waiter arms again.
+
+For a descriptor that is still open and registered twice, as after two
+calls of os.NewFile for one non-blocking descriptor, the last
+registration now wins. On linux the second registration fails with
+EEXIST and the first File keeps working. On qnx the second File is
+pollable and the waits of the first fail with ErrNotPollable.
+
+Tests
+
+  - TestPollDescriptorReuse (os) and TestListenDescriptorReuse (net)
+    close the descriptor of a pipe and of a listener with syscall.Close,
+    put a new pipe or listening socket on the number and use it with the
+    poller.
+
+  - TestPollDescriptorRegisteredTwice registers a pipe twice while a
+    Read on the first File waits. On linux the Read gets the input
+    written next. On qnx it returns with an error.
+
+  - TestPollDescriptorTakeoverWhileArming (qnx) takes a descriptor over
+    repeatedly while the displaced File keeps arming, and checks each
+    time that the newest File is woken.
+
+diff --git a/src/net/poll_reuse_test.go b/src/net/poll_reuse_test.go
+new file mode 100644
+index 0000000000..90438639d7
+--- /dev/null
++++ b/src/net/poll_reuse_test.go
+@@ -0,0 +1,113 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++//go:build linux || qnx
++
++package net
++
++import (
++	"internal/syscall/unix"
++	"syscall"
++	"testing"
++	"time"
++)
++
++// pollReuseLeaked holds listeners whose descriptors were closed behind
++// their backs. Their finalizers must not close the numbers that are
++// reused.
++var pollReuseLeaked []Listener
++
++func listenerFd(t *testing.T, ln Listener) int {
++	t.Helper()
++	rc, err := ln.(*TCPListener).SyscallConn()
++	if err != nil {
++		t.Fatal(err)
++	}
++	fd := -1
++	if err := rc.Control(func(s uintptr) { fd = int(s) }); err != nil {
++		t.Fatal(err)
++	}
++	return fd
++}
++
++// listenAt closes descriptor fd with syscall.Close, behind the back of
++// the listener that has it. It returns a TCP listener on 127.0.0.1 whose
++// socket has the number fd. The socket is registered with the poller as
++// Listen registers its sockets.
++func listenAt(t *testing.T, fd int) *TCPListener {
++	t.Helper()
++	s, err := sysSocket(syscall.AF_INET, syscall.SOCK_STREAM, 0)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err := syscall.Bind(s, &syscall.SockaddrInet4{Addr: [4]byte{127, 0, 0, 1}}); err != nil {
++		syscall.Close(s)
++		t.Fatal(err)
++	}
++	if err := syscall.Listen(s, 8); err != nil {
++		syscall.Close(s)
++		t.Fatal(err)
++	}
++	if err := syscall.Close(fd); err != nil {
++		syscall.Close(s)
++		t.Fatal(err)
++	}
++	// F_DUPFD returns the lowest free number at or above fd. This is fd
++	// itself unless another file took it after the close. The copy
++	// shares the socket's non-blocking mode.
++	n, err := unix.Fcntl(s, syscall.F_DUPFD_CLOEXEC, fd)
++	syscall.Close(s)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if n != fd {
++		syscall.Close(n)
++		t.Fatalf("descriptor %d was taken by another file before the socket could get it (got %d)", fd, n)
++	}
++	nfd := newFD(fd, syscall.AF_INET, syscall.SOCK_STREAM, "tcp")
++	if err := nfd.init(); err != nil {
++		nfd.Close()
++		t.Fatalf("registering a socket on descriptor %d with the poller: %v", fd, err)
++	}
++	lsa, err := syscall.Getsockname(fd)
++	if err != nil {
++		nfd.Close()
++		t.Fatal(err)
++	}
++	nfd.setAddr(nfd.addrFunc()(lsa), nil)
++	return &TCPListener{fd: nfd}
++}
++
++// TestListenDescriptorReuse checks that a new socket can be registered
++// with the runtime poller and used when it gets a reused number. The
++// socket descriptor that had the number before was registered with the
++// poller and closed behind its back, here with syscall.Close.
++func TestListenDescriptorReuse(t *testing.T) {
++	if !testableNetwork("tcp4") {
++		t.Skip("tcp4 is not supported")
++	}
++	ln1, err := Listen("tcp4", "127.0.0.1:0")
++	if err != nil {
++		t.Fatal(err)
++	}
++	fd := listenerFd(t, ln1)
++	pollReuseLeaked = append(pollReuseLeaked, ln1)
++	ln2 := listenAt(t, fd)
++	defer ln2.Close()
++
++	// Accept waits in the poller and is woken by a connection.
++	ln2.SetDeadline(time.Now().Add(10 * time.Second))
++	go func() {
++		time.Sleep(20 * time.Millisecond)
++		c, err := Dial("tcp4", ln2.Addr().String())
++		if err == nil {
++			c.Close()
++		}
++	}()
++	c, err := ln2.Accept()
++	if err != nil {
++		t.Fatalf("Accept on the listener that reused descriptor %d: %v", fd, err)
++	}
++	c.Close()
++}
+diff --git a/src/os/poll_reuse_test.go b/src/os/poll_reuse_test.go
+new file mode 100644
+index 0000000000..244ea098b2
+--- /dev/null
++++ b/src/os/poll_reuse_test.go
+@@ -0,0 +1,272 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++//go:build linux || qnx
++
++package os_test
++
++import (
++	"errors"
++	"internal/syscall/unix"
++	"os"
++	"runtime"
++	"strings"
++	"syscall"
++	"testing"
++	"time"
++)
++
++// pollReuseLeaked holds files whose descriptors were closed behind their
++// backs, and files that share a descriptor with another file. Their
++// finalizers must not close the numbers again.
++var pollReuseLeaked []*os.File
++
++// rawFd returns f's descriptor without putting it into blocking mode, as
++// f.Fd would.
++func rawFd(t *testing.T, f *os.File) int {
++	t.Helper()
++	rc, err := f.SyscallConn()
++	if err != nil {
++		t.Fatal(err)
++	}
++	fd := -1
++	if err := rc.Control(func(s uintptr) { fd = int(s) }); err != nil {
++		t.Fatal(err)
++	}
++	return fd
++}
++
++// nonblockingPipe returns the descriptors of a new pipe, both in
++// non-blocking mode and close-on-exec.
++func nonblockingPipe(t *testing.T) (r, w int) {
++	t.Helper()
++	p := make([]int, 2)
++	if err := syscall.Pipe2(p, syscall.O_CLOEXEC|syscall.O_NONBLOCK); err != nil {
++		t.Fatal(err)
++	}
++	return p[0], p[1]
++}
++
++// pipeAt closes descriptor fd with syscall.Close, behind the back of the
++// os.File that has it. It returns a new pipe whose read end has the
++// number fd. Both ends are os.Files registered with the poller.
++func pipeAt(t *testing.T, fd int) (r, w *os.File) {
++	t.Helper()
++	pr, pw := nonblockingPipe(t)
++	if err := syscall.Close(fd); err != nil {
++		t.Fatal(err)
++	}
++	// F_DUPFD returns the lowest free number from fd up. That is fd
++	// itself, unless another file has taken it since it was closed.
++	n, err := unix.Fcntl(pr, syscall.F_DUPFD_CLOEXEC, fd)
++	syscall.Close(pr)
++	if err != nil {
++		syscall.Close(pw)
++		t.Fatal(err)
++	}
++	if n != fd {
++		syscall.Close(n)
++		syscall.Close(pw)
++		t.Fatalf("descriptor %d was taken by another file before the pipe could get it (got %d)", fd, n)
++	}
++	return os.NewFile(uintptr(fd), "r"), os.NewFile(uintptr(pw), "w")
++}
++
++// waitPollWait waits until a goroutine whose stack contains fn waits in
++// the runtime poller.
++func waitPollWait(t *testing.T, fn string) {
++	t.Helper()
++	buf := make([]byte, 1<<20)
++	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
++		for _, g := range strings.Split(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
++			if strings.Contains(g, "[IO wait") && strings.Contains(g, fn) {
++				return
++			}
++		}
++	}
++	t.Fatalf("no goroutine of %s waits in the poller", fn)
++}
++
++// TestPollDescriptorReuse checks that a new file can use the poller when
++// it gets a reused descriptor number. The old descriptor was registered
++// with the runtime poller and then closed behind its back, here with
++// syscall.Close.
++func TestPollDescriptorReuse(t *testing.T) {
++	r1, w1, err := os.Pipe()
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer w1.Close()
++	if err := r1.SetReadDeadline(time.Now().Add(time.Hour)); err != nil {
++		t.Fatalf("SetReadDeadline on a pipe: %v", err)
++	}
++	fd := rawFd(t, r1)
++	pollReuseLeaked = append(pollReuseLeaked, r1)
++	r2, w2 := pipeAt(t, fd)
++	defer r2.Close()
++	defer w2.Close()
++
++	if err := r2.SetReadDeadline(time.Now().Add(50 * time.Millisecond)); err != nil {
++		t.Fatalf("SetReadDeadline on the pipe that reused descriptor %d: %v", fd, err)
++	}
++	var b [1]byte
++	if _, err := r2.Read(b[:]); !errors.Is(err, os.ErrDeadlineExceeded) {
++		t.Fatalf("Read with no input: %v, want %v", err, os.ErrDeadlineExceeded)
++	}
++	// A read that waits is woken by the writer.
++	if err := r2.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
++		t.Fatal(err)
++	}
++	go func() {
++		time.Sleep(20 * time.Millisecond)
++		w2.Write([]byte{'x'})
++	}()
++	if n, err := r2.Read(b[:]); n != 1 || err != nil {
++		t.Fatalf("Read: %d, %v; want 1, nil", n, err)
++	}
++}
++
++// TestPollDescriptorRegisteredTwice registers one non-blocking descriptor
++// with the poller twice, through two os.NewFile calls, while a Read on the
++// first File waits in the poller.
++//
++// On linux, epoll fails the second registration with EEXIST. The second
++// File is not pollable, and the first keeps working, so the Read gets the
++// input written next. On qnx, the second registration takes the
++// descriptor's poller entry over, and the first File is no longer
++// notified. The waiting Read must then return with an error rather than
++// wait for good, and the second File must work.
++func TestPollDescriptorRegisteredTwice(t *testing.T) {
++	rfd, wfd := nonblockingPipe(t)
++	w := os.NewFile(uintptr(wfd), "w")
++	defer w.Close()
++	f1 := os.NewFile(uintptr(rfd), "f1")
++	if err := f1.SetReadDeadline(time.Time{}); err != nil {
++		t.Fatalf("SetReadDeadline on the first File: %v", err)
++	}
++	type result struct {
++		n   int
++		err error
++	}
++	done := make(chan result, 1)
++	go func() {
++		var b [1]byte
++		n, err := f1.Read(b[:])
++		done <- result{n, err}
++	}()
++	waitPollWait(t, "TestPollDescriptorRegisteredTwice")
++	f2 := os.NewFile(uintptr(rfd), "f2")
++	// f1 and f2 share the descriptor, which is closed once below.
++	pollReuseLeaked = append(pollReuseLeaked, f1, f2)
++
++	if runtime.GOOS != "qnx" {
++		select {
++		case r := <-done:
++			t.Fatalf("Read on the first File returned %d, %v after the second registration; want it to wait", r.n, r.err)
++		case <-time.After(100 * time.Millisecond):
++		}
++		w.Write([]byte{'x'})
++		select {
++		case r := <-done:
++			if r.n != 1 || r.err != nil {
++				t.Fatalf("Read on the first File: %d, %v; want 1, nil", r.n, r.err)
++			}
++		case <-time.After(10 * time.Second):
++			t.Fatal("Read on the first File still waits 10s after the write")
++		}
++		f1.Close()
++		return
++	}
++
++	select {
++	case r := <-done:
++		if r.err == nil {
++			t.Fatalf("Read on the first File after the second registration: %d, nil; want an error", r.n)
++		}
++		t.Logf("Read on the first File after the second registration: %v", r.err)
++	case <-time.After(10 * time.Second):
++		t.Fatal("Read on the first File still waits 10s after the second registration")
++	}
++	if err := f2.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
++		t.Fatalf("SetReadDeadline on the second File: %v", err)
++	}
++	go func() {
++		time.Sleep(20 * time.Millisecond)
++		w.Write([]byte{'x'})
++	}()
++	var b [1]byte
++	if n, err := f2.Read(b[:]); n != 1 || err != nil {
++		t.Fatalf("Read on the second File: %d, %v; want 1, nil", n, err)
++	}
++	f2.Close()
++}
++
++// TestPollDescriptorTakeoverWhileArming registers one descriptor again and
++// again with os.NewFile. Meanwhile a goroutine reading the File registered
++// before keeps arming the descriptor's notification with 1ms deadlines. On
++// qnx each registration takes the descriptor's poller entry over. An arm
++// of the displaced File may still be on its way when the newer File arms.
++// It must not leave the newer File's waiting Read without a notification.
++// Each round checks that a Read on the newest File is woken by a write.
++func TestPollDescriptorTakeoverWhileArming(t *testing.T) {
++	if runtime.GOOS != "qnx" {
++		t.Skip("a newer registration of a descriptor takes its poller entry over on qnx only")
++	}
++	rounds := 500
++	if testing.Short() {
++		rounds = 100
++	}
++	rfd, wfd := nonblockingPipe(t)
++	w := os.NewFile(uintptr(wfd), "w")
++	defer w.Close()
++
++	// arm reads f with 1ms deadlines until a Read fails with another
++	// error than a timeout, as it does once f has been displaced.
++	arm := func(f *os.File, done chan<- error) {
++		var b [1]byte
++		for {
++			f.SetReadDeadline(time.Now().Add(time.Millisecond))
++			if _, err := f.Read(b[:]); !errors.Is(err, os.ErrDeadlineExceeded) {
++				done <- err
++				return
++			}
++		}
++	}
++	var armed chan error
++	for i := 0; i < rounds; i++ {
++		f := os.NewFile(uintptr(rfd), "r")
++		pollReuseLeaked = append(pollReuseLeaked, f)
++		if err := f.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
++			t.Fatalf("round %d: SetReadDeadline: %v", i, err)
++		}
++		got := make(chan error, 1)
++		go func() {
++			var b [1]byte
++			n, err := f.Read(b[:])
++			if err == nil && n != 1 {
++				err = errors.New("no byte read")
++			}
++			got <- err
++		}()
++		// The displaced File's reader stops before the write, so that it
++		// cannot take the byte.
++		if armed != nil {
++			if err := <-armed; err == nil {
++				t.Fatalf("round %d: a Read on the displaced File succeeded", i)
++			}
++		}
++		w.Write([]byte{'x'})
++		if err := <-got; err != nil {
++			t.Fatalf("round %d: Read on the newest File: %v", i, err)
++		}
++		armed = make(chan error, 1)
++		go arm(f, armed)
++	}
++	// Displace the last reader too, then close the descriptor once.
++	last := os.NewFile(uintptr(rfd), "r")
++	if err := <-armed; err == nil {
++		t.Fatal("a Read on the displaced File succeeded")
++	}
++	last.Close()
++}
+diff --git a/src/runtime/netpoll_qnx.go b/src/runtime/netpoll_qnx.go
+index 38c955c27e..a698f22c09 100644
+--- a/src/runtime/netpoll_qnx.go
++++ b/src/runtime/netpoll_qnx.go
+@@ -73,12 +73,13 @@ import (
+ // could be changed by a server, so it never holds a pointer. It holds the
+ // mode, the descriptor and the sequence number of the descriptor. netpoll
+ // looks the pollDesc up in netpollFds and ignores values that do not name
+-// an open descriptor. A descriptor has at most one pollDesc, as with
+-// epoll, because its input and output arms are per descriptor and a
+-// second pollDesc would replace them. netpollclose changes the sequence
+-// number, so pulses armed before a close no longer match once the
+-// descriptor number is reused. One such pulse is the one that io-sock
+-// delivers when a socket with an armed notification is closed (2.10).
++// an open descriptor. A descriptor has at most one pollDesc, because its
++// input and output arms are per descriptor and a second pollDesc would
++// replace them. A newer registration of the number takes the entry over
++// (netpollopen). netpollclose changes the sequence number, so pulses armed
++// before a close no longer match once the descriptor number is reused.
++// One such pulse is the one that io-sock delivers when a socket with an
++// armed notification is closed (2.10).
+ //
+ // Waiting. netpoll receives with MsgReceivePulse on a private channel,
+ // with a timeout from TimerTimeout. A signal interrupts the receive with
+@@ -262,13 +263,6 @@ func netpollopen(fd uintptr, pd *pollDesc) int32 {
+ 	if e == nil {
+ 		return _ENOMEM
+ 	}
+-	if e.pd.Load() != 0 {
+-		// The descriptor has a pollDesc already, for example because
+-		// os.NewFile was called twice for it. Refuse, as epoll does.
+-		// The arms of one descriptor are shared, so a second pollDesc
+-		// could disarm those of the first (2.3, 2.9).
+-		return _EEXIST
+-	}
+ 	// Ask whether the server supports I/O notification. POLL arms
+ 	// nothing.
+ 	for {
+@@ -280,22 +274,103 @@ func netpollopen(fd uintptr, pd *pollDesc) int32 {
+ 			return -r
+ 		}
+ 	}
+-	// Claim the entry. The check above only saves the message when the
+-	// descriptor is known to be registered. Two registrations of one
+-	// descriptor that race past it are settled here, and the second
+-	// gets EEXIST too. pd is not yet visible to anyone else.
+-	pd.user = e.seq.Load()
+-	if !e.pd.CompareAndSwap(0, uintptr(unsafe.Pointer(pd))) {
+-		return _EEXIST
++	// Claim the entry. An entry that still has a pollDesc belongs to a
++	// descriptor with this number that was not closed through the
++	// poller. There are two cases:
++	//   - The descriptor was closed behind the poller's back, by
++	//     syscall.Close or by dup2 onto the number, and the number has
++	//     been reused.
++	//   - The descriptor is still open and was registered again, for
++	//     example by os.NewFile called twice for it.
++	// QNX cannot tell the two cases apart, and in the first one the
++	// earlier registration is dead. So the entry is taken over, as
++	// kqueue's EV_ADD does. epoll would drop a closed descriptor by
++	// itself. Refusing the registration with EEXIST, as epoll does for a
++	// descriptor still open, would keep such a number out of the poller
++	// for good. A socket could then not be created on it at all. The
++	// sequence number changes first, so that pulses armed for the
++	// earlier pollDesc no longer match (see netpollPollDesc). netpollarm
++	// also stops arming for the earlier pollDesc, because that arm can
++	// replace the arm of this pollDesc for the same condition (2.3). pd
++	// is not yet visible to anyone else.
++	//
++	// The sequence number and the pollDesc of the entry are two words,
++	// not one. Between the load of the number and the CAS, a close of
++	// the earlier descriptor (netpollclose) can change the number.
++	// Because pollDescs are reused, a pollDesc with the same address can
++	// then be registered again, and the CAS succeeds with a stale number.
++	// The number is therefore checked again after the CAS. While the
++	// entry is still pd's, it is claimed again with the current number.
++	// If the entry is no longer pd's, a newer registration has taken it
++	// over, and pd is the pollDesc that registration displaced.
++	//
++	// The bits of the entry that describe the arms of its descriptor,
++	// readArmed and gone, are cleared before the CAS. If they were
++	// cleared after it, the loser of two registrations racing for the
++	// entry could clear the bits of the winner.
++	self := uintptr(unsafe.Pointer(pd))
++	var displaced uintptr
++	for {
++		old := e.pd.Load()
++		if old != 0 {
++			e.seq.Add(1)
++		}
++		seq := e.seq.Load()
++		pd.user = seq
++		e.readArmed.Store(0)
++		e.gone.Store(0)
++		if !e.pd.CompareAndSwap(old, self) {
++			continue
++		}
++		if old != 0 && old != self {
++			displaced = old
++		}
++		if e.seq.Load() == seq || e.pd.Load() != self {
++			break
++		}
++	}
++	// A goroutine of the displaced pollDesc that is waiting for a pulse
++	// would wait for good, because the pulses carry its sequence number,
++	// which no longer matches. Report its descriptor ready in both modes,
++	// so that it makes its call again. If that call fails with EAGAIN,
++	// the wait that follows arms nothing and fails with ErrNotPollable
++	// (netpollarm). netpollopen runs on the goroutine that opens the
++	// descriptor with no lock held, because poll_runtime_pollOpen has
++	// unlocked pd.lock. netpollarm runs the same way when it reports a
++	// descriptor ready.
++	if displaced != 0 {
++		netpollReadyDisplaced((*pollDesc)(unsafe.Pointer(displaced)), 'r'+'w')
+ 	}
+-	e.readArmed.Store(0)
+-	e.gone.Store(0)
+ 	return 0
+ }
+ 
+-// netpollclose sends no message. The arms the server holds go away with
+-// the close of the descriptor that follows (2.10), and pulses armed
+-// before it carry the old sequence number.
++// netpollReadyDisplaced reports the descriptor of pd ready in mode ('r',
++// 'w' or 'r'+'w') and readies the goroutines that wait for it. pd is a
++// pollDesc whose entry another registration has taken over. It may since
++// have been closed and reused for another descriptor. A goroutine waiting
++// for that descriptor then makes its call again, finds nothing, and waits
++// again.
++func netpollReadyDisplaced(pd *pollDesc, mode int32) {
++	delta := int32(0)
++	var rg, wg *g
++	if mode == 'r' || mode == 'r'+'w' {
++		rg = netpollunblock(pd, 'r', true, &delta)
++	}
++	if mode == 'w' || mode == 'r'+'w' {
++		wg = netpollunblock(pd, 'w', true, &delta)
++	}
++	if rg != nil {
++		netpollgoready(rg, 0)
++	}
++	if wg != nil {
++		netpollgoready(wg, 0)
++	}
++	netpollAdjustWaiters(delta)
++}
++
++// netpollclose sends no message. The arms that the server holds go away
++// with the close of the descriptor that follows (2.10). Pulses armed
++// before the close carry the old sequence number.
+ func netpollclose(fd uintptr) int32 {
+ 	if e := netpollFdLookup(fd); e != nil {
+ 		e.seq.Add(1)
+@@ -317,15 +392,40 @@ func netpollarm(pd *pollDesc, mode int) {
+ 	default:
+ 		throw("runtime: bad mode")
+ 	}
++	// The caller holds the descriptor open, so its entry belongs to pd,
++	// unless a newer registration of the number has taken it over (see
++	// netpollopen). Then no pulse will come for pd, and the arm could
++	// replace the arm of the newer pollDesc. Report a refusal instead
++	// (see below).
++	self := uintptr(unsafe.Pointer(pd))
++	e := netpollFdLookup(pd.fd)
++	if e == nil || e.pd.Load() != self {
++		netpollRefuse(pd, mode)
++		return
++	}
+ 	ev := netpollEvent
+ 	ev.sigev_value = uint64(pd.user)<<netpollSeqShift | uint64(pd.fd)<<netpollModeBits | m
+ 	r := ionotifySyscall(int32(pd.fd), _NOTIFY_ACTION_POLLARM, cond, &ev)
+ 	for r == -_EINTR {
+ 		r = ionotifySyscall(int32(pd.fd), _NOTIFY_ACTION_POLLARM, cond, &ev)
+ 	}
+-	// The caller holds the descriptor open, so its entry belongs to pd.
+-	e := netpollFdLookup(pd.fd)
+-	if r >= 0 && e != nil && e.gone.Load()&uint8(m) != 0 {
++	// The check above and the arm are not one step. A newer registration
++	// may have taken the entry over in between, before or after its arm
++	// of the condition reached the server. If it was before, this arm
++	// may have replaced the arm of the newer pollDesc (2.3). This arm carries
++	// the sequence number of pd, so its pulse would be dropped. Report the
++	// descriptor of the newer pollDesc ready in mode, so that a goroutine
++	// waiting for it makes its call again and arms again. Then refuse the
++	// wait of pd. A newer registration that takes the entry over after
++	// this check arms after it, and reports pd ready itself (netpollopen).
++	if cur := e.pd.Load(); cur != self {
++		if cur != 0 {
++			netpollReadyDisplaced((*pollDesc)(unsafe.Pointer(cur)), int32(mode))
++		}
++		netpollRefuse(pd, mode)
++		return
++	}
++	if r >= 0 && e.gone.Load()&uint8(m) != 0 {
+ 		e.gone.And(^uint8(m))
+ 	}
+ 	if r >= 0 && r&cond == 0 {
+@@ -354,11 +454,7 @@ func netpollarm(pd *pollDesc, mode int) {
+ 		// refuses. poll_runtime_pollWait reports the refusal instead,
+ 		// and the I/O call fails with ErrNotPollable. The next call
+ 		// tries again.
+-		if mode == 'r' {
+-			atomic.Or8(&pd.armerr, 1)
+-		} else {
+-			atomic.Or8(&pd.armerr, 2)
+-		}
++		netpollRefuse(pd, mode)
+ 		return
+ 	}
+ 	// The condition is met and nothing was armed, or the server has
+@@ -370,6 +466,16 @@ func netpollarm(pd *pollDesc, mode int) {
+ 	netpollAdjustWaiters(delta)
+ }
+ 
++// netpollRefuse makes poll_runtime_pollWait report that pd's wait in mode
++// cannot be notified (ErrNotPollable) instead of waiting.
++func netpollRefuse(pd *pollDesc, mode int) {
++	if mode == 'r' {
++		atomic.Or8(&pd.armerr, 1)
++	} else {
++		atomic.Or8(&pd.armerr, 2)
++	}
++}
++
+ // ionotifySyscall is ionotify made as a system call, like the calls of
+ // package syscall. The P is released for the time of the message, and
+ // sysmon may hand it to another M if the call lasts. syscallEnter records

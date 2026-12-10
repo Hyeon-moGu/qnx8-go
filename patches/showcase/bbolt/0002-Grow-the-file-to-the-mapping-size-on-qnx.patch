@@ -3,19 +3,20 @@ From: qnx8go <qnx8go@invalid>
 Date: Mon, 30 Nov 2026 14:42:40 +0900
 Subject: [PATCH 2/3] Grow the file to the mapping size on qnx
 
-QNX OS 8.0 refuses a mapping that reaches past the end of the file:
+QNX OS 8.0 refuses a mapping that reaches past the end of the file.
 mmap fails with ENXIO as soon as the length goes beyond the page that
-holds the last byte, where Linux maps it and only access beyond the end
-faults. bbolt maps more than the file holds (32 KB for a new database of
-16 KB, then the next mmap size), so Open failed on qnx with "no such
-device or address". Grow the file to the size of the mapping before
-mapping it, as bolt_windows.go does, and treat qnx like windows where
-db.go accounts for that growth against MaxSize. A read-only database is
-mapped up to its end instead.
+holds the last byte. Linux maps such a range, and only an access beyond
+the end faults. bbolt maps more than the file holds. A new database of
+16 KB gets a mapping of 32 KB, and later mappings take the next mmap
+size. Without this change, Open fails on qnx with "no such device or
+address". Grow the file to the size of the mapping before mapping it,
+as bolt_windows.go does. db.go then treats qnx like windows and accounts
+for that growth against MaxSize. A read-only database is mapped up to
+its end instead.
 
-The QNX behaviour is shown by qnx/tests/facts/mmapfile.c of the qnx8go
-repository, step 8 (evidence/x86_64/facts/mmapfile.txt); built for
-qnx/amd64, qnx/arm64, linux, darwin, freebsd and windows.
+The QNX behaviour is shown by step 8 of qnx/tests/facts/mmapfile.c in
+the qnx8go repository (evidence/x86_64/facts/mmapfile.txt). The change
+was built for qnx/amd64, qnx/arm64, linux, darwin, freebsd and windows.
 
 diff --git a/bolt_unix.go b/bolt_unix.go
 index 9e74808..9cae23a 100644

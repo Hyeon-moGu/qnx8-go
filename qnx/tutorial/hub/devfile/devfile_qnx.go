@@ -10,14 +10,14 @@
 //	cat /dev/hub/sensors           every reading, one line each
 //	cat /dev/hub/temp              the value of one sensor
 //	echo 21.5 > /dev/hub/setpoint  sets the value of a sensor, creating it
-//	echo out=3 > /dev/hub/sensors  sets (and creates) sensors, NAME=VALUE lines
+//	echo out=3 > /dev/hub/sensors  sets or creates sensors from NAME=VALUE lines
 //	rm /dev/hub/out                removes a sensor
 //	ls -l /dev/hub                 the sensors, with the time of their last update
 //
-// /dev/hub is one directory served by one resmgr.Server on one channel:
-// its entries are the sensors of the hub at the moment a program lists or
-// opens them, so a sensor's file appears when the sensor is created, by
-// whichever interface, and disappears when it is removed. Two goroutines
+// /dev/hub is one directory served by one resmgr.Server on one channel.
+// Its entries are the sensors of the hub at the moment a program lists or
+// opens them. So the file of a sensor appears when the sensor is created
+// through any interface, and disappears when it is removed. Two goroutines
 // receive on the channel, like the threads of a C server's pool.
 //
 // Registering a path needs root. The path disappears when the process
@@ -41,19 +41,19 @@ import (
 )
 
 // ListName is the name of the file that lists all sensors. A sensor of
-// that name gets no file of its own.
+// that name gets no file.
 const ListName = "sensors"
 
 // receivers is the number of goroutines that receive on the channel.
 const receivers = 2
 
 // Serve registers dir as a directory of the sensors in s and serves it
-// until ctx is cancelled; then it removes it and returns.
+// until ctx is cancelled. Then it removes the directory and returns.
 //
-// The process may open these paths itself (with package os, for example)
-// with a toolchain whose network poller does not hold its P while it asks
-// the server about I/O notification; its clients are normally other
-// processes.
+// The process may open these paths itself, with package os for example.
+// That needs a toolchain whose network poller does not hold its P while
+// it asks the server about I/O notification. The clients of the server
+// are normally other processes.
 func Serve(ctx context.Context, dir string, s hub.Sensors) (err error) {
 	srv, err := resmgr.Register(dir, dirHandler{s}, nil)
 	if err != nil {
@@ -80,15 +80,15 @@ func Serve(ctx context.Context, dir string, s hub.Sensors) (err error) {
 	return err
 }
 
-// dirHandler serves /dev/hub itself: a resmgr.DirHandler whose entries
-// are the sensors, and which creates and removes them.
+// dirHandler serves /dev/hub itself. It is a resmgr.DirHandler whose
+// entries are the sensors, and it creates and removes them.
 type dirHandler struct{ s hub.Sensors }
 
 func (d dirHandler) Stat(ctx context.Context) (resmgr.Info, error) {
 	return resmgr.Info{Mode: os.ModeDir | 0755, ModTime: time.Now()}, nil
 }
 
-// Open is called when a program opens the directory to list it; the
+// Open is called when a program opens the directory to list it. The
 // Server lists it with ReadDir, so no File is needed.
 func (d dirHandler) Open(ctx context.Context, req *resmgr.OpenRequest) (resmgr.File, error) {
 	return nil, nil
@@ -118,9 +118,9 @@ func (d dirHandler) ReadDir(ctx context.Context) ([]resmgr.DirEntry, error) {
 	return ents, nil
 }
 
-// Create is called for an open with O_CREAT of a name that is not there,
-// as "echo 3 > /dev/hub/new" makes: the sensor is created by the write
-// that follows.
+// Create is called for an open with O_CREAT of a name that is not there.
+// The command "echo 3 > /dev/hub/new" makes such an open. The sensor is
+// created by the write that follows.
 func (d dirHandler) Create(ctx context.Context, name string, perm os.FileMode) (resmgr.Handler, error) {
 	if !hub.ValidName(name) || name == ListName {
 		return nil, syscall.EINVAL
@@ -139,7 +139,8 @@ func (d dirHandler) Remove(ctx context.Context, name string) error {
 	return nil
 }
 
-// sensorHandler serves /dev/hub/NAME: the value as text, one line.
+// sensorHandler serves /dev/hub/NAME, which holds the value as one line
+// of text.
 type sensorHandler struct {
 	s    hub.Sensors
 	name string
@@ -167,7 +168,7 @@ func (h sensorHandler) Stat(ctx context.Context) (resmgr.Info, error) {
 	return resmgr.Info{Mode: 0644, Size: int64(len(format(r.Value)) + 1), ModTime: r.Time}, nil
 }
 
-// set handles a write: the text is a number.
+// set handles a write, whose text is a number.
 func (h sensorHandler) set(line string) error {
 	v, err := strconv.ParseFloat(line, 64)
 	if err != nil {
@@ -179,7 +180,7 @@ func (h sensorHandler) set(line string) error {
 	return nil
 }
 
-// listHandler serves /dev/hub/sensors: one line per sensor.
+// listHandler serves /dev/hub/sensors, which has one line per sensor.
 type listHandler struct{ s hub.Sensors }
 
 func (h listHandler) Open(ctx context.Context, req *resmgr.OpenRequest) (resmgr.File, error) {
@@ -203,7 +204,7 @@ func (h listHandler) text() []byte {
 	return b.Bytes()
 }
 
-// set handles a write: the text is NAME=VALUE.
+// set handles a write, whose text is NAME=VALUE.
 func (h listHandler) set(line string) error {
 	name, value, ok := strings.Cut(line, "=")
 	if !ok {
@@ -219,12 +220,13 @@ func (h listHandler) set(line string) error {
 	return nil
 }
 
-// format prints a value the way the other interfaces do: the shortest
-// text that reads back as the same number (21.5, not 21.500000).
+// format prints a value the way the other interfaces do. It prints the
+// shortest text that reads back as the same number, so 21.5 and not
+// 21.500000.
 func format(v float64) string { return strconv.FormatFloat(v, 'g', -1, 64) }
 
 // file is one open of a sensor file or of the list. resmgr calls its
-// methods one at a time, so it needs no lock of its own.
+// methods one at a time, so it needs no lock.
 type file struct {
 	data []byte                  // what reads return, fixed at open
 	set  func(line string) error // what a written line does
@@ -237,9 +239,10 @@ func (f *file) Read(ctx context.Context, p []byte, off int64) (int, error) {
 	return copy(p, f.data[off:]), nil
 }
 
-// Write takes whole lines: every write(2) is one or more lines (echo and
-// printf write a line at once). A line that is not understood fails the
-// write with EINVAL, so "echo high > /dev/hub/temp" reports an error.
+// Write takes whole lines. Every write(2) is one or more lines, because
+// echo and printf write a line in one call. A line that is not understood
+// fails the write with EINVAL, so "echo high > /dev/hub/temp" reports an
+// error.
 func (f *file) Write(ctx context.Context, p []byte, off int64) (int, error) {
 	for line := range strings.Lines(string(p)) {
 		if line = strings.TrimSpace(line); line == "" {

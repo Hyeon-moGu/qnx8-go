@@ -38,13 +38,18 @@ const (
 )
 
 // TestDirStress serves a directory tree with four receiving goroutines to
-// client processes that read, write, list, create and remove entries for
-// the duration -stress, while the server adds and removes entries of its
-// own and every process gets SIGURG, the Go runtime's preemption signal,
-// as fast as one goroutine can send it. It checks that every read returns
-// a whole version of the file, every write arrives whole, every listing
-// holds each permanent entry once and nothing else twice, every client
-// ends in time, and every open is closed.
+// client processes for the duration -stress. The clients read and write
+// files, list directories, and create and remove entries. Meanwhile the
+// server adds and removes entries itself. Every process gets SIGURG, the
+// Go runtime's preemption signal, as fast as one goroutine can send it.
+// The test checks these rules:
+//
+//   - Every read returns a whole version of the file.
+//   - Every write arrives whole.
+//   - Every listing holds each permanent entry once and nothing else
+//     twice.
+//   - Every client ends in time.
+//   - Every open is closed.
 func TestDirStress(t *testing.T) {
 	tr := newMemTree()
 	var badWrites, goodWrites atomic.Int64
@@ -68,8 +73,8 @@ func TestDirStress(t *testing.T) {
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
 	var bg sync.WaitGroup
-	// The server's own changes: a new entry every 2 ms, the one from ten
-	// before removed.
+	// The server adds a new entry every 2 ms and removes the one it added
+	// ten entries before.
 	var made atomic.Int64
 	bg.Go(func() {
 		for n := 0; ctx.Err() == nil; n++ {
@@ -200,8 +205,8 @@ func (c *stressCounts) add(d stressCounts) {
 }
 
 // stressClient is a client process of TestDirStress. arg is
-// "DIR|ID|DURATION". It prints the first errors it meets and, last, its
-// counts; it exits 1 if anything was wrong.
+// "DIR|ID|DURATION". It prints the first errors it meets and then its
+// counts. It exits 1 if anything was wrong.
 func stressClient(arg string) int {
 	parts := strings.Split(arg, "|")
 	dir := parts[0]
@@ -302,7 +307,7 @@ func stressClient(arg string) int {
 				report("close", err)
 			}
 			c.writes++
-		case op < 8: // list, all at once or a few names per read
+		case op < 8: // list, all in one read or a few names per read
 			where, perm := dir, rootPerm
 			if rnd.IntN(2) == 0 {
 				where, perm = dir+"/d", subPerm
@@ -332,7 +337,7 @@ func stressClient(arg string) int {
 			}
 			f.Close()
 			checkList(where, names, perm)
-		default: // create an entry of its own, check it, remove it
+		default: // create an entry for this client, check it and remove it
 			name := fmt.Sprintf("c%s-%d", id, creates)
 			creates++
 			p := dir + "/" + name

@@ -1,0 +1,638 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Mon, 7 Dec 2026 00:00:00 +0000
+Subject: [PATCH 17/22] all: enable cgo on qnx
+
+Enable cgo for qnx/amd64 and qnx/arm64, with -buildmode=exe. A program
+that uses cgo is built on a machine with the QNX SDP, for example
+
+	CGO_ENABLED=1 CC=ntox86_64-gcc GOOS=qnx GOARCH=amd64 go build
+
+and is linked by the GCC driver of the SDP against the C library of the
+target. Nothing is set at make.bash time. A cross build that does not
+ask for cgo is pure Go, as before, and needs no SDP.
+
+Linking
+
+cgo programs are always linked externally (MustLinkExternal). On QNX the
+start file crt1.o runs the C constructors of the executable and
+registers its exit functions, so a program with C code is linked by the
+C toolchain. The pure Go entry _rt0_*_qnx is then not used, and cmd/dist
+does not register cgo tests with internal linking.
+
+The host link gets -z noexecstack. The x86_64 start files of the SDP
+have no .note.GNU-stack section, so ld would otherwise warn on every
+link and mark the stack executable. The socket functions are in
+libsocket. Package syscall gives -lsocket to the C linker with
+--as-needed, so that a program that makes no socket call does not load
+the library.
+
+The runtime's slot for g stays a local-exec TLS variable resolved by the
+C linker, next to the thread-local variables of the C code.
+
+Threads
+
+x_cgo_getstackbound reads the bounds of the calling thread's stack from
+its thread-local storage structure, because QNX has no
+pthread_getattr_np. The bounds are exact for the main thread, for stacks
+that the C library allocates and for caller-supplied stacks
+(qnx/tests/facts/cgo-stack.c of qnx8-go). Threads that the runtime
+creates for a cgo program have the default stack of the C library, 256
+KB on QNX 8.0.
+
+A CPU-time timer on QNX counts the CPU time of the thread that created
+it, and a thread can hold only one. The profiling timer of an extra M is
+therefore deleted when the C thread gives the M back, and the next
+thread to take the M creates a new one. An M that the runtime created
+keeps its timer as before.
+
+The QNX C library does not block signals while a thread exits, and after
+the destructors of the thread-specific data have run, the thread pointer
+no longer leads to the TLS block of the thread. The destructor that
+gives back the M of a C thread therefore leaves every signal blocked for
+the rest of the thread's exit, as glibc and musl do for every thread. A
+C thread that never calls Go has no such destructor. A program creates
+such a thread with the signals that Go handles blocked, as for any
+thread that must not run handlers.
+
+Signals and C code
+
+QNX has no SA_RESTART. A blocking C call made from a cgo program returns
+EINTR when one of the runtime's signals arrives on its thread, and the C
+code restarts it, as the Go wrappers do for their own calls.
+
+net
+
+getaddrinfo, getnameinfo and the resolver are in libsocket. There is no
+libresolv. getnameinfo takes socklen_t lengths, and sockaddr has a
+length field. res_ninit returns 0 but can leave errno set, so its result
+says whether it failed. That check is in a file shared with the other
+systems that call res_ninit, and it holds for them too. The Go resolver
+remains the default of a cgo build.
+
+os/user
+
+uid_t and gid_t are signed 32-bit types on QNX. IDs are formatted as the
+unsigned numbers they are written as. getgrouplist leaves the count at
+the size of the buffer when the groups do not fit, so on qnx the retry
+doubles the buffer until they do.
+
+Tests
+
+cmd/cgo/internal/test builds the C thread tests on qnx.
+runtime/testdata/testprogcgo builds for qnx. <signal.h> has no
+SA_RESTART, so eintr.go defines it as 0 where the header does not. The C
+library has no getcontext, makecontext or swapcontext, so stackswitch.go
+and stackswitch.c are left out of the qnx build, as for openbsd.
+
+diff --git a/src/cmd/cgo/internal/test/cthread_unix.c b/src/cmd/cgo/internal/test/cthread_unix.c
+index 1901c6437f..c5911a03c6 100644
+--- a/src/cmd/cgo/internal/test/cthread_unix.c
++++ b/src/cmd/cgo/internal/test/cthread_unix.c
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris
++//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris
+ 
+ #include <pthread.h>
+ #include "_cgo_export.h"
+diff --git a/src/cmd/dist/build.go b/src/cmd/dist/build.go
+index 9d0732985d..1f016f8b39 100644
+--- a/src/cmd/dist/build.go
++++ b/src/cmd/dist/build.go
+@@ -655,6 +655,12 @@ func mustLinkExternal(goos, goarch string, cgoEnabled bool) bool {
+ 			// set up by the dynamic linker, so internal cgo linking
+ 			// doesn't work. Test case is "go test runtime/cgo".
+ 			return true
++		case "qnx":
++			// On QNX the C start-up file crt1.o runs the C
++			// constructors of the executable and registers its exit
++			// functions. The dynamic loader does not, so a program
++			// with C code must be linked by the C toolchain.
++			return true
+ 		}
+ 	}
+ 
+@@ -1829,8 +1835,8 @@ var cgoEnabled = map[string]bool{
+ 	"plan9/386":       false,
+ 	"plan9/amd64":     false,
+ 	"plan9/arm":       false,
+-	"qnx/amd64":       false,
+-	"qnx/arm64":       false,
++	"qnx/amd64":       true,
++	"qnx/arm64":       true,
+ 	"solaris/amd64":   true,
+ 	"windows/386":     true,
+ 	"windows/amd64":   true,
+diff --git a/src/cmd/dist/test.go b/src/cmd/dist/test.go
+index 68df31d429..321eeb88c4 100644
+--- a/src/cmd/dist/test.go
++++ b/src/cmd/dist/test.go
+@@ -1252,6 +1252,10 @@ func (t *tester) internalLink() bool {
+ 		// linkmode=internal isn't supported.
+ 		return false
+ 	}
++	if goos == "qnx" {
++		// cgo programs must be linked externally on qnx.
++		return false
++	}
+ 	if t.msan || t.asan {
+ 		// linkmode=internal isn't supported by msan or asan.
+ 		return false
+diff --git a/src/cmd/link/internal/ld/lib.go b/src/cmd/link/internal/ld/lib.go
+index cb88f49686..5cf70e0c6d 100644
+--- a/src/cmd/link/internal/ld/lib.go
++++ b/src/cmd/link/internal/ld/lib.go
+@@ -1522,6 +1522,13 @@ func (ctxt *Link) hostlink() {
+ 			// See issue #59615.
+ 			argv = append(argv, "-Wl,--no-execute-only")
+ 		}
++	case objabi.Hqnx:
++		// The SDP's x86_64 crtn.o has no .note.GNU-stack section, but
++		// Go's objects have one. So ld warns on every link with Go's
++		// objects and marks PT_GNU_STACK executable. QNX takes the
++		// stack's protection from a QNX stack note, which ld also sets
++		// from -z. Say explicitly that the stack is not executable.
++		argv = append(argv, "-Wl,-z,noexecstack")
+ 	case objabi.Hwindows:
+ 		isMSVC = ctxt.isMSVC()
+ 		isLLD = ctxt.isLLD()
+diff --git a/src/internal/platform/supported.go b/src/internal/platform/supported.go
+index 321733a403..936f0a6278 100644
+--- a/src/internal/platform/supported.go
++++ b/src/internal/platform/supported.go
+@@ -121,6 +121,12 @@ func MustLinkExternal(goos, goarch string, withCgo bool) bool {
+ 			// set up by the dynamic linker, so internal cgo linking
+ 			// doesn't work. Test case is "go test runtime/cgo".
+ 			return true
++		case "qnx":
++			// On QNX the C start-up file crt1.o runs the C
++			// constructors of the executable and registers its exit
++			// functions. The dynamic loader does not, so a program
++			// with C code must be linked by the C toolchain.
++			return true
+ 		}
+ 	}
+ 
+diff --git a/src/internal/platform/zosarch.go b/src/internal/platform/zosarch.go
+index 56084ad6a7..24461648e3 100644
+--- a/src/internal/platform/zosarch.go
++++ b/src/internal/platform/zosarch.go
+@@ -106,8 +106,8 @@ var distInfo = map[OSArch]osArchInfo{
+ 	{"plan9", "386"}:       {},
+ 	{"plan9", "amd64"}:     {},
+ 	{"plan9", "arm"}:       {},
+-	{"qnx", "amd64"}:       {},
+-	{"qnx", "arm64"}:       {},
++	{"qnx", "amd64"}:       {CgoSupported: true},
++	{"qnx", "arm64"}:       {CgoSupported: true},
+ 	{"solaris", "amd64"}:   {CgoSupported: true},
+ 	{"wasip1", "wasm"}:     {},
+ 	{"windows", "386"}:     {CgoSupported: true, FirstClass: true},
+diff --git a/src/net/cgo_qnx.go b/src/net/cgo_qnx.go
+new file mode 100644
+index 0000000000..001c59924c
+--- /dev/null
++++ b/src/net/cgo_qnx.go
+@@ -0,0 +1,19 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++//go:build cgo && !netgo
++
++package net
++
++// On QNX getaddrinfo, getnameinfo and the resolver functions are in
++// libsocket, not in libc. There is no libresolv. The flags are FreeBSD's,
++// because QNX's <netdb.h> defines AI_MASK as FreeBSD does.
++
++/*
++#cgo LDFLAGS: -lsocket
++#include <netdb.h>
++*/
++import "C"
++
++const cgoAddrInfoFlags = (C.AI_CANONNAME | C.AI_V4MAPPED | C.AI_ALL) & C.AI_MASK
+diff --git a/src/net/cgo_resnew.go b/src/net/cgo_resnew.go
+index 3f21c5c4c4..8dcc18ffe4 100644
+--- a/src/net/cgo_resnew.go
++++ b/src/net/cgo_resnew.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build cgo && !netgo && ((linux && !android) || netbsd || solaris)
++//go:build cgo && !netgo && ((linux && !android) || netbsd || qnx || solaris)
+ 
+ package net
+ 
+diff --git a/src/net/cgo_sockold.go b/src/net/cgo_sockold.go
+index d0a99e073d..12000d93db 100644
+--- a/src/net/cgo_sockold.go
++++ b/src/net/cgo_sockold.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build cgo && !netgo && (aix || dragonfly || freebsd || netbsd || openbsd)
++//go:build cgo && !netgo && (aix || dragonfly || freebsd || netbsd || openbsd || qnx)
+ 
+ package net
+ 
+diff --git a/src/net/cgo_unix_cgo_resn.go b/src/net/cgo_unix_cgo_resn.go
+index 4fc747b5a3..e7eef1fd3b 100644
+--- a/src/net/cgo_unix_cgo_resn.go
++++ b/src/net/cgo_unix_cgo_resn.go
+@@ -18,14 +18,28 @@ package net
+ #include <arpa/nameser.h>
+ #include <resolv.h>
+ 
+-#cgo !aix,!dragonfly,!freebsd LDFLAGS: -lresolv
++#cgo !aix,!dragonfly,!freebsd,!qnx LDFLAGS: -lresolv
+ */
+ import "C"
+ 
++import (
++	"errors"
++	"strconv"
++)
++
+ type _C_struct___res_state = C.struct___res_state
+ 
+ func _C_res_ninit(state *_C_struct___res_state) error {
+-	_, err := C.res_ninit(state)
++	// Only the result tells whether res_ninit failed, because it may
++	// leave errno set when it succeeds. QNX leaves ESRCH when no local
++	// domain is configured.
++	r, err := C.res_ninit(state)
++	if r == 0 {
++		return nil
++	}
++	if err == nil {
++		err = errors.New("res_ninit returned " + strconv.Itoa(int(r)))
++	}
+ 	return err
+ }
+ 
+diff --git a/src/os/user/cgo_listgroups_unix.go b/src/os/user/cgo_listgroups_unix.go
+index bbf1886b3c..0dc531da9a 100644
+--- a/src/os/user/cgo_listgroups_unix.go
++++ b/src/os/user/cgo_listgroups_unix.go
+@@ -8,6 +8,7 @@ package user
+ 
+ import (
+ 	"fmt"
++	"runtime"
+ 	"strconv"
+ 	"unsafe"
+ )
+@@ -29,6 +30,7 @@ func listGroups(u *User) ([]string, error) {
+ 	if rv == -1 {
+ 		// Mac is the only Unix that does not set n properly when rv == -1, so
+ 		// we need to use different logic for Mac vs. the other OS's.
++		// QNX does not set n either (see groupRetryQNX).
+ 		if err := groupRetry(u.Username, nameC, userGID, &gidsC, &n); err != nil {
+ 			return nil, err
+ 		}
+@@ -36,7 +38,7 @@ func listGroups(u *User) ([]string, error) {
+ 	gidsC = gidsC[:n]
+ 	gids := make([]string, 0, n)
+ 	for _, g := range gidsC[:n] {
+-		gids = append(gids, strconv.Itoa(int(g)))
++		gids = append(gids, strconv.Itoa(int(unsignedID(g))))
+ 	}
+ 	return gids, nil
+ }
+@@ -44,6 +46,9 @@ func listGroups(u *User) ([]string, error) {
+ // groupRetry retries getGroupList with much larger size for n. The result is
+ // stored in gids.
+ func groupRetry(username string, name []byte, userGID _C_gid_t, gids *[]_C_gid_t, n *_C_int) error {
++	if runtime.GOOS == "qnx" {
++		return groupRetryQNX(username, name, userGID, gids, n)
++	}
+ 	// More than initial buffer, but now n contains the correct size.
+ 	if *n > maxGroups {
+ 		return fmt.Errorf("user: %q is a member of more than %d groups", username, maxGroups)
+@@ -55,3 +60,33 @@ func groupRetry(username string, name []byte, userGID _C_gid_t, gids *[]_C_gid_t
+ 	}
+ 	return nil
+ }
++
++// groupRetryQNX is groupRetry for QNX. When the groups do not fit, QNX's
++// getgrouplist leaves n at the size of the buffer instead of setting it to
++// the number of groups. While a failed call leaves n there, the buffer is
++// doubled. A larger n is the size to use, and a smaller one is a failure.
++func groupRetryQNX(username string, name []byte, userGID _C_gid_t, gids *[]_C_gid_t, n *_C_int) error {
++	for {
++		size := *n
++		switch {
++		case int(size) > len(*gids):
++			if size > maxGroups {
++				return fmt.Errorf("user: %q is a member of more than %d groups", username, maxGroups)
++			}
++		case int(size) == len(*gids):
++			// n says nothing about the cause of the failure. It may be
++			// too many groups for the buffer, or another error.
++			size *= 2
++			if size > maxGroups {
++				return fmt.Errorf("user: list groups for %s failed: a member of more than %d groups, or another error", username, maxGroups)
++			}
++		default:
++			return fmt.Errorf("user: list groups for %s failed", username)
++		}
++		*gids = make([]_C_gid_t, size)
++		*n = size
++		if getGroupList((*_C_char)(unsafe.Pointer(&name[0])), userGID, &(*gids)[0], n) != -1 {
++			return nil
++		}
++	}
++}
+diff --git a/src/os/user/cgo_lookup_unix.go b/src/os/user/cgo_lookup_unix.go
+index 1c9a289672..3d364344df 100644
+--- a/src/os/user/cgo_lookup_unix.go
++++ b/src/os/user/cgo_lookup_unix.go
+@@ -69,8 +69,8 @@ func lookupUnixUid(uid int) (*User, error) {
+ 
+ func buildUser(pwd *_C_struct_passwd) *User {
+ 	u := &User{
+-		Uid:      strconv.FormatUint(uint64(_C_pw_uid(pwd)), 10),
+-		Gid:      strconv.FormatUint(uint64(_C_pw_gid(pwd)), 10),
++		Uid:      strconv.FormatUint(uint64(unsignedID(_C_pw_uid(pwd))), 10),
++		Gid:      strconv.FormatUint(uint64(unsignedID(_C_pw_gid(pwd))), 10),
+ 		Username: _C_GoString(_C_pw_name(pwd)),
+ 		Name:     _C_GoString(_C_pw_gecos(pwd)),
+ 		HomeDir:  _C_GoString(_C_pw_dir(pwd)),
+@@ -134,12 +134,20 @@ func lookupUnixGid(gid int) (*Group, error) {
+ 
+ func buildGroup(grp *_C_struct_group) *Group {
+ 	g := &Group{
+-		Gid:  strconv.Itoa(int(_C_gr_gid(grp))),
++		Gid:  strconv.Itoa(int(unsignedID(_C_gr_gid(grp)))),
+ 		Name: _C_GoString(_C_gr_name(grp)),
+ 	}
+ 	return g
+ }
+ 
++// unsignedID returns a uid_t or gid_t as the unsigned 32-bit number that
++// IDs are written as. Both types are 32 bits wide, but signed on some
++// systems (QNX), where converting an ID such as 4294967294 straight to a
++// wider type would extend its sign.
++func unsignedID[T ~int32 | ~uint32](id T) uint32 {
++	return uint32(id)
++}
++
+ type bufferKind _C_int
+ 
+ var (
+@@ -194,7 +202,9 @@ func isSizeReasonable(sz int64) bool {
+ // Because we can't use cgo in tests:
+ func structPasswdForNegativeTest() _C_struct_passwd {
+ 	sp := _C_struct_passwd{}
+-	*_C_pw_uidp(&sp) = 1<<32 - 2
+-	*_C_pw_gidp(&sp) = 1<<32 - 3
++	// The bit patterns of 1<<32 - 2 and 1<<32 - 3, also where uid_t
++	// and gid_t are signed (QNX).
++	*_C_pw_uidp(&sp) = ^_C_uid_t(1)
++	*_C_pw_gidp(&sp) = ^_C_gid_t(2)
+ 	return sp
+ }
+diff --git a/src/runtime/cgo/gcc_libinit_unix.c b/src/runtime/cgo/gcc_libinit_unix.c
+index 8024fa8dc2..44bf1487c5 100644
+--- a/src/runtime/cgo/gcc_libinit_unix.c
++++ b/src/runtime/cgo/gcc_libinit_unix.c
+@@ -14,6 +14,9 @@
+ #include <pthread.h>
+ #include <stdio.h>
+ #include <stdlib.h>
++#if defined(__QNX__)
++#include <signal.h>
++#endif
+ #include "libcgo.h"
+ #include "libcgo_unix.h"
+ 
+@@ -175,6 +178,21 @@ pthread_key_destructor(void* g) {
+ 		// before this destructor invoked.
+ 		x_crosscall2_ptr(NULL, g, 0, 0);
+ 	}
++#if defined(__QNX__)
++	// The thread is exiting and will not run Go code again, but dropm
++	// restored its signal mask. The QNX C library does not block
++	// signals while a thread exits. After the key destructors, the
++	// thread pointer no longer leads to the thread's TLS. A signal
++	// that arrived then would run the Go handler, which loads g from
++	// TLS. Block every signal for the rest of the exit, as glibc and
++	// musl do.
++	{
++		sigset_t all;
++
++		sigfillset(&all);
++		pthread_sigmask(SIG_SETMASK, &all, NULL);
++	}
++#endif
+ }
+ 
+ void
+diff --git a/src/runtime/cgo/pthread_unix.c b/src/runtime/cgo/pthread_unix.c
+index d38045fdaa..7368c3e513 100644
+--- a/src/runtime/cgo/pthread_unix.c
++++ b/src/runtime/cgo/pthread_unix.c
+@@ -15,6 +15,10 @@
+ #include "libcgo.h"
+ #include "libcgo_unix.h"
+ 
++#if defined(__QNX__)
++#include <sys/storage.h> // __tls
++#endif
++
+ void
+ _cgo_sys_thread_start(ThreadStart *ts)
+ {
+@@ -48,6 +52,13 @@ _cgo_sys_thread_start(ThreadStart *ts)
+ 	}
+ #endif
+ 
++#if defined(__QNX__)
++	// The C library keeps the thread's local storage at the top of the
++	// stack it allocates (qnx/tests/facts/cgo-stack.c). Leave a page out
++	// of the size, as newosproc does.
++	size -= 4096;
++#endif
++
+ 	// Leave stacklo=0 and set stackhi=size; mstart will do the rest.
+ 	ts->g->stackhi = size;
+ 	err = _cgo_try_pthread_create(&p, &attr, threadentry, ts);
+@@ -98,6 +109,21 @@ x_cgo_getstackbound(uintptr bounds[2])
+ #elif defined(__illumos__)
+ 	pthread_attr_get_np(pthread_self(), &attr);
+ 	pthread_attr_getstack(&attr, &addr, &size); // low address
++#elif defined(__QNX__)
++	// QNX has no pthread_getattr_np, but the calling thread's
++	// thread-local storage structure records its stack. That is
++	// struct _thread_local_storage, declared in <sys/storage.h> of the
++	// QNX SDP and returned by __tls(). Only two of its fields are read.
++	// __stackaddr is the low end, and __stacksize is the size above it.
++	// [__stackaddr, __stackaddr+__stacksize) is the usable part, above
++	// the guard page if there is one. This holds for the main thread,
++	// for stacks the C library allocates and for stacks given with
++	// pthread_attr_setstack. The structure belongs to the C library and
++	// is not a POSIX interface. The qnx8-go reproducer
++	// qnx/tests/facts/cgo-stack.c checks these two fields, and the
++	// bounds they give, on the target.
++	addr = __tls()->__stackaddr;
++	size = __tls()->__stacksize;
+ #else
+ 	// We don't know how to get the current stacks, leave it as
+ 	// 0 and the caller will use an estimate based on the current
+diff --git a/src/runtime/crash_cgo_test.go b/src/runtime/crash_cgo_test.go
+index d4b7421ac0..fa611402c9 100644
+--- a/src/runtime/crash_cgo_test.go
++++ b/src/runtime/crash_cgo_test.go
+@@ -1001,7 +1001,7 @@ func TestEnsureBindM(t *testing.T) {
+ func TestStackSwitchCallback(t *testing.T) {
+ 	t.Parallel()
+ 	switch runtime.GOOS {
+-	case "windows", "plan9", "android", "ios", "openbsd": // no getcontext
++	case "windows", "plan9", "android", "ios", "openbsd", "qnx": // no getcontext
+ 		t.Skipf("skipping test on %s", runtime.GOOS)
+ 	}
+ 	if asan.Enabled {
+diff --git a/src/runtime/os_qnx.go b/src/runtime/os_qnx.go
+index aa7b9d2b8c..ea5d692ee9 100644
+--- a/src/runtime/os_qnx.go
++++ b/src/runtime/os_qnx.go
+@@ -329,6 +329,9 @@ func minit() {
+ //go:nosplit
+ func unminit() {
+ 	unminitSignals()
++	if mp := getg().m; mp.isextra {
++		dropProfTimer(mp)
++	}
+ 	getg().m.procid = 0
+ }
+ 
+@@ -451,7 +454,12 @@ func (c *sigctxt) fixsigcode(sig uint32) {
+ // That is typically an idle M sleeping in sem_wait, so the samples would
+ // show idle stacks. Like Linux, each M therefore has a separate timer on
+ // a CPU-time clock (CLOCK_THREAD_CPUTIME_ID) with SIGEV_SIGNAL_THREAD.
+-// QNX delivers the signal of such a timer to the thread that created it.
++// Such a timer counts the CPU time of the thread that created it, and QNX
++// delivers its signal to the thread that last armed it with
++// timer_settime. An M creates and arms its timer on its own thread, so
++// both are that thread. A thread can hold only one CPU-time timer. A
++// second timer_create fails with EAGAIN. A timer outlives the thread that
++// created it, but arming it then fails with EINVAL.
+ 
+ // setProcessCPUProfiler only installs or removes the Go SIGPROF handler.
+ // The generic code's setitimer(ITIMER_PROF) fails harmlessly on QNX.
+@@ -462,6 +470,7 @@ func setProcessCPUProfiler(hz int32) {
+ // setThreadCPUProfiler starts or stops SIGPROF delivery to the calling
+ // thread at hz per second of its CPU time. The scheduler calls it on each
+ // M when the M starts running goroutines with a new profiling rate.
++// cgocallbackg calls it on an extra M when a C thread calls into Go.
+ func setThreadCPUProfiler(hz int32) {
+ 	setThreadCPUProfilerHz(hz)
+ 	mp := getg().m
+@@ -473,7 +482,13 @@ func setThreadCPUProfiler(hz int32) {
+ 		sev.sigev_notify = _SIGEV_SIGNAL_THREAD
+ 		sev.sigev_signo = _SIGPROF
+ 		if ret := timer_create(_CLOCK_THREAD_CPUTIME_ID, &sev, &mp.profTimer); ret != 0 {
+-			print("runtime: timer_create for CPU profiling failed with ", -ret, "\n")
++			// On an extra M, EAGAIN means that the C thread
++			// already holds a CPU-time timer. Its time in Go then
++			// goes unprofiled, as its time in C does. That is the
++			// C code's choice, not an error of the runtime.
++			if !mp.isextra || ret != -_EAGAIN {
++				print("runtime: timer_create for CPU profiling failed with ", -ret, "\n")
++			}
+ 			return
+ 		}
+ 		mp.profTimerSet = true
+@@ -486,6 +501,23 @@ func setThreadCPUProfiler(hz int32) {
+ 	timer_settime(mp.profTimer, 0, &its, nil)
+ }
+ 
++// dropProfTimer deletes the profiling timer of the extra M mp and forgets
++// mp's profiling rate. The C thread that is now giving mp back created the
++// timer. The timer counts that thread's CPU time and cannot be armed once
++// the thread has exited, so it is of no use to the next C thread that
++// takes mp. While it exists, the C thread cannot create another CPU-time
++// timer. With the rate forgotten, cgocallbackg sets up a timer for the
++// next thread.
++//
++//go:nosplit
++func dropProfTimer(mp *m) {
++	if mp.profTimerSet {
++		timer_delete(mp.profTimer)
++		mp.profTimerSet = false
++	}
++	mp.profilehz = 0
++}
++
+ //go:nosplit
+ func validSIGPROF(mp *m, c *sigctxt) bool {
+ 	return true
+diff --git a/src/runtime/testdata/testprogcgo/eintr.go b/src/runtime/testdata/testprogcgo/eintr.go
+index 6e9677f988..e8323ce9b3 100644
+--- a/src/runtime/testdata/testprogcgo/eintr.go
++++ b/src/runtime/testdata/testprogcgo/eintr.go
+@@ -12,6 +12,11 @@ package main
+ #include <signal.h>
+ #include <string.h>
+ 
++// QNX has no SA_RESTART. Clearing it is then a no-op.
++#ifndef SA_RESTART
++#define SA_RESTART 0
++#endif
++
+ static int clearRestart(int sig) {
+ 	struct sigaction sa;
+ 
+diff --git a/src/runtime/testdata/testprogcgo/stackswitch.c b/src/runtime/testdata/testprogcgo/stackswitch.c
+index 3473d5bd57..fd5f17571d 100644
+--- a/src/runtime/testdata/testprogcgo/stackswitch.c
++++ b/src/runtime/testdata/testprogcgo/stackswitch.c
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix && !android && !openbsd
++//go:build unix && !android && !openbsd && !qnx
+ 
+ // Required for darwin ucontext.
+ #define _XOPEN_SOURCE
+diff --git a/src/runtime/testdata/testprogcgo/stackswitch.go b/src/runtime/testdata/testprogcgo/stackswitch.go
+index 70e630e595..89b6a9c90f 100644
+--- a/src/runtime/testdata/testprogcgo/stackswitch.go
++++ b/src/runtime/testdata/testprogcgo/stackswitch.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix && !android && !openbsd
++//go:build unix && !android && !openbsd && !qnx
+ 
+ package main
+ 
+diff --git a/src/syscall/ldflag_qnx.go b/src/syscall/ldflag_qnx.go
+new file mode 100644
+index 0000000000..c1cc16a11c
+--- /dev/null
++++ b/src/syscall/ldflag_qnx.go
+@@ -0,0 +1,14 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package syscall
++
++// The socket functions, sysctl and sysctlbyname are in libsocket.so.4
++// (mksyscall.pl). The Go linker takes the library from their
++// cgo_import_dynamic lines, and only for a program that calls one of them.
++// A program linked by the C toolchain, as every program that uses cgo is,
++// needs it on the C linker's command line. --as-needed keeps it out of
++// programs that make no socket calls, as the Go linker does.
++//
++//go:cgo_ldflag "-Wl,--push-state,--as-needed,-lsocket,--pop-state"

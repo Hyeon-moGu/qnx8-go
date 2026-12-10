@@ -14,9 +14,9 @@ import (
 // Simulated are the sensors that Simulate feeds.
 var Simulated = []string{"humidity", "pressure", "temp"}
 
-// Simulate stands in for real sensor drivers: every interval it sets new
-// values for the sensors in Simulated (a slow wave plus some noise), until
-// ctx is cancelled. Run it in a goroutine of its own.
+// Simulate stands in for real sensor drivers. Every interval it sets new
+// values for the sensors in Simulated until ctx is cancelled. The values
+// follow a slow wave plus some noise. Run it in a separate goroutine.
 func Simulate(ctx context.Context, s Sensors, interval time.Duration) error {
 	tick := time.NewTicker(interval)
 	defer tick.Stop()

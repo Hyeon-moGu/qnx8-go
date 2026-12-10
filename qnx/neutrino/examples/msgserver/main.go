@@ -5,9 +5,9 @@
 //go:build qnx
 
 // Msgserver is a QNX message-passing server written in Go. It attaches a
-// name (default go-msg-demo, so /dev/name/local/go-msg-demo) and answers
-// a small request/reply protocol, which qnx/tests/neutrino/client.c
-// speaks from C:
+// name, by default go-msg-demo, which appears as
+// /dev/name/local/go-msg-demo. It answers a small request and reply
+// protocol, which qnx/tests/neutrino/client.c speaks from C:
 //
 //	request = uint16 type (native byte order), then the payload
 //	0x201 upper  reply status len(payload), reply data the payload upper-cased
@@ -15,19 +15,19 @@
 //	             pulses received (application pulses, codes 0-127)
 //	0x203 quit   reply status 0, then detach the name and exit 0
 //	0x204 subscribe  at offset 8 a struct sigevent that the client
-//	             registered for this server; reply status 0. The server keeps
+//	             registered for this server, reply status 0. The server keeps
 //	             the event and the message's rcvid until the client
 //	             disconnects.
-//	0x205 notify at offset 8 an int64 value: deliver every kept event with
-//	             that value (neutrino.ReceiveID.DeliverEvent); reply status
-//	             the number of events delivered
+//	0x205 notify at offset 8 an int64 value. The server delivers every kept
+//	             event with that value (neutrino.ReceiveID.DeliverEvent), reply
+//	             status the number of events delivered
 //	other        MsgError(ENOSYS)
 //
-// The types are above _IO_MAX (0x1ff): name_attach channels also receive
-// resource-manager messages, which package neutrino answers itself.
-// name_attach's channel does not have neutrino.ChannelFixedPriority: the
-// thread that receives a message takes the priority of the client that
-// sent it (see neutrino.Attach).
+// The types are above _IO_MAX (0x1ff), because name_attach channels also
+// receive resource-manager messages, which package neutrino answers
+// itself. The channel of name_attach does not have
+// neutrino.ChannelFixedPriority. The thread that receives a message takes
+// the priority of the client that sent it (see neutrino.Attach).
 //
 // Usage:
 //
@@ -89,9 +89,9 @@ func main() {
 		}
 		if m.IsPulse() {
 			if m.Pulse.Code == neutrino.PulseDisconnect {
-				// Forget the client's rcvids: once its scoid is given to
-				// another client they would reach that one. Receive has
-				// detached the scoid already; this loop is the only
+				// Forget the client's rcvids. Once its scoid is given to
+				// another client, they would reach that one. Receive has
+				// detached the scoid already. This loop is the only
 				// goroutine that receives and delivers, so nothing can
 				// use them before they are dropped here.
 				subs = slices.DeleteFunc(subs, func(s subscription) bool { return s.scoid == m.Pulse.SCOID })
@@ -121,7 +121,7 @@ func main() {
 		switch typ {
 		case msgUpper:
 			if m.Info.SrcMsgLen > n {
-				// The payload did not fit in buf: read the rest.
+				// The payload did not fit in buf, so read the rest.
 				full := make([]byte, m.Info.SrcMsgLen-2)
 				k, err := m.Read(full, 2)
 				if err != nil {

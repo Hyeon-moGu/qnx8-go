@@ -1,31 +1,43 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Tue, 1 Dec 2026 12:01:00 +0000
-Subject: [PATCH 01/14] all: add GOOS=qnx (QNX OS 8.0)
+Subject: [PATCH 01/22] all: add GOOS=qnx (QNX OS 8.0)
 
-Register qnx, for QNX OS 8.0 (SDP 8.0), as a known and Unix GOOS with
-the ports qnx/amd64 and qnx/arm64, both without cgo. internal/goos and
-internal/platform are regenerated, and objabi gets the qnx head type.
+Register qnx, for QNX OS 8.0, as a known GOOS and a Unix system, with
+the ports qnx/amd64 and qnx/arm64. Both are without cgo at this point.
+internal/goos and internal/platform are regenerated, and objabi gets the
+qnx head type.
 
-As on AIX and OpenBSD, qnx gets a larger stack guard
-(stackGuardMultiplier; the runtime's StackGuardMultiplier in
-internal/runtime/sys follows with the runtime port): package syscall's
-libc wrappers are nosplit chains through entersyscall and libcCall.
-Whether QNX needs the full doubling was not measured.
+Like AIX and OpenBSD, qnx gets a larger stack guard
+(stackGuardMultiplier). The libc wrappers of package syscall are nosplit
+chains through entersyscall and libcCall. The runtime's
+StackGuardMultiplier in internal/runtime/sys follows with the runtime
+port.
 
 cmd/dist takes the host architecture from "uname -m" when GOHOSTARCH is
-not set. On QNX that names the board, not the processor: "x86pc" on the
-x86_64 target and "QEMU_virt" on the aarch64le target, where "uname -p"
-prints "x86_64" and "aarch64le" (QNX OS 8.0, both QEMU targets of
-qnx8-go). With "uname -m", "go tool dist" on qnx/arm64 stops with
+not set. On QNX that names the board, not the processor. It prints
+"x86pc" on an x86_64 machine and "QEMU_virt" on an emulated aarch64 one,
+where "uname -p" prints "x86_64" and "aarch64le". cmd/dist therefore
+uses "uname -p" on qnx.
 
-	go tool dist: unknown architecture: QEMU_virt
+go.env sets GOTOOLCHAIN=local. The toolchains published for download do
+not support qnx, so this tree does not switch to one of them.
 
-and the tests that run it on the target fail (internal/platform
-TestGenerated, crypto TestPureGoTag); on qnx/amd64 "x86pc" matches the
-rule for names containing "86" and the host is taken for 386. cmd/dist
-therefore uses "uname -p" on qnx.
-
+diff --git a/go.env b/go.env
+index 6ff2b921d4..e040204f83 100644
+--- a/go.env
++++ b/go.env
+@@ -7,6 +7,7 @@
+ GOPROXY=https://proxy.golang.org,direct
+ GOSUMDB=sum.golang.org
+ 
+-# Automatically download newer toolchains as directed by go.mod files.
+-# See https://go.dev/doc/toolchain for details.
+-GOTOOLCHAIN=auto
++# Do not switch to another toolchain as directed by go.mod files.
++# The toolchains published for download do not support qnx,
++# so this tree always uses its own.
++GOTOOLCHAIN=local
 diff --git a/src/cmd/dist/build.go b/src/cmd/dist/build.go
 index 78d55bec55..9d0732985d 100644
 --- a/src/cmd/dist/build.go
@@ -56,7 +68,7 @@ index 78d55bec55..9d0732985d 100644
  	"windows/386":     true,
  	"windows/amd64":   true,
 diff --git a/src/cmd/dist/main.go b/src/cmd/dist/main.go
-index 8d316e1d1c..7028ad8174 100644
+index 8d316e1d1c..43891df313 100644
 --- a/src/cmd/dist/main.go
 +++ b/src/cmd/dist/main.go
 @@ -86,6 +86,12 @@ func main() {
@@ -64,9 +76,9 @@ index 8d316e1d1c..7028ad8174 100644
  		out := run("", CheckExit, "uname", "-m")
  		outAll := run("", CheckExit, "uname", "-a")
 +		if gohostos == "qnx" {
-+			// On QNX uname -m names the board ("x86pc", "QEMU_virt");
-+			// the processor is what uname -p prints ("x86_64",
-+			// "aarch64le").
++			// On QNX uname -m names the board, such as "x86pc" or
++			// "QEMU_virt". uname -p prints the processor, "x86_64"
++			// or "aarch64le".
 +			out = run("", CheckExit, "uname", "-p")
 +		}
  		switch {

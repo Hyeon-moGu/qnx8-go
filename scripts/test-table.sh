@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # Turn the summary printed by qnx-test.sh (one line per package) into a
 # Markdown table with totals and a list of the packages that did not pass.
-# Usage: scripts/test-table.sh SUMMARY.txt   (e.g. evidence/x86_64/m4/SUMMARY.txt)
+# Usage: scripts/test-table.sh SUMMARY.txt
+#   SUMMARY.txt  for example evidence/x86_64/std/SUMMARY.txt
 # Environment: none
 set -euo pipefail
 summary=${1:?usage: $0 SUMMARY.txt}
 
 awk '
-	# Optional "[pass P skip S fail F]" (qnx-test.sh -v): top-level tests.
+	# The optional "[pass P skip S fail F]" of qnx-test.sh -v counts
+	# top-level tests.
 	function counts() {
 		if (match($0, /\[pass [0-9]+ skip [0-9]+ fail [0-9]+\]/)) {
 			split(substr($0, RSTART + 1, RLENGTH - 2), c, " ")

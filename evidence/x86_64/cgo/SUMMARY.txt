@@ -1,0 +1,27 @@
+# go test on QNX, one line per package (scripts/qnx-test.sh). The [pass skip fail] counts are of top-level tests.
+# first log: 2026-12-09T13:52:50Z, last log: 2026-12-09T13:54:42Z
+# upstream: go1.27.4, checkout aedc8b4f5c
+# target: QNX qnx8go 8.0.0 2026/10/30-09:10:05EDT x86pc x86_64
+# target: accel=kvm cpus=4 ram=2G
+# test binary args: -test.short -test.timeout=10m -test.paniconexit0 -test.v
+# test binary build: CGO_ENABLED=1 CC=ntox86_64-gcc -ldflags=-linkmode=external
+# cgo check, 15 test binaries: go tool nm finds x_cgo_init (runtime/cgo) in the test binary
+# go command on the target: no (tests that need it skip)
+# target memory: 2047MB
+# full logs are kept for packages that did not pass. Skipped tests are listed in SKIPS.txt.
+ok         cmd/cgo/internal/test (5s) [pass 94 skip 10 fail 0]
+ok         cmd/cgo/internal/testtls (2s) [pass 1 skip 0 fail 0]
+ok         cmd/cgo/internal/testnocgo (3s) [pass 1 skip 0 fail 0]
+ok         runtime/cgo (2s) [pass 2 skip 0 fail 0]
+ok         runtime (16s) [pass 389 skip 172 fail 0]
+ok         runtime/pprof (18s) [pass 45 skip 2 fail 0]
+ok         runtime/trace (9s) [pass 13 skip 0 fail 0]
+ok         os (27s) [pass 254 skip 26 fail 0]
+ok         os/exec (3s) [pass 39 skip 3 fail 0]
+ok         os/signal (5s) [pass 20 skip 1 fail 0]
+ok         os/user (2s) [pass 6 skip 0 fail 0]
+ok         syscall (9s) [pass 27 skip 3 fail 0]
+ok         sync (3s) [pass 53 skip 0 fail 0]
+ok         time (8s) [pass 188 skip 3 fail 0]
+ok         net (6s) [pass 269 skip 47 fail 0]
+# netcgo/SUMMARY.txt: ok         net -tags netcgo (6s) [pass 268 skip 48 fail 0]

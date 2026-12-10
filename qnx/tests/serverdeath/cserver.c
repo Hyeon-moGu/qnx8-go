@@ -4,35 +4,40 @@
  * license that can be found in the LICENSE file.
  *
  * A resource manager built with QNX's C framework that serves a character
- * device whose readers wait: the server side of the server-death
- * reproducers (cclient.c and goclient run it, then kill it with SIGKILL
- * while their clients wait).
+ * device whose readers wait. It is the server side of the server-death
+ * reproducers. cclient.c and goclient run it, then kill it with SIGKILL
+ * while their clients wait.
  *
  * The path holds a count of bytes. A write adds to it and triggers the
- * input notifications armed with iofunc_notify; a read takes from it. A
- * read when the count is 0 gets EAGAIN on a non-blocking open and no reply
- * at all on a blocking one: the reader stays REPLY-blocked on this server
- * until the server dies. _IO_NOTIFY is answered by iofunc_notify with
- * output ready while the count is below the limit and input ready when
- * the count is not 0, as a C server with notification does it
- * (qnx/tests/neutrino/notifyfacts.c), and close removes the closing
- * client's arms (iofunc_notify_remove).
+ * input notifications armed with iofunc_notify. A read takes from it. A
+ * read when the count is 0 gets EAGAIN on a non-blocking open and no
+ * reply at all on a blocking one. The reader then stays REPLY-blocked on
+ * this server until the server dies.
+ *
+ * _IO_NOTIFY is answered by iofunc_notify, as a C server with
+ * notification does it (qnx/tests/neutrino/notifyfacts.c). Output is
+ * ready while the count is below the limit, and input is ready when the
+ * count is not 0. Close removes the closing client's arms with
+ * iofunc_notify_remove.
  *
  * Usage: cserver PATH [limit=N] [stallnotify]
- *   serves PATH until it is killed; prints one line when the path is
- *   registered.
- *   limit=N      the count never exceeds N: a write takes what fits, and
- *                a write when the count is N gets EAGAIN on a non-blocking
- *                open and no reply on a blocking one; a read that makes
+ *
+ * The server serves PATH until it is killed, and prints one line when the
+ * path is registered. The options are:
+ *
+ *   limit=N      the count never exceeds N. A write takes what fits. A
+ *                write when the count is N gets EAGAIN on a non-blocking
+ *                open and no reply on a blocking one. A read that makes
  *                room triggers the output notifications. Without it there
  *                is no limit and output is always ready.
  *   stallnotify  _IO_NOTIFY gets no reply unless its action is
- *                _NOTIFY_ACTION_POLL (which arms nothing, and which the Go
- *                runtime sends when a file is opened): an arm, made with
- *                ionotify(), poll() or select(), stays REPLY-blocked until
+ *                _NOTIFY_ACTION_POLL. That action arms nothing, and the Go
+ *                runtime sends it when a file is opened. An arm made with
+ *                ionotify(), poll() or select() stays REPLY-blocked until
  *                the server dies.
  *
- * Run as root (resmgr_attach needs it).
+ * Run as root, because resmgr_attach needs it.
+ *
  * Build: qcc -Wall -Wextra -Werror -o sd-cserver cserver.c
  */
 #include <errno.h>
@@ -52,7 +57,7 @@ static iofunc_attr_t attr;
 static iofunc_notify_t notify[3];
 static resmgr_connect_funcs_t cfuncs;
 static resmgr_io_funcs_t iofuncs, iodefault;
-static size_t count;              /* bytes that can be read; one dispatch thread, no lock */
+static size_t count;              /* bytes that can be read, unlocked with one dispatch thread */
 static size_t limit = SIZE_MAX;   /* limit=N */
 static int stallnotify;           /* stallnotify */
 

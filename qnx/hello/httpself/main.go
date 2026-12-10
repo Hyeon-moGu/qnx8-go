@@ -1,6 +1,6 @@
-// net/http smoke test: an HTTP server and an HTTP client in one process,
-// talking plain HTTP over TCP on 127.0.0.1. Exercises net (sockets, the
-// netpoller), net/http and goroutines.
+// This program is a smoke test of net/http. An HTTP server and an HTTP
+// client in one process talk plain HTTP over TCP on 127.0.0.1. It
+// exercises sockets and the netpoller in net, net/http and goroutines.
 package main
 
 import (

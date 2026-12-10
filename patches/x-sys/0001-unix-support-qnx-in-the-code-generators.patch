@@ -3,37 +3,41 @@ From: qnx8go <qnx8go@invalid>
 Date: Mon, 30 Nov 2026 08:28:44 +0900
 Subject: [PATCH 1/4] unix: support qnx in the code generators
 
-QNX OS 8.0 (GOOS=qnx) offers no system call table to programs: the C
-library is its programming interface, as on darwin and openbsd. Teach
-the generators to produce the qnx files from the QNX SDP 8.0 headers:
+QNX OS 8.0 (GOOS=qnx) offers no system call table to programs. The C
+library is its programming interface, like darwin and openbsd. Teach the
+generators to produce the qnx files from the headers of the QNX SDP 8.0.
 
-- mkall.sh: qnx/amd64 and qnx/arm64 entries. QNX is always
-  cross-compiled: CC is the SDP compiler, GORUN runs the mkerrors.sh
-  helper on a QNX target, and the Go generators run on the host with
-  the target in GOOS_TARGET and GOARCH_TARGET (the mkpost command is
-  now a variable for that). arm64 types are generated with
-  -fsigned-char, as for the other arm64 systems: char is unsigned on
-  QNX aarch64.
-- mkerrors.sh: includes_QNX. QNX has no <sys/signal.h>. Its <errno.h>
-  defines ENOERROR (-1) and EKCALLRESTART (-2) for internal use; they
-  are not errors and are left out. Its <sys/ioctl.h> still names sgtty
-  and termio ioctls whose argument structures it does not declare.
-  Its ioctl macros have type int, so request codes with the high bit
-  set are printed as unsigned 32-bit values, as on the other systems
-  and in package syscall.
-- mksyscall.go: -qnx binds the BSD socket functions and sysctl,
-  sysctlbyname and sysctlnametomib to libsocket.so.4, where QNX has
-  them, and everything else to libc.so.6 (nm -D of the SDP libraries).
-  It uses the runtime's X variants, which test all 64 bits of the
-  result for -1, for functions with an int64 or uintptr result
-  (lseek, mmap); package syscall does the same on qnx.
-- mkpost.go: st_mtim, st_atim and st_ctim of QNX's struct stat are
-  struct timespec members of unions, which cgo flattens to an int64
-  and padding; restore them as Timespec.
-- types_qnx.go: the cgo -godefs input.
+  - mkall.sh gets qnx/amd64 and qnx/arm64 entries. QNX is always
+    cross-compiled. CC is the SDP compiler, GORUN runs the mkerrors.sh
+    helper on a QNX target, and the Go generators run on the host with
+    the target in GOOS_TARGET and GOARCH_TARGET. The mkpost command
+    becomes a variable for that. The arm64 types are generated with
+    -fsigned-char, as for the other arm64 systems, because char is
+    unsigned on QNX aarch64.
+
+  - mkerrors.sh gets includes_QNX. QNX has no <sys/signal.h>. Its
+    <errno.h> defines ENOERROR (-1) and EKCALLRESTART (-2) for internal
+    use. They are not errors and are left out. Its <sys/ioctl.h> names
+    sgtty and termio ioctls without declaring their argument structures,
+    so they are skipped. Its ioctl macros have type int, so request
+    codes with the high bit set are printed as unsigned 32-bit values,
+    as for the other systems and in package syscall.
+
+  - mksyscall.go gets -qnx. It binds the BSD socket functions and
+    sysctl, sysctlbyname and sysctlnametomib to libsocket.so.4, where
+    QNX has them, and everything else to libc.so.6. For functions with
+    an int64 or uintptr result, such as lseek and mmap, it uses the X
+    variants of the runtime, which test all 64 bits of the result for
+    -1. Package syscall does the same on qnx.
+
+  - mkpost.go restores st_mtim, st_atim and st_ctim as Timespec. In the
+    struct stat of QNX they are struct timespec members of unions, which
+    cgo flattens to an int64 and padding.
+
+  - types_qnx.go is the input of cgo -godefs.
 
 diff --git a/unix/mkall.sh b/unix/mkall.sh
-index f6ddee1..3d7ba76 100755
+index f6ddee1..5c75f6f 100755
 --- a/unix/mkall.sh
 +++ b/unix/mkall.sh
 @@ -18,6 +18,7 @@ zsysctl="zsysctl_$GOOSARCH.go"
@@ -50,10 +54,10 @@ index f6ddee1..3d7ba76 100755
  	;;
 +qnx_amd64 | qnx_arm64)
 +	# QNX is always cross-compiled. CC must be the QNX SDP compiler
-+	# (ntox86_64-gcc, ntoaarch64-gcc), and GORUN a command that runs a
-+	# program on a QNX target (mkerrors.sh gets the error and signal
-+	# texts from QNX's own strerror and strsignal). The generators run
-+	# on the host, so they are given the target in GOOS_TARGET and
++	# (ntox86_64-gcc or ntoaarch64-gcc). GORUN must be a command that
++	# runs a program on a QNX target, because mkerrors.sh gets the error
++	# and signal texts from strerror and strsignal on QNX. The generators
++	# run on the host, so they are given the target in GOOS_TARGET and
 +	# GOARCH_TARGET.
 +	host="GOOS= GOARCH= GOOS_TARGET=$GOOS GOARCH_TARGET=$GOARCH"
 +	mkasm="$host go run mkasm.go"
@@ -80,7 +84,7 @@ index f6ddee1..3d7ba76 100755
  	if [ -n "$mkasm" ]; then echo "$mkasm $GOOS $GOARCH"; fi
  ) | $run
 diff --git a/unix/mkerrors.sh b/unix/mkerrors.sh
-index fa74cfe..99d134d 100755
+index fa74cfe..8b17acd 100755
 --- a/unix/mkerrors.sh
 +++ b/unix/mkerrors.sh
 @@ -35,6 +35,12 @@ if [[ "$GOOS" = "solaris" ]]; then
@@ -88,9 +92,9 @@ index fa74cfe..99d134d 100755
  
  uname=$(uname)
 +if [[ "$GOOS" = "qnx" ]]; then
-+	# QNX is always cross-compiled: CC is the QNX SDP compiler (for example
-+	# ntox86_64-gcc), which uses the SDP headers, and GORUN runs the
-+	# generated program on a QNX target.
++	# QNX is always cross-compiled. CC is the QNX SDP compiler (for example
++	# ntox86_64-gcc), which uses the SDP headers. GORUN runs the generated
++	# program on a QNX target.
 +	uname=QNX
 +fi
  
@@ -131,24 +135,25 @@ index fa74cfe..99d134d 100755
  includes_SunOS='
  #include <limits.h>
  #include <sys/types.h>
-@@ -470,6 +504,16 @@ includes='
+@@ -470,6 +504,17 @@ includes='
  #include <sys/resource.h>
  #include <time.h>
  '
 +
 +if [[ "$uname" = "QNX" ]]; then
-+	# QNX has no <sys/signal.h>; <signal.h> is enough.
++	# QNX has no <sys/signal.h>, but <signal.h> is enough.
 +	includes=${includes//'#include <sys/signal.h>'/}
 +fi
 +
-+# Error names that are not errors returned to programs: QNX's <errno.h>
-+# defines ENOERROR (-1) and EKCALLRESTART (-2) for internal use.
++# internal_errors matches error names that are not errors returned to
++# programs. QNX's <errno.h> defines ENOERROR as -1 and EKCALLRESTART as -2
++# for internal use.
 +internal_errors='^(ENOERROR|EKCALLRESTART)$'
 +
  ccflags="$@"
  
  # Write go tool cgo -godefs input.
-@@ -477,7 +521,7 @@ ccflags="$@"
+@@ -477,7 +522,7 @@ ccflags="$@"
  	echo package unix
  	echo
  	echo '/*'
@@ -157,7 +162,7 @@ index fa74cfe..99d134d 100755
  	echo "${!indirect} $includes"
  	echo '*/'
  	echo 'import "C"'
-@@ -488,13 +532,18 @@ ccflags="$@"
+@@ -488,13 +533,18 @@ ccflags="$@"
  	# The gcc command line prints all the #defines
  	# it encounters while processing the input
  	echo "${!indirect} $includes" | $CC -x c - -E -dM $ccflags |
@@ -169,15 +174,15 @@ index fa74cfe..99d134d 100755
  		$2 ~ /^(SIGEV_|SIGSTKSZ|SIGRT(MIN|MAX))/ {next}
  		$2 ~ /^(SCM_SRCRT)$/ {next}
  		$2 ~ /^(MAP_FAILED)$/ {next}
-+		# QNX: <errno.h> defines two names for internal use, and <sys/ioctl.h>
-+		# still names old ioctls (sgtty, termio) whose argument structures it
-+		# no longer declares, so cgo cannot evaluate them.
++		# On QNX, <errno.h> defines two names for internal use. <sys/ioctl.h>
++		# names old ioctls (sgtty, termio) but does not declare their
++		# argument structures, so cgo cannot evaluate them.
 +		uname == "QNX" && $2 ~ /^(ENOERROR|EKCALLRESTART)$/ {next}
 +		uname == "QNX" && $2 ~ /^(SIOCGETSGCNT|SIOCGETVIFCNT|TIOC(GETC|GETP|GLTC|SETC|SETN|SETP|SLTC)|TC(GETA|SETA|SETAF|SETAW))$/ {next}
  		$2 ~ /^ELF_.*$/ {next}# <asm/elf.h> contains ELF_ARCH, etc.
  
  		$2 ~ /^EXTATTR_NAMESPACE_NAMES/ ||
-@@ -670,6 +719,7 @@ ccflags="$@"
+@@ -670,6 +720,7 @@ ccflags="$@"
  errors=$(
  	echo '#include <errno.h>' | $CC -x c - -E -dM $ccflags |
  	awk '$1=="#define" && $2 ~ /^E[A-Z0-9_]+$/ { print $2 }' |
@@ -185,7 +190,7 @@ index fa74cfe..99d134d 100755
  	sort
  )
  
-@@ -683,7 +733,9 @@ signals=$(
+@@ -683,7 +734,9 @@ signals=$(
  
  # Again, writing regexps to a file.
  echo '#include <errno.h>' | $CC -x c - -E -dM $ccflags |
@@ -196,14 +201,14 @@ index fa74cfe..99d134d 100755
  	sort >_error.grep
  echo '#include <signal.h>' | $CC -x c - -E -dM $ccflags |
  	awk '$1=="#define" && $2 ~ /^SIG[A-Z0-9]+$/ { print "^\t" $2 "[ \t]*=" }' |
-@@ -696,6 +748,12 @@ echo
+@@ -696,6 +749,12 @@ echo
  echo "//go:build ${GOARCH} && ${GOOS}"
  echo
  go tool cgo -godefs -- "$@" _const.go >_error.out
 +if [[ "$uname" = "QNX" ]]; then
-+	# QNX's ioctl macros yield (signed) int: print request codes with the
-+	# high bit set as unsigned 32-bit values, as on the other systems and
-+	# in package syscall.
++	# QNX's ioctl macros yield a signed int. Print request codes with the
++	# high bit set as unsigned 32-bit values, as the other systems and
++	# package syscall do.
 +	perl -pi -e 's/^(\t(?:TIOC|SIOC|FIO|BIOC|DIOC|TC(?:GET|SET|FLSH|SBRK|XONC))\w*\s*=\s*)-0x([0-9a-f]+)$/$1 . sprintf("0x%x", 2**32 - hex($2))/e' _error.out
 +fi
  cat _error.out | grep -vf _error.grep | grep -vf _signal.grep
@@ -229,7 +234,7 @@ index 5aa20c6..8a53106 100644
  		// Convert *int8 to *byte in Iovec.Base like on every other platform.
  		convertIovecBase := regexp.MustCompile(`Base\s+\*int8`)
 diff --git a/unix/mksyscall.go b/unix/mksyscall.go
-index 53d2c66..13f40a7 100644
+index 53d2c66..156ff95 100644
 --- a/unix/mksyscall.go
 +++ b/unix/mksyscall.go
 @@ -40,6 +40,7 @@ var (
@@ -240,12 +245,13 @@ index 53d2c66..13f40a7 100644
  	arm       = flag.Bool("arm", false, "arm") // 64-bit value should use (even, odd)-pair
  	tags      = flag.String("tags", "", "build tags")
  	filename  = flag.String("output", "", "output file name (standard output if omitted)")
-@@ -47,6 +48,65 @@ var (
+@@ -47,6 +48,81 @@ var (
  	libcPath = "libc.so"
  )
  
-+// On QNX the C library is libc.so.6, and the BSD socket API (and sysctl,
-+// which belongs to the io-sock network stack) is in libsocket.so.4.
++// On QNX the C library is libc.so.6. The BSD socket API is in
++// libsocket.so.4, and so is sysctl, which belongs to the io-sock network
++// stack.
 +const (
 +	qnxLibcPath   = "libc.so.6"
 +	qnxSocketPath = "libsocket.so.4"
@@ -273,21 +279,36 @@ index 53d2c66..13f40a7 100644
 +	"sysctlnametomib": true,
 +}
 +
-+// QNX has no SA_RESTART: a signal that arrives while a thread waits for a
-+// server's reply makes the call fail with EINTR, even calls that never do
-+// so elsewhere (fstat, lseek). On QNX the wrapper of a //sys function
-+// therefore restarts the call while it fails with EINTR, as SA_RESTART
-+// does on other systems and package syscall does on qnx, except for the
-+// libc functions below, which SA_RESTART would not restart either or
-+// which have their own handling: close (Close is syscall.Close, which
-+// closes again), closedir (frees the stream whatever the result), connect
-+// (the connection goes on; callers handle EINTR), and the calls that wait
-+// for a time or for a signal, whose timeout would start again. //sysnb
-+// functions are kernel calls that do not block and are not restarted.
++// QNX has no SA_RESTART. A signal that arrives while a thread waits for a
++// server's reply makes the call fail with EINTR. This happens even in
++// calls that never fail with EINTR elsewhere, such as fstat and lseek. So
++// the wrapper of a //sys function on QNX restarts the call while it fails
++// with EINTR. SA_RESTART does the same on other systems, and package
++// syscall does it on qnx. The libc functions below are not restarted,
++// because SA_RESTART would not restart them either or because they handle
++// EINTR in a different way:
++//
++//   - close: Close is syscall.Close, which closes again.
++//   - closedir: it frees the stream even when it fails.
++//   - connect: the connection goes on, and callers handle EINTR.
++//   - dup2: it can fail with EINTR after it has closed the target. A
++//     second call could then replace a descriptor that another thread
++//     has opened meanwhile.
++//   - pathconf, fpathconf: they return -1 without setting errno when
++//     there is no limit. The wrapper would read the errno that an earlier
++//     call left.
++//   - A restarted call that waits for a time or for a signal would start
++//     its timeout again.
++//
++// Functions declared //sysnb are kernel calls that do not block and are
++// not restarted.
 +var qnxNoRestart = map[string]bool{
 +	"close":           true,
 +	"closedir":        true,
 +	"connect":         true,
++	"dup2":            true,
++	"pathconf":        true,
++	"fpathconf":       true,
 +	"select":          true,
 +	"pselect":         true,
 +	"poll":            true,
@@ -306,15 +327,16 @@ index 53d2c66..13f40a7 100644
  var (
  	regexpComma          = regexp.MustCompile(`\s*,\s*`)
  	regexpParamKV        = regexp.MustCompile(`^(\S*) (\S*)$`)
-@@ -307,6 +367,25 @@ func main() {
+@@ -307,6 +383,26 @@ func main() {
  						sysname = "sysctl"
  					}
  				}
 +				if *qnx && len(out) > 0 {
 +					// The runtime's X variants test the whole 64-bit
-+					// result for -1; the others only its low 32 bits.
-+					// Use them for functions with a 64-bit result
-+					// (lseek, mmap), as package syscall does on qnx.
++					// result for -1, and the others test only its low
++					// 32 bits. Use the X variants for functions with a
++					// 64-bit result (lseek, mmap), as package syscall
++					// does on qnx.
 +					if p := parseParam(out[0]); p.Type == "int64" || p.Type == "uintptr" {
 +						switch asm {
 +						case "syscall_syscall", "syscall_syscall6", "syscall_rawSyscall6":
@@ -332,7 +354,7 @@ index 53d2c66..13f40a7 100644
  				libcFn = sysname
  				sysname = "libc_" + sysname + "_trampoline_addr"
  			}
-@@ -315,9 +394,16 @@ func main() {
+@@ -315,9 +411,16 @@ func main() {
  			arglist := strings.Join(args, ", ")
  			call := fmt.Sprintf("%s(%s, %s)", asm, sysname, arglist)
  
@@ -349,7 +371,7 @@ index 53d2c66..13f40a7 100644
  			doErrno := false
  			for i := 0; i < len(out); i++ {
  				p := parseParam(out[i])
-@@ -364,6 +450,11 @@ func main() {
+@@ -364,6 +467,11 @@ func main() {
  					text += fmt.Sprintf("\t%s, %s, %s := %s\n", ret[0], ret[1], ret[2], call)
  				}
  			}
@@ -361,7 +383,7 @@ index 53d2c66..13f40a7 100644
  			text += body
  
  			if *plan9 && ret[2] == "e1" {
-@@ -385,7 +476,14 @@ func main() {
+@@ -385,7 +493,14 @@ func main() {
  				text += fmt.Sprintf("var libc_%s_trampoline_addr uintptr\n\n", libcFn)
  				// Assembly trampoline calls the libc_* function, which this magic
  				// redirects to use the function from libSystem.
@@ -379,7 +401,7 @@ index 53d2c66..13f40a7 100644
  		}
 diff --git a/unix/types_qnx.go b/unix/types_qnx.go
 new file mode 100644
-index 0000000..2102643
+index 0000000..399f407
 --- /dev/null
 +++ b/unix/types_qnx.go
 @@ -0,0 +1,235 @@
@@ -394,8 +416,8 @@ index 0000000..2102643
 +
 +The headers are those of the QNX Software Development Platform 8.0, and the
 +compiler is the SDP's gcc (for example ntox86_64-gcc). QNX's socket layer
-+(io-sock) is derived from FreeBSD, so the socket structures are BSD-style
-+(sockaddr has sa_len); everything else is QNX's own.
++(io-sock) is derived from FreeBSD, so the socket structures are BSD-style.
++For example, sockaddr has sa_len. Everything else is specific to QNX.
 +*/
 +
 +// +godefs map struct_in_addr [4]byte /* in_addr */
@@ -555,7 +577,7 @@ index 0000000..2102643
 +
 +type FdSet C.fd_set
 +
-+// Routing and interface messages (io-sock uses FreeBSD's formats)
++// Routing and interface messages. io-sock uses the FreeBSD formats.
 +
 +const (
 +	SizeofIfMsghdr   = C.sizeof_struct_if_msghdr

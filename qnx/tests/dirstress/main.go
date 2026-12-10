@@ -1,8 +1,10 @@
-// Stress test for directory listing on QNX: many goroutines list a fixed
-// directory tree (through os.Root's fs.FS and through os.ReadDir) while
-// others create, list and remove unrelated directories, which churns
-// descriptor numbers. Any listing that differs from the expected one is
-// printed. Usage: dirstress [seconds]
+// Command dirstress is a stress test for directory listing on QNX. Many
+// goroutines list a fixed directory tree, through os.Root's fs.FS and
+// through os.ReadDir. Meanwhile others create, list and remove unrelated
+// directories, which churns descriptor numbers. Any listing that differs
+// from the expected one is printed.
+//
+// Usage: dirstress [seconds]
 package main
 
 import (
@@ -10,11 +12,13 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -50,6 +54,11 @@ func main() {
 		}
 	}
 
+	// On qnx the runtime leaves SIGCHLD at its default action unless the
+	// program asks for it. Ask, so that every child that exits runs the
+	// runtime's handler on some thread.
+	signal.Notify(make(chan os.Signal, 1), syscall.SIGCHLD)
+
 	deadline := time.Now().Add(time.Duration(secs) * time.Second)
 	var wg sync.WaitGroup
 	for g := 0; g < 8; g++ {
@@ -83,7 +92,8 @@ func main() {
 			}
 		}(g)
 	}
-	// Churn: other directories opened, listed, closed and removed.
+	// Churn with other directories, which are opened, listed, closed and
+	// removed.
 	for g := 0; g < 4; g++ {
 		wg.Add(1)
 		go func(g int) {
@@ -97,8 +107,8 @@ func main() {
 			}
 		}(g)
 	}
-	// Load that makes the runtime send preemption signals (SIGURG) and run
-	// the garbage collector: CPU-bound loops and allocation churn.
+	// CPU-bound loops and allocation churn make the runtime send
+	// preemption signals (SIGURG) and run the garbage collector.
 	var sink atomic.Pointer[[]byte]
 	for g := 0; g < 4; g++ {
 		wg.Add(1)
@@ -115,8 +125,8 @@ func main() {
 			_ = x
 		}()
 	}
-	// Child processes: SIGCHLD arrives at arbitrary threads, interrupting
-	// blocking calls (QNX has no SA_RESTART).
+	// Child processes. SIGCHLD arrives at arbitrary threads and interrupts
+	// blocking calls. QNX has no SA_RESTART.
 	for g := 0; g < 2; g++ {
 		wg.Add(1)
 		go func() {

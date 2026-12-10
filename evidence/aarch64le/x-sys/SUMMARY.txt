@@ -1,9 +1,10 @@
-# go test -short -v of golang.org/x/sys on QNX, one line per package (scripts/xsys-test.sh); [pass skip fail] count top-level tests
-# date: 2026-12-06T06:09:25Z
-# upstream: go1.27.4, checkout adbd1fd968
-# x/sys: v0.45.0 + patches/x-sys, checkout 6811088c262cacd645d7f081b6abce5b17dafc98
+# go test -short -v of golang.org/x/sys on QNX, one line per package (scripts/xsys-test.sh). The [pass skip fail] counts are of top-level tests.
+# date: 2026-12-09T16:23:25Z
+# upstream: go1.27.4, checkout aedc8b4f5c
+# x/sys: v0.45.0 + patches/x-sys, checkout 2ffdd5bc8aa77a0752280bcd88e94af9dd2193fd
 # target: QNX qnx8go 8.0.0 2026/10/30-09:09:47EDT QEMU_virt aarch64le
+# target: accel=tcg cpus=4 ram=2G
 # test binary args: -test.v -test.short -test.timeout=90m -test.paniconexit0
-# full logs are kept for packages that did not pass; skipped tests are listed in SKIPS.txt
-ok         golang.org/x/sys/unix (7s) [pass 48 skip 0 fail 0]
-ok         golang.org/x/sys/cpu (5s) [pass 15 skip 0 fail 0]
+# full logs are kept for packages that did not pass. Skipped tests are listed in SKIPS.txt.
+ok         golang.org/x/sys/unix (8s) [pass 48 skip 0 fail 0]
+ok         golang.org/x/sys/cpu (6s) [pass 15 skip 0 fail 0]

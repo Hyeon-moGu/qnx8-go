@@ -37,10 +37,10 @@ var (
 )
 
 // lineLog is a Pollable log of lines. In the default mode every open
-// reads every line added after it was opened; with consume set, the lines
-// form one queue and each goes to one reader. Reads return whole lines;
-// writes add the lines written. The first read of each open fails with
-// ErrWouldBlock if firstWouldBlock is set.
+// reads every line added after it was opened. With consume set, the lines
+// form one queue and each goes to one reader. Reads return whole lines,
+// and writes add the lines written. The first read of each open fails
+// with ErrWouldBlock if firstWouldBlock is set.
 type lineLog struct {
 	consume         bool
 	firstWouldBlock bool
@@ -117,7 +117,7 @@ func (r *logReader) Read(ctx context.Context, p []byte, off int64) (int, error) 
 		n += copy(p[n:], l)
 		*at++
 		if r.q.consume {
-			break // one line per read: one reader per line
+			break // one line per read, so each line goes to one reader
 		}
 	}
 	if n == 0 {
@@ -138,8 +138,8 @@ func (r *logReader) Close() error {
 	return nil
 }
 
-// serveLog registers q at /dev/nto2-NAME-PID with a tracer, served until
-// the test ends; at the end every open must have been closed.
+// serveLog registers q at /dev/nto2-NAME-PID with a tracer and serves it
+// until the test ends. At the end every open must have been closed.
 func serveLog(t *testing.T, name string, q *lineLog, receivers int) (string, *tracer) {
 	return serveCounted(t, name, q, q, receivers)
 }
@@ -192,7 +192,7 @@ func count(lines []string, words ...string) int {
 	return n
 }
 
-// TestNotifyFactsClient is not a test: notifyfacts.c runs it to show what
+// TestNotifyFactsClient is not a test. notifyfacts.c runs it to show what
 // the Go runtime's poller sends to a C framework server. It reads with a
 // deadline that expires, then waits for data.
 func TestNotifyFactsClient(t *testing.T) {
@@ -216,8 +216,8 @@ func TestNotifyFactsClient(t *testing.T) {
 }
 
 // TestPollC waits for a Go-served path with poll(), select() and a
-// blocking read in C: data that arrives after 200 ms wakes the client;
-// with no data poll and select time out.
+// blocking read in C. Data that arrives after 200 ms wakes the client.
+// With no data, poll and select time out.
 func TestPollC(t *testing.T) {
 	if *pollClient == "" {
 		t.Skip("no -pollclient")
@@ -252,9 +252,9 @@ func TestPollC(t *testing.T) {
 		if !strings.Contains(out, mode+" -> 0") || ms(out, "after ") < 290 || ms(out, "after ") > 1300 {
 			t.Errorf("%s with no data: %q, want a timeout after 300 ms", mode, out)
 		}
-		// The 200 ms start before the client process does, which counts
-		// from its call (about 10 ms later): the read that follows the
-		// wake-up must find the line.
+		// The 200 ms start before the client process does. The client
+		// counts from its call, a little later. So the read that follows
+		// the wake-up must find the line.
 		out = run(200*time.Millisecond, mode, path, "2000")
 		if !strings.Contains(out, mode+" -> 1") || !strings.Contains(out, `"hello"`) || ms(out, "after ") < 100 || ms(out, "after ") > 1200 {
 			t.Errorf("%s with data after 200 ms: %q, want woken after about 200 ms", mode, out)
@@ -279,7 +279,8 @@ func init() {
 }
 
 // deadlineClient opens path with package os and reads with a 300 ms
-// deadline that expires, then, after printing "waiting", with a 5 s one.
+// deadline that expires. It then prints "waiting" and reads with a 5 s
+// deadline.
 func deadlineClient(path string) int {
 	f, err := os.OpenFile(path, os.O_RDWR, 0)
 	if err != nil {
@@ -319,8 +320,8 @@ func checkDeadline(t *testing.T, first, second string) {
 }
 
 // TestReadDeadline reads a Go-served path from another process with
-// package os, which registers it with the runtime's poller: a deadline
-// expires, and data that arrives wakes the reader.
+// package os, which registers it with the runtime's poller. It checks
+// that a deadline expires and that data that arrives wakes the reader.
 func TestReadDeadline(t *testing.T) {
 	q := newLineLog()
 	path, tr := serveLog(t, "deadline", q, 1)
@@ -356,8 +357,8 @@ func TestReadDeadline(t *testing.T) {
 }
 
 // TestReadDeadlineSelf does the same in one process, which serves the
-// path and reads it with GOMAXPROCS=1 (before the runtime released its P
-// for the time of an ionotify message, this deadlocked).
+// path and reads it with GOMAXPROCS=1. This deadlocks unless the runtime
+// releases its P while it waits for the answer to an ionotify message.
 func TestReadDeadlineSelf(t *testing.T) {
 	if !inChild("TestReadDeadlineSelf") {
 		out := runChild(t, "TestReadDeadlineSelf", 20*time.Second, "GOMAXPROCS=1")
@@ -392,8 +393,8 @@ func TestReadDeadlineSelf(t *testing.T) {
 }
 
 // TestManyReaders blocks 64 goroutines in Read on 64 opens of one path
-// whose lines form a queue, then adds 64 lines one at a time: each wakes
-// one reader.
+// whose lines form a queue, then adds 64 lines one at a time. Each line
+// must wake one reader.
 func TestManyReaders(t *testing.T) {
 	q := newLineLog()
 	q.consume = true
@@ -457,9 +458,9 @@ func TestManyReaders(t *testing.T) {
 
 // TestSelfOpenResmgr and TestSelfOpenGCResmgr are TestSelfOpen and
 // TestSelfOpenGC (selfopen_qnx_test.go) with the path served by package
-// resmgr instead of the minimal server of notify_qnx_test.go: a character
-// device whose first read of each open fails with EAGAIN, so that the
-// poller arms it, and whose arm finds input at once.
+// resmgr instead of the minimal server of notify_qnx_test.go. The path is
+// a character device whose first read of each open fails with EAGAIN, so
+// that the poller arms it. Its arm finds input immediately.
 func TestSelfOpenResmgr(t *testing.T) {
 	if !inChild("TestSelfOpenResmgr") {
 		out := runChild(t, "TestSelfOpenResmgr", 10*time.Second, "GOMAXPROCS=1")
@@ -532,7 +533,7 @@ type helloReader struct {
 func (r *helloReader) Read(ctx context.Context, p []byte, off int64) (int, error) {
 	n, err := r.logReader.Read(ctx, p, off)
 	if errors.Is(err, resmgr.ErrWouldBlock) && !r.fresh && r.next == 1 {
-		return 0, io.EOF // read all: the end
+		return 0, io.EOF // all was read, so this is the end
 	}
 	return n, err
 }
@@ -543,11 +544,16 @@ func (r *helloReader) Close() error {
 }
 
 // pollReader is a reader process of TestPollStress. arg is
-// "PATH|DEADLINE": it reads with package os, each Read with the deadline,
-// until the record "end", and prints its counts as pollclient stress
-// does: a summary line, then every Read that held it more than 100 ms
-// beyond what it waited for (its deadline if it timed out, else nothing),
-// "wait read START MS timeout|data", START in Unix nanoseconds.
+// "PATH|DEADLINE". pollReader reads PATH with package os until the record
+// "end", and each Read has the deadline. It then prints its counts as
+// pollclient stress does. The output is a summary line, followed by one
+// line for every Read that held it more than 100 ms beyond what it waited
+// for:
+//
+//	wait read START MS timeout|data
+//
+// START is in Unix nanoseconds. For a Read that timed out, only the time
+// beyond its deadline counts. For any other Read, its whole time counts.
 func pollReader(arg string) int {
 	path, ds, _ := strings.Cut(arg, "|")
 	d, _ := time.ParseDuration(ds)
@@ -618,28 +624,35 @@ func pollReader(arg string) int {
 	}
 }
 
-// TestPollStress serves one path, a log that gains a record at random
-// intervals, to 8 C clients blocked in poll() and 8 Go reader processes
-// blocked in Read with deadlines, plus 4 more (2 of each) that are killed
-// at random times while they wait, for the duration -pollstress, while
-// every process gets SIGURG as fast as one goroutine can send it. Every
-// surviving reader must read every record from its first on, every open
-// must be closed, and no event may be delivered after its client went.
+// TestPollStress serves one path to many readers for the duration
+// -pollstress. The path is a log that gains a record at random intervals.
+// The readers are 8 C clients blocked in poll() and 8 Go reader processes
+// blocked in Read with deadlines. Four more readers, two of each kind,
+// are killed at random times while they wait. Meanwhile every process
+// gets SIGURG as fast as one goroutine can send it. The test checks
+// these rules:
 //
-// No reader may wait past its timeout or deadline by more than a second
-// unless a reader of the other kind was held as long over the same time.
-// On a QEMU target whose host is loaded, the whole guest stops for seconds
-// now and then: every thread waits, the server, the writer and readers of
-// both kinds alike, and a wait that spans the stop ends either with a
-// timeout, which pollclient and pollReader count as late, or with the data
-// the writer adds when it runs again, which they do not; which of the two
-// is a race, and a stop may be split over two calls of one reader and fall
-// within one call of another. So each reader reports every call that held
-// it, and a late wait must be matched by a reader of the other kind held,
-// in calls that overlap it, for at least its lateness less a second. A Go
-// reader late while no C reader in poll() was held as long (or the
-// reverse) points at its own kind's wake-up path: the runtime's poller and
-// timers, or the C library's poll().
+//   - Every surviving reader reads every record from its first on.
+//   - Every open is closed.
+//   - No event is delivered after its client went.
+//   - No reader waits past its timeout or deadline by more than a second,
+//     unless a reader of the other kind was held as long over the same
+//     time.
+//
+// On a QEMU target whose host is loaded, the whole guest stops for
+// seconds now and then. The server, the writer and the readers of both
+// kinds all wait. A wait that spans the stop ends either with a timeout
+// or with the data that the writer adds when it runs again. Which of the
+// two happens is a race. pollclient and pollReader count the timeout as
+// late, and the data not. A stop may also be split over two calls of one
+// reader and fall within one call of another.
+//
+// So each reader reports every call that held it. A late wait must be
+// matched by a reader of the other kind held, in calls that overlap it,
+// for at least its lateness less a second. A late Go reader with no C
+// reader in poll() held as long points at the Go wake-up path, that is
+// the runtime's poller and timers. A late C reader with no Go reader held
+// as long points at the C library's poll().
 func TestPollStress(t *testing.T) {
 	if *pollClient == "" {
 		t.Skip("no -pollclient")
@@ -745,11 +758,12 @@ func TestPollStress(t *testing.T) {
 	}
 	stop()
 	bg.Wait()
-	// A wait is a call of a reader (a poll or read of a C client, a Read of
-	// a Go reader) that held it more than 100 ms past what it waited for:
-	// held to end is that part (from its timeout or deadline on if it timed
-	// out, else all of it), in Unix nanoseconds. It is late if it timed out
-	// more than a second after its timeout or deadline.
+	// A wait is a call of a reader that held it more than 100 ms past what
+	// it waited for. The call is a poll or read of a C client, or a Read
+	// of a Go reader. held and end bound that part, in Unix nanoseconds.
+	// For a call that timed out, the part starts at its timeout or
+	// deadline. For any other call, it is the whole call. A wait is late
+	// if it timed out more than a second after its timeout or deadline.
 	const timeout = 300 * time.Millisecond
 	type wait struct {
 		kind      string

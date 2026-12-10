@@ -1,4 +1,4 @@
-/* M0 smoke test: a C program built with the SDP's qcc. */
+/* The C smoke test of scripts/hello-c-check.sh, built with the SDP's qcc. */
 #include <stdio.h>
 #include <sys/utsname.h>
 

@@ -23,17 +23,18 @@ import (
 )
 
 // The checks below run in a child process that changes its root directory
-// to a scratch directory holding its own /etc/resolv.conf, /etc/hosts,
-// /etc/passwd and /etc/group. Both resolvers and the C library's user and
-// group functions read those files, so the child can be pointed at a DNS
-// server of its own and at users the system does not have, without
-// touching the system's configuration. The DNS server runs in the parent
-// on 127.0.0.1 port 53, the only port a resolv.conf can name.
+// to a scratch directory. That directory holds a separate
+// /etc/resolv.conf, /etc/hosts, /etc/passwd and /etc/group. Both resolvers
+// and the C library's user and group functions read those files. So the
+// child can be pointed at a separate DNS server and at users the system
+// does not have, without touching the system's configuration. The DNS
+// server runs in the parent on 127.0.0.1 port 53, the only port a
+// resolv.conf can name.
 //
 // socket() reaches the network stack through the node /dev/socket/FAMILY,
 // so under the new root it fails with EAFNOSUPPORT. A path manager link
-// (as ln -sP makes) from the scratch directory's dev/socket to /dev/socket
-// gives the child its sockets; the parent removes the link afterwards.
+// (ln -sP) from the scratch directory's dev/socket to /dev/socket gives
+// the child its sockets. The parent removes the link afterwards.
 
 const chrootEnv = "NETCGO_CHROOT"
 
@@ -132,8 +133,8 @@ func chrootChecks() {
 		fmt.Printf("dns query: %s %s edns=%v\n", q.name, typeName(q.typ), q.edns)
 	}
 	// from reports how the queries for name and one of the types were
-	// sent: "C" without EDNS, "Go" with it, "none" if there was none, or
-	// "both".
+	// sent. It returns "C" for queries without EDNS, "Go" for queries with
+	// it, "both", or "none" if there was no query.
 	from := func(name string, types ...uint16) string {
 		c, g := false, false
 		for _, q := range qs {
@@ -155,7 +156,8 @@ func chrootChecks() {
 		}
 		return "none"
 	}
-	// "C": without EDNS(0), from libsocket; "Go": from net's own resolver.
+	// "C" queries come from libsocket without EDNS(0). "Go" queries come
+	// from the Go resolver of net.
 	if netcgoTag {
 		check("chroot: host queries by getaddrinfo (C)", from(hostName, typeA, typeAAAA) == "C", "%s", from(hostName, typeA, typeAAAA))
 		check("chroot: CNAME query by res_nsearch (C)", from(aliasName, typeCNAME) == "C", "%s", from(aliasName, typeCNAME))
@@ -165,13 +167,13 @@ func chrootChecks() {
 		check("chroot: alias queries by Go's resolver", from(aliasName, typeA, typeAAAA, typeCNAME) == "Go", "%s", from(aliasName, typeA, typeAAAA, typeCNAME))
 		check("chroot: PTR query by Go's resolver", from(ptrName, typePTR) == "Go", "%s", from(ptrName, typePTR))
 	}
-	// net uses its own resolver for these on every Unix system.
+	// net uses the Go resolver for these on every Unix system.
 	check("chroot: MX, NS, TXT and SRV queries by Go's resolver", from(zone, typeMX, typeNS, typeTXT) == "Go" && from(srvName, typeSRV) == "Go",
 		"zone %s, SRV %s", from(zone, typeMX, typeNS, typeTXT), from(srvName, typeSRV))
 	check("chroot: no query for a name in the chroot's /etc/hosts", from("filehost.cgonet.test.", typeA, typeAAAA) == "none", "%s", from("filehost.cgonet.test.", typeA, typeAAAA))
 }
 
-// chrootChild runs in the child: it changes its root to dir and checks the
+// chrootChild runs in the child. It changes its root to dir and checks the
 // answers of net and os/user there.
 func chrootChild(dir string) {
 	if err := syscall.Chroot(dir); err != nil {
@@ -215,10 +217,12 @@ func chrootChild(dir string) {
 	var dnsErr *net.DNSError
 	check(`chroot: LookupHost("missing.cgonet.test") is not found`, errors.As(err, &dnsErr) && dnsErr.IsNotFound, "err %v", err)
 
-	// os/user with users and groups the system does not have: IDs above
-	// 1<<31 (uid_t and gid_t are signed on QNX), entries longer than the
-	// buffer sysconf suggests (getpwnam_r and getgrnam_r return ERANGE and
-	// the lookup retries with a larger one), a user in many groups.
+	// os/user with users and groups the system does not have:
+	//   - IDs above 1<<31, because uid_t and gid_t are signed on QNX
+	//   - entries longer than the buffer sysconf suggests. getpwnam_r and
+	//     getgrnam_r return ERANGE, and the lookup retries with a larger
+	//     buffer.
+	//   - a user in many groups
 	u, err := user.Lookup("bignum")
 	check(`chroot: user.Lookup("bignum") has uid 4294967294, gid 4294967293`, err == nil && u.Uid == "4294967294" && u.Gid == "4294967293", "%s, err %v", userString(u), err)
 	u, err = user.LookupId("4294967294")

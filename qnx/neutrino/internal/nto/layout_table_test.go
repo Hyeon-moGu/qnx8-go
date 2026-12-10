@@ -12,9 +12,9 @@ import (
 
 // layoutStructs maps every structure that qnx/tests/neutrino/sizes.c
 // describes to the Go type generated from it, member by member. TestLayout
-// (on the target) and TestCrossLayout (on the build host, for both
-// architectures) compare the Go types with the C compiler's numbers
-// through it.
+// and TestCrossLayout compare the Go types with the C compiler's numbers
+// through it. TestLayout runs on the target. TestCrossLayout runs on the
+// build host, for both architectures.
 var layoutStructs = []layoutStruct{
 	{"struct _msg_info", "MsgInfo", []layoutMember{
 		{"nd", "Nd", 0}, {"srcnd", "Srcnd", 0}, {"pid", "Pid", 0}, {"tid", "Tid", 0}, {"chid", "Chid", 0},
@@ -51,7 +51,7 @@ var layoutStructs = []layoutStruct{
 	{"struct __stat_t64_2008", "Stat64_2008", []layoutMember{
 		{"st_mode", "Mode", 0}, {"st_size", "Size", 0}, {"st_mtim", "Mtime", 0}, {"st_ctim", "Ctime", 0}}},
 	// The members of struct sigevent after sigev_notify are in unions,
-	// which cgo makes byte arrays; the package reaches them through the
+	// which cgo makes byte arrays. The package reaches them through the
 	// SIGEV_*_OFF constants, which TestLayoutConstants checks against these.
 	{"struct sigevent", "Sigevent", []layoutMember{
 		{"sigev_notify", "Notify", 0}, {"sigev_coid", "X__sigev_un1", 0}, {"sigev_handle", "X__sigev_un1", 0},
@@ -77,6 +77,15 @@ var layoutStructs = []layoutStruct{
 		{"mtime_ns", "Mtime_ns", 0}}},
 	{"struct sched_param", "SchedParam", []layoutMember{
 		{"sched_priority", "Priority", 0}, {"sched_curpriority", "Curpriority", 0}, {"__ss_un", "X__ss_un", 0}}},
+	{"struct _client_info", "ClientInfo", []layoutMember{
+		{"nd", "Nd", 0}, {"pid", "Pid", 0}, {"sid", "Sid", 0}, {"flags", "Flags", 0}, {"cred", "Cred", 0}}},
+	{"struct _cred_info", "CredInfo", []layoutMember{
+		{"ruid", "Ruid", 0}, {"euid", "Euid", 0}, {"suid", "Suid", 0}, {"rgid", "Rgid", 0}, {"egid", "Egid", 0},
+		{"sgid", "Sgid", 0}, {"ngroups", "Ngroups", 0}, {"grouplist", "Grouplist", 0}}},
+	{"struct _client_able", "ClientAble", []layoutMember{
+		{"ability", "Ability", 0}, {"flags", "Flags", 0}, {"range_lo", "Lo", 0}, {"range_hi", "Hi", 0}}},
+	{"struct _io_pathconf", "IoPathconf", []layoutMember{
+		{"type", "Type", 0}, {"combine_len", "Len", 0}, {"name", "Name", 0}}},
 }
 
 type layoutStruct struct {
@@ -89,8 +98,8 @@ type layoutMember struct {
 	Add   uintptr // where the member starts within the field
 }
 
-// goLayout answers questions about the Go types: the size of a type, and
-// the offset of a field in it.
+// goLayout answers questions about the Go types. It gives the size of a
+// type and the offset of a field in it.
 type goLayout interface {
 	size(goType string) (uintptr, bool)
 	offset(goType, field string) (uintptr, bool)

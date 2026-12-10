@@ -50,7 +50,7 @@ func TestRequestErrors(t *testing.T) {
 	if _, err := DecodeRequest(b); err != ErrFormat {
 		t.Errorf("DecodeRequest with a non-zero reserved field: %v", err)
 	}
-	// A name that fills all 16 bytes has no NUL: it decodes, and the
+	// A name that fills all 16 bytes has no NUL. It decodes, and the
 	// store then rejects it as too long.
 	b[3] = 0
 	copy(b[8:24], "abcdefghijklmnop")

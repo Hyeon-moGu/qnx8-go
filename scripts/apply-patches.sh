@@ -11,7 +11,7 @@ commit=$(upstream_get commit)
 cd "$QNX8GO_GOROOT"
 
 if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
-    echo "uncommitted changes in $QNX8GO_GOROOT; commit or stash them first" >&2
+    echo "uncommitted changes in $QNX8GO_GOROOT. Commit or stash them first." >&2
     exit 1
 fi
 git am --abort >/dev/null 2>&1 || true
@@ -24,7 +24,7 @@ git checkout --quiet -B "$QNX8GO_BRANCH" "$commit"
 shopt -s nullglob
 patches=("$QNX8GO_ROOT"/patches/*.patch)
 if [ ${#patches[@]} -eq 0 ]; then
-    echo "no patches; $QNX8GO_BRANCH is at $commit"
+    echo "no patches, $QNX8GO_BRANCH is at $commit"
     exit 0
 fi
 git -c user.name=qnx8go -c user.email=qnx8go@invalid \

@@ -6,8 +6,8 @@
 // bbolt reads pages through a read-only MAP_SHARED mapping of the file and
 // writes them with pwrite, so this shows whether the mapping sees what
 // was written (qnx/tests/facts/mmapfile.c). Each phase prints one line
-// ending in PASS or FAIL, naming the first key or check that failed; a
-// panic inside bbolt is caught and reported as the failure of its phase.
+// that ends in PASS or FAIL and names the first key or check that failed.
+// A panic inside bbolt is caught and reported as the failure of its phase.
 // The exit status is 1 if any phase failed.
 package main
 
@@ -31,11 +31,12 @@ var (
 
 const size = 100
 
-var bucket = []byte("m8")
+var bucket = []byte("qnx")
 
 func key(i int) []byte { return []byte(fmt.Sprintf("k%06d", i)) }
 
-// value i of generation g: generation 0 is the first write, 1 the update.
+// value returns the value of key i in generation g. Generation 0 is the
+// first write, and generation 1 is the update.
 func value(i, g int) []byte { return check.Payload(uint64(g*10000000+i), size) }
 
 // phase runs f, turning a panic into an error.

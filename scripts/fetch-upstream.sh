@@ -13,7 +13,8 @@ bootstrap=$(upstream_get bootstrap)
 
 mkdir -p "$QNX8GO_WORK"
 
-# Bootstrap toolchain (official binary release, checksum from go.dev).
+# The bootstrap toolchain is the official binary release, checked against
+# the checksum that go.dev publishes.
 if [ ! -x "$QNX8GO_BOOTSTRAP/bin/go" ] || \
    [ "$("$QNX8GO_BOOTSTRAP/bin/go" env GOVERSION)" != "$bootstrap" ]; then
     f=$bootstrap.linux-amd64.tar.gz

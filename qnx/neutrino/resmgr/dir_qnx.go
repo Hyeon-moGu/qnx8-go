@@ -20,9 +20,9 @@ import (
 )
 
 // The connect message (_IO_CONNECT) names a path relative to the linked
-// one: "" for the link itself, "sub/name" below a directory. What QNX
-// 8.0's programs send was measured with the C framework's resource
-// manager (qnx/tests/neutrino/dirfacts.c) and is described in doc.go.
+// one. The path is "" for the link itself and "sub/name" below a
+// directory. doc.go describes what QNX 8.0's programs send, as the C
+// framework's resource manager sees it (qnx/tests/neutrino/dirfacts.c).
 
 // A node is a resolved path.
 type node struct {
@@ -31,9 +31,9 @@ type node struct {
 	ino uint64 // the inode the Server derives for it
 }
 
-// splitPath splits a connect message's path into its components,
-// dropping empty ones and "."; ".." removes the component before it (the
-// C library resolves ".." before it sends a path, so it is rare).
+// splitPath splits a connect message's path into its components and
+// drops empty ones and ".". A ".." removes the component before it. This
+// is rare because the C library resolves ".." before it sends a path.
 func splitPath(p string) []string {
 	var comps []string
 	for _, c := range strings.Split(p, "/") {
@@ -129,23 +129,36 @@ func (s *Server) connect(m *neutrino.Message, msg []byte) {
 		s.tracef("connect open%s ioflag=%#x (read=%v write=%v) mode=%#o", inPath, c.Ioflag, req.Read, req.Write, c.Mode)
 		key := bindKey{m.Info.SCOID, m.Info.COID}
 		pid := m.Info.PID
-		eflag, mode := c.Eflag, c.Mode
-		s.start(rcvid, func(ctx context.Context) reply { return s.open(ctx, l, comps, req, eflag, mode, key, pid) })
+		eflag, mode, ioflag := c.Eflag, c.Mode, c.Ioflag
+		s.start(rcvid, func(ctx context.Context) reply { return s.open(ctx, l, comps, req, ioflag, eflag, mode, key, pid) })
 	case nto.IO_CONNECT_COMBINE, nto.IO_CONNECT_COMBINE_CLOSE:
 		if c.Extra_len == 0 && c.Subtype == nto.IO_CONNECT_COMBINE_CLOSE {
-			// An open that is closed at once, with no I/O message: an
-			// access check (access(2), and chdir after its stat).
+			// An open that is closed immediately, with no I/O message, is
+			// an access check. access(2) sends it with the bits it asks
+			// for and with O_REALIDS, and eaccess(2) without O_REALIDS.
+			// chdir sends it after its stat.
 			s.tracef("connect combine-close%s (access check) ioflag=%#x", inPath, c.Ioflag)
+			ioflag, scoid := c.Ioflag, m.Info.SCOID
 			s.start(rcvid, func(ctx context.Context) reply {
-				if _, err := s.walk(ctx, l, comps); err != nil {
+				n, err := s.walk(ctx, l, comps)
+				if err != nil {
 					return fail(errnoOf(err))
+				}
+				if want := wants(ioflag); s.checks && want != 0 {
+					cl, err := clientOf(scoid, ioflag&nto.O_REALIDS != 0)
+					if err != nil {
+						return fail(errnoOf(err))
+					}
+					if e := cl.check(ctx, n.h, want); e != 0 {
+						return fail(e)
+					}
 				}
 				return reply{}
 			})
 			return
 		}
-		// The I/O message follows the path, 8-byte aligned (observed:
-		// facts.c "combine"), and is extra_len bytes long.
+		// The I/O message follows the path at the next 8-byte boundary
+		// and is extra_len bytes long (facts.c, "combine").
 		if at+int(c.Extra_len) > len(msg) || c.Extra_len < 2 {
 			rcvid.Error(syscall.EINVAL)
 			return
@@ -154,11 +167,22 @@ func (s *Server) connect(m *neutrino.Message, msg []byte) {
 		t := *(*uint16)(unsafe.Pointer(&sub[0]))
 		if c.Subtype == nto.IO_CONNECT_COMBINE_CLOSE &&
 			(t == nto.IO_CHMOD || t == nto.IO_CHOWN || t == nto.IO_UTIME || t == nto.IO_UTIME64) {
-			// chmod(), chown(), utime() of a path (dirfacts.c).
-			s.setAttr(rcvid, sub, func(ctx context.Context) (Handler, uint64, error) {
+			// chmod, chown or utime of a path (dirfacts.c).
+			s.setAttr(m, sub, func(ctx context.Context) (Handler, uint64, error) {
 				n, err := s.walk(ctx, l, comps)
 				return n.h, n.ino, err
 			}, inPath)
+			return
+		}
+		if c.Subtype == nto.IO_CONNECT_COMBINE_CLOSE && t == nto.IO_PATHCONF {
+			// pathconf(2) of a path.
+			r := s.pathconf(sub)
+			s.start(rcvid, func(ctx context.Context) reply {
+				if _, err := s.walk(ctx, l, comps); err != nil {
+					return fail(errnoOf(err))
+				}
+				return r
+			})
 			return
 		}
 		if c.Subtype != nto.IO_CONNECT_COMBINE_CLOSE || t != nto.IO_STAT {
@@ -178,15 +202,16 @@ func (s *Server) connect(m *neutrino.Message, msg []byte) {
 		})
 	case nto.IO_CONNECT_UNLINK:
 		rmdir := c.Mode&nto.S_IFMT == nto.S_IFDIR // rmdir sends S_IFDIR, unlink S_IFLNK (dirfacts.c)
+		scoid := m.Info.SCOID
 		s.start(rcvid, func(ctx context.Context) reply {
-			r := s.remove(ctx, l, comps, rmdir)
+			r := s.remove(ctx, l, comps, rmdir, scoid)
 			s.tracef("connect unlink%s rmdir=%v: %s", inPath, rmdir, r.describe())
 			return r
 		})
 	case nto.IO_CONNECT_MKNOD:
-		mode := c.Mode
+		mode, scoid := c.Mode, m.Info.SCOID
 		s.start(rcvid, func(ctx context.Context) reply {
-			r := s.mkdir(ctx, l, comps, mode)
+			r := s.mkdir(ctx, l, comps, mode, scoid)
 			s.tracef("connect mknod%s mode=%#o: %s", inPath, mode, r.describe())
 			return r
 		})
@@ -199,14 +224,15 @@ func (s *Server) connect(m *neutrino.Message, msg []byte) {
 			return
 		}
 		from := cstr(msg[at : at+int(c.Extra_len)])
+		scoid := m.Info.SCOID
 		s.start(rcvid, func(ctx context.Context) reply {
-			r := s.rename(ctx, l, splitPath(from), comps)
+			r := s.rename(ctx, l, splitPath(from), comps, scoid)
 			s.tracef("connect rename%s from %s: %s", inPath, quote(from), r.describe())
 			return r
 		})
 	default:
-		// readlink, link, mount: what the C framework answers without
-		// handlers of its own.
+		// readlink, link and mount get ENOSYS. The C framework answers
+		// the same when its server sets no handler for them.
 		s.tracef("connect subtype=%d%s: ENOSYS", c.Subtype, inPath)
 		rcvid.Error(syscall.ENOSYS)
 	}
@@ -233,8 +259,14 @@ func (r reply) describe() string {
 	return r.errno.Error()
 }
 
-// open serves _IO_CONNECT_OPEN.
-func (s *Server) open(ctx context.Context, l *link, comps []string, req *OpenRequest, eflag uint8, mode uint32, key bindKey, pid int) reply {
+// open serves _IO_CONNECT_OPEN. ioflag is that of the message.
+func (s *Server) open(ctx context.Context, l *link, comps []string, req *OpenRequest, ioflag uint32, eflag uint8, mode uint32, key bindKey, pid int) reply {
+	ci, err := req.Client.SCOID.ClientInfo()
+	if err != nil {
+		return fail(errnoOf(err))
+	}
+	req.Cred = ci.Cred
+	cl := newClient(req.Client.SCOID, ci, ioflag&nto.O_REALIDS != 0)
 	n, err := s.walk(ctx, l, comps)
 	if err != nil {
 		if !isNotExist(err) || req.Flags&nto.O_CREAT == 0 || len(comps) == 0 {
@@ -249,6 +281,13 @@ func (s *Server) open(ctx context.Context, l *link, comps []string, req *OpenReq
 		if !ok {
 			return fail(syscall.ENOENT)
 		}
+		// A new name needs write permission on its directory, and nothing
+		// on the new file, as in _iofunc_create of the C framework.
+		if s.checks {
+			if e := cl.check(ctx, parent.h, permW); e != 0 {
+				return fail(e)
+			}
+		}
 		name := comps[len(comps)-1]
 		h, err := cr.Create(ctx, name, os.FileMode(mode).Perm())
 		if err != nil {
@@ -261,6 +300,12 @@ func (s *Server) open(ctx context.Context, l *link, comps []string, req *OpenReq
 		n.ino = l.inode(n.rel)
 	} else if req.Flags&nto.O_CREAT != 0 && req.Flags&nto.O_EXCL != 0 {
 		return fail(syscall.EEXIST)
+	} else if s.checks {
+		// The access the open asks for, as in _iofunc_open. An open
+		// for none, as stat(2) makes, needs no permission.
+		if e := cl.check(ctx, n.h, wants(ioflag)); e != 0 {
+			return fail(e)
+		}
 	}
 	o := &openFile{h: n.h, ino: n.ino, read: req.Read, write: req.Write, refs: 1}
 	o.flags.Store(int32(req.Flags))
@@ -268,7 +313,7 @@ func (s *Server) open(ctx context.Context, l *link, comps []string, req *OpenReq
 		if req.Write {
 			return fail(syscall.EISDIR)
 		}
-		parentIno := n.ino // the parent of the link is not ours: as a mount point's ".."
+		parentIno := n.ino // the link's parent is not ours, like the ".." of a mount point
 		if len(comps) > 0 {
 			parentIno = l.inode(parentRel(n.rel))
 		}
@@ -310,7 +355,7 @@ func parentRel(rel string) string {
 // name.
 func (s *Server) entry(ctx context.Context, l *link, comps []string) (DirHandler, string, error) {
 	if len(comps) == 0 {
-		// The link itself: its directory is not ours.
+		// The path is the link itself, and its directory is not ours.
 		return nil, "", syscall.ENOSYS
 	}
 	parent, err := s.walk(ctx, l, comps[:len(comps)-1])
@@ -324,8 +369,8 @@ func (s *Server) entry(ctx context.Context, l *link, comps []string) (DirHandler
 	return d, comps[len(comps)-1], nil
 }
 
-// remove serves unlink(2) and rmdir(2).
-func (s *Server) remove(ctx context.Context, l *link, comps []string, rmdir bool) reply {
+// remove serves unlink(2) and rmdir(2) for the client of scoid.
+func (s *Server) remove(ctx context.Context, l *link, comps []string, rmdir bool, scoid neutrino.ServerConnectionID) reply {
 	d, name, err := s.entry(ctx, l, comps)
 	if err != nil {
 		return fail(errnoOf(err))
@@ -333,6 +378,9 @@ func (s *Server) remove(ctx context.Context, l *link, comps []string, rmdir bool
 	rm, ok := d.(Remover)
 	if !ok {
 		return fail(syscall.ENOSYS)
+	}
+	if e := s.mayModify(ctx, d, scoid); e != 0 {
+		return fail(e)
 	}
 	h, err := d.Lookup(ctx, name)
 	if err == nil && h == nil {
@@ -354,8 +402,9 @@ func (s *Server) remove(ctx context.Context, l *link, comps []string, rmdir bool
 	return reply{}
 }
 
-// mkdir serves mknod(2) with S_IFDIR, which mkdir(2) sends.
-func (s *Server) mkdir(ctx context.Context, l *link, comps []string, mode uint32) reply {
+// mkdir serves mknod(2) with S_IFDIR, which mkdir(2) sends, for the
+// client of scoid.
+func (s *Server) mkdir(ctx context.Context, l *link, comps []string, mode uint32, scoid neutrino.ServerConnectionID) reply {
 	if mode&nto.S_IFMT != nto.S_IFDIR {
 		return fail(syscall.ENOSYS)
 	}
@@ -367,6 +416,9 @@ func (s *Server) mkdir(ctx context.Context, l *link, comps []string, mode uint32
 	if !ok {
 		return fail(syscall.ENOSYS)
 	}
+	if e := s.mayModify(ctx, d, scoid); e != 0 {
+		return fail(e)
+	}
 	if h, err := d.Lookup(ctx, name); err == nil && h != nil {
 		return fail(syscall.EEXIST)
 	}
@@ -376,8 +428,8 @@ func (s *Server) mkdir(ctx context.Context, l *link, comps []string, mode uint32
 	return reply{}
 }
 
-// rename serves rename(2) within one directory.
-func (s *Server) rename(ctx context.Context, l *link, from, to []string) reply {
+// rename serves rename(2) within one directory for the client of scoid.
+func (s *Server) rename(ctx context.Context, l *link, from, to []string, scoid neutrino.ServerConnectionID) reply {
 	d, newName, err := s.entry(ctx, l, to)
 	if err != nil {
 		return fail(errnoOf(err))
@@ -389,6 +441,9 @@ func (s *Server) rename(ctx context.Context, l *link, from, to []string) reply {
 	if !ok {
 		return fail(syscall.ENOSYS)
 	}
+	if e := s.mayModify(ctx, d, scoid); e != 0 {
+		return fail(e)
+	}
 	oldName := from[len(from)-1]
 	if h, err := d.Lookup(ctx, oldName); err != nil || h == nil {
 		return fail(syscall.ENOENT)
@@ -399,7 +454,7 @@ func (s *Server) rename(ctx context.Context, l *link, from, to []string) reply {
 	return reply{}
 }
 
-// dirList is the listing state of an open directory; openFile.mu
+// dirList is the listing state of an open directory. openFile.mu
 // protects it.
 type dirList struct {
 	h      DirHandler
@@ -407,13 +462,14 @@ type dirList struct {
 	rel    string
 	self   uint64     // the inode of "."
 	parent uint64     // the inode of ".."
-	ents   []DirEntry // the snapshot of this pass; nil before the first read
+	ents   []DirEntry // the snapshot of this pass, nil before the first read
 	pos    int        // the index of the next entry in ents
 }
 
-// direntSize is the size of the record for a name: struct dirent with the
-// name and its NUL, rounded up to 8 bytes, as a qnx6 file system and the
-// C framework's examples make them (dirfacts.c).
+// direntSize is the size of the record for a name. The record is a
+// struct dirent with the name and its NUL, rounded up to 8 bytes. A qnx6
+// file system and the C framework's examples make records the same way
+// (dirfacts.c).
 func direntSize(name string) int {
 	return (nto.DIRENT_NAME_OFF + len(name) + 1 + 7) &^ 7
 }
@@ -423,10 +479,10 @@ func validName(name string) bool {
 	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, "/\x00")
 }
 
-// readDir answers a read of an open directory: _IO_XTYPE_READDIR returns
-// the next struct dirent records that fit in n bytes, 0 at the end. On an
-// open file, _IO_XTYPE_READDIR gets ENOTDIR; on a directory, other reads
-// get EISDIR.
+// readDir answers a read of an open directory. A read of type
+// _IO_XTYPE_READDIR returns the next struct dirent records that fit in n
+// bytes, and 0 at the end. On an open file, _IO_XTYPE_READDIR gets
+// ENOTDIR. On a directory, other reads get EISDIR.
 func (s *Server) readDir(ctx context.Context, o *openFile, xtype uint32, n int) reply {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -467,7 +523,7 @@ func (s *Server) readDir(ctx context.Context, o *openFile, xtype uint32, n int) 
 		}
 		var rec nto.Dirent
 		rec.Ino = e.Ino
-		rec.Offset = int64(d.pos + 1) // where the next entry starts: seekdir goes there
+		rec.Offset = int64(d.pos + 1) // where the next entry starts, for seekdir
 		rec.Reclen = int16(size)
 		rec.Namelen = int16(len(e.Name))
 		at := len(b)
@@ -482,9 +538,10 @@ func (s *Server) readDir(ctx context.Context, o *openFile, xtype uint32, n int) 
 	return reply{status: len(b), data: b}
 }
 
-// seek answers lseek on an open directory: SEEK_SET to an offset that a
-// record gave (seekdir), or to 0 (rewinddir), which starts a new pass with
-// a new snapshot; SEEK_CUR with 0 (telldir) returns the position.
+// seek answers lseek on an open directory. SEEK_SET moves to an offset
+// that a record gave (seekdir). SEEK_SET to 0 (rewinddir) starts a new
+// pass with a new snapshot. SEEK_CUR with 0 (telldir) returns the
+// position.
 func (d *dirList) seek(whence int, off int64) reply {
 	switch {
 	case whence == nto.SEEK_SET && off == 0:

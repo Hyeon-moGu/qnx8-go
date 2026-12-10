@@ -1,19 +1,19 @@
-// Command netcgo checks packages net and os/user built with cgo on QNX:
-// built with -tags netcgo, net resolves names with the C library's
-// getaddrinfo, getnameinfo and res_nsearch (in libsocket), and os/user
-// looks users and groups up with getpwuid_r, getpwnam_r, getgrgid_r,
-// getgrnam_r and getgrouplist. The program compares their answers with
-// the same C functions called directly.
+// Command netcgo checks packages net and os/user built with cgo on QNX.
+// Built with -tags netcgo, net resolves names with the C library's
+// getaddrinfo, getnameinfo and res_nsearch (in libsocket). os/user looks
+// users and groups up with getpwuid_r, getpwnam_r, getgrgid_r, getgrnam_r
+// and getgrouplist. The program compares their answers with the same C
+// functions called directly.
 //
 // Then, run as root, it serves a test zone on 127.0.0.1 port 53 and runs
-// itself again in a chroot whose /etc/resolv.conf names that server and
-// whose /etc/passwd and /etc/group hold users and groups made for the
-// checks (see chroot.go). The server tells from each query which resolver
-// sent it. No query leaves the target. Without root or with port 53 in
-// use, these checks print a "not run" line instead.
+// itself again in a chroot (see chroot.go). The /etc/resolv.conf of the
+// chroot names that server. Its /etc/passwd and /etc/group hold users and
+// groups made for the checks. The server tells from each query which
+// resolver sent it. No query leaves the target. Without root or with port
+// 53 in use, these checks print a "not run" line instead.
 //
-// Built without -tags netcgo, the program expects net to use its own
-// resolver for every lookup, as it does by default on QNX. It prints one
+// Built without -tags netcgo, the program expects net to use the Go
+// resolver for every lookup, which is the default on QNX. It prints one
 // line per check and exits with status 1 if any check failed. Run it with
 // GODEBUG=netdns=2 to see the resolver that net chose.
 package main
@@ -87,8 +87,8 @@ func check(what string, ok bool, format string, args ...any) {
 	fmt.Printf("%s: %s: %s\n", status, what, fmt.Sprintf(format, args...))
 }
 
-// notRun prints a line for checks that could not run; it is neither a pass
-// nor a failure.
+// notRun prints a line for checks that could not run. Such a line is
+// neither a pass nor a failure.
 func notRun(what, why string) {
 	fmt.Printf("not run: %s: %s\n", what, why)
 }
@@ -135,13 +135,13 @@ func main() {
 
 	// QNX's getpwnam_r, getpwuid_r, getgrnam_r and getgrgid_r return 0
 	// and a nil result for an entry that does not exist.
-	_, err = user.Lookup("m6-no-such-user")
+	_, err = user.Lookup("qnx8go-no-such-user")
 	_, isUnknown := err.(user.UnknownUserError)
 	check("user.Lookup of a missing user", isUnknown, "err %v", err)
 	_, err = user.LookupId("123456")
 	_, isUnknown = err.(user.UnknownUserIdError)
 	check("user.LookupId of a missing uid", isUnknown, "err %v", err)
-	_, err = user.LookupGroup("m6-no-such-group")
+	_, err = user.LookupGroup("qnx8go-no-such-group")
 	_, isUnknown = err.(user.UnknownGroupError)
 	check("user.LookupGroup of a missing group", isUnknown, "err %v", err)
 	_, err = user.LookupGroupId("123456")

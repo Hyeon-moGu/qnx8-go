@@ -1,31 +1,33 @@
 #!/usr/bin/env bash
 # Regenerate the machine-generated files of the qnx/neutrino module from the
 # QNX SDP 8.0 headers, and check its C-library imports against the SDP
-# libraries:
+# libraries.
+# Usage: scripts/gen-neutrino.sh
+# Environment: QNX_SDP, QNX8GO_WORK (see lib.sh)
+#
+# The generated files:
 #
 #   qnx/neutrino/internal/nto/ztypes_qnx_amd64.go   cgo -godefs types_qnx.go (ntox86_64-gcc)
 #   qnx/neutrino/internal/nto/ztypes_qnx_arm64.go   cgo -godefs types_qnx.go (ntoaarch64-gcc)
 #
 # Both architectures are generated on every run. The only edits made to the
-# cgo output are the build constraint and the type of name_attach_t's
-# dispatch pointer, which the package never follows (it becomes uintptr).
-# char is unsigned on aarch64; as for package syscall (gen-syscall.sh) the
-# arm64 file is generated with -fsigned-char so both files agree.
+# cgo output are the build constraint and the type of the dispatch pointer
+# of name_attach_t. The package never follows that pointer, so it becomes
+# uintptr. char is unsigned on aarch64. As for package syscall
+# (gen-syscall.sh), the arm64 file is generated with -fsigned-char so that
+# both files agree.
 #
 # Every //go:cgo_import_dynamic symbol of the module must be exported by
-# the SDP's libc.so.6 for both architectures (nm -D); the script fails if
-# one is missing.
+# the libc.so.6 of the SDP for both architectures (nm -D). The script fails
+# if one is missing.
 #
-# The layouts are then checked for both architectures without a target:
-# qnx/tests/neutrino/sizes.c, compiled with -DLAYOUT_ASM -S by the qcc of
-# each architecture, puts every size and offset it knows into the
-# assembly output, and TestCrossLayout (internal/nto, run on the build
-# host) compares them with the generated Go types laid out by go/types
-# as gc lays them out for that GOARCH. (TestLayout compares the same
-# lines printed by sizes.c on a target.)
-#
-# Usage: scripts/gen-neutrino.sh
-# Environment: QNX_SDP, QNX8GO_WORK (see lib.sh)
+# The layouts are then checked for both architectures without a target.
+# The qcc of each architecture compiles qnx/tests/neutrino/sizes.c with
+# -DLAYOUT_ASM -S, which puts every size and offset it knows into the
+# assembly output. TestCrossLayout (internal/nto, run on the build host)
+# compares them with the generated Go types, which go/types lays out as gc
+# does for that GOARCH. TestLayout compares the same lines when sizes.c
+# prints them on a target.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"

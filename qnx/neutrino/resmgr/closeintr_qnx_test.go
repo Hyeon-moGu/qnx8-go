@@ -23,14 +23,15 @@ import (
 	"github.com/Hyeon-moGu/qnx8-go/qnx/neutrino/resmgr"
 )
 
-// On QNX close(2) is an _IO_CLOSE message to the descriptor's server. If
-// a signal arrives while the caller waits for the server to receive it,
-// the C library's close returns EINTR and keeps the descriptor; the
-// server has not seen the message (qnx/tests/facts/closeintr.c, steps 2,
-// 3 and 5). Go installs its signal handlers without SA_RESTART, which
-// QNX does not have, and preempts goroutines with SIGURG, so os.File.Close
-// must finish such a close itself. The tests below hold the server and
-// send SIGURG to the closing thread.
+// On QNX close(2) is an _IO_CLOSE message to the descriptor's server. A
+// signal can arrive while the caller waits for the server to receive the
+// message. The C library's close then returns EINTR and keeps the
+// descriptor. The server has not seen the message
+// (qnx/tests/facts/closeintr.c, steps 2, 3 and 5). Go installs its
+// signal handlers without SA_RESTART, which QNX does not have. It also
+// preempts goroutines with SIGURG. So os.File.Close must finish such a
+// close itself. The tests below hold the server and send SIGURG to the
+// closing thread.
 
 // closeHandler counts opens and File.Close calls. If closeWait is not nil,
 // File.Close waits until it is closed.
@@ -69,11 +70,11 @@ func (f *closeFile) Close() error {
 	return nil
 }
 
-// serveClose registers h at a path of its own with trace as the Server's
-// trace function and serves it until the test ends.
+// serveClose registers h at a new path, with trace as the Server's trace
+// function, and serves it until the test ends.
 func serveClose(t *testing.T, h resmgr.Handler, trace func(string)) string {
 	t.Helper()
-	path := fmt.Sprintf("/dev/m7-closetest-%d", os.Getpid())
+	path := fmt.Sprintf("/dev/qnx8go-closetest-%d", os.Getpid())
 	srv, err := resmgr.Register(path, h, &resmgr.Options{Trace: trace})
 	if err != nil {
 		t.Fatal(err)
@@ -135,8 +136,8 @@ func closeUnderSignals(t *testing.T, f *os.File, hold time.Duration, release fun
 	}
 }
 
-// checkClosed checks that descriptor fd of path is free: fstat fails with
-// EBADF and the next open of the path gets the same number.
+// checkClosed checks that descriptor fd of path is free. fstat must fail
+// with EBADF, and the next open of the path must get the same number.
 func checkClosed(t *testing.T, path string, fd int) {
 	t.Helper()
 	var st syscall.Stat_t
@@ -156,18 +157,17 @@ func checkClosed(t *testing.T, path string, fd int) {
 }
 
 // TestCloseInterrupted closes an os.File while SIGURG is sent to the
-// closing thread every 10 ms.
+// closing thread every 10 ms. It has two subtests:
 //
-// send-blocked: the server's receive loop is held in its trace function
-// by a write on another descriptor, so the close message waits to be
-// received. Each signal ends that wait with EINTR and the descriptor stays
-// open; Close must still return nil, release the descriptor, and the
-// server must close the file exactly once.
-//
-// reply-blocked: the server has received the close and File.Close waits.
-// The Server's channel has _NTO_CHF_UNBLOCK, so the signals cannot end the
-// wait: the kernel sends the server an unblock pulse instead, and the
-// client gets the reply when File.Close returns.
+//   - send-blocked: A write on another descriptor holds the server's
+//     receive loop in its trace function, so the close message waits to
+//     be received. Each signal ends that wait with EINTR, and the
+//     descriptor stays open. Close must still return nil and release the
+//     descriptor. The server must close the file exactly once.
+//   - reply-blocked: The server has received the close, and File.Close
+//     waits. The Server's channel has _NTO_CHF_UNBLOCK, so the signals
+//     cannot end the wait. The kernel sends the server an unblock pulse
+//     instead. The client gets the reply when File.Close returns.
 func TestCloseInterrupted(t *testing.T) {
 	t.Run("send-blocked", func(t *testing.T) {
 		h := &closeHandler{}

@@ -9,42 +9,56 @@
  * program shows.
  *
  * The C server here is built with the framework as a C resource manager
- * normally is (resmgr_attach with _RESMGR_FLAG_DIR, iofunc_func_init,
- * iofunc_attr_init, iofunc_open_default, iofunc_stat_default, ...). It
- * serves a fixed tree:
+ * normally is. Among other functions, it uses:
+ *
+ *   - resmgr_attach with _RESMGR_FLAG_DIR
+ *   - iofunc_func_init and iofunc_attr_init
+ *   - iofunc_open_default and iofunc_stat_default
+ *
+ * It serves a fixed tree:
  *
  *   DIR/          directory 0755
  *   DIR/x         file 0644, "hello\n"
  *   DIR/sub/      directory 0755
  *   DIR/sub/y     file 0644, "nested\n"
  *
- * Its open handler resolves the path below DIR to a node; its read handler
- * returns file contents, and for a directory read with _IO_XTYPE_READDIR
- * struct dirent records in the form a qnx6 file system returns them
- * ("." and ".." first, each record 8-byte aligned, d_offset the position
- * of the next entry). Every other request goes to the framework's
- * defaults, and every message is logged as it is received, before the
- * framework handles it.
+ * Its open handler resolves the path below DIR to a node. Its read
+ * handler returns file contents. For a directory read with
+ * _IO_XTYPE_READDIR, it returns struct dirent records in the form a qnx6
+ * file system returns them:
+ *
+ *   - "." and ".." come first.
+ *   - Each record is 8-byte aligned.
+ *   - d_offset is the position of the next entry.
+ *
+ * Every other request goes to the framework's defaults. Every message is
+ * logged as it is received, before the framework handles it.
  *
  * Modes:
  *
- *   dirfacts              the facts: serves DIR = /dev/nto2-dirfacts-PID in a
- *                         thread, runs ls, cat, cd, find, stat, echo, rm,
- *                         mkdir, rmdir, mv, touch and C calls (opendir,
- *                         readdir, rewinddir, unlink, ...) against it and prints
- *                         the messages each sent and what it got; then the
- *                         same C calls against QNX's own servers
+ *   dirfacts              serves DIR at /dev/nto2-dirfacts-PID in a thread
+ *                         and runs the tools and C calls listed below
+ *                         against it. It prints the messages each one sent
+ *                         and what it got. It then makes the same C calls
+ *                         against QNX's own servers.
  *   dirfacts -serve PATH [-rw]
- *                         serves the tree at PATH until SIGTERM or SIGINT,
- *                         logging every message; with -rw it also creates
- *                         files (open with O_CREAT), writes and unlinks them,
- *                         as a C server that allows that does (the defaults
- *                         answer ENOSYS)
+ *                         serves the tree at PATH until SIGTERM or SIGINT
+ *                         and logs every message. With -rw it also creates
+ *                         files (open with O_CREAT), writes them and
+ *                         unlinks them, as a C server that allows that
+ *                         does. The defaults answer ENOSYS.
  *   dirfacts -raw PATH    prints the directory records of PATH as
  *                         _readx(_IO_XTYPE_READDIR) returns them, byte for
- *                         byte, then the stat of PATH and of every entry
+ *                         byte. It then prints the stat of PATH and of
+ *                         every entry.
  *
- * Run as root (resmgr_attach needs it).
+ * The first mode runs these against DIR:
+ *
+ *   - shell tools: ls cat cd find stat echo rm mkdir rmdir mv touch
+ *   - C calls such as opendir, readdir, rewinddir and unlink
+ *
+ * Run as root, because resmgr_attach needs it.
+ *
  * Build: qcc -Wall -Wextra -o dirfacts dirfacts.c
  */
 #include <errno.h>
@@ -70,7 +84,7 @@
 /* ---- the C server ------------------------------------------------------- */
 
 struct node {
-	iofunc_attr_t attr; /* first: the framework's attr is the node */
+	iofunc_attr_t attr; /* first, so that the framework's attr is the node */
 	char name[64];
 	char *data; /* a file's contents, len bytes */
 	size_t len;
@@ -295,8 +309,8 @@ static int c_open(resmgr_context_t *ctp, io_open_t *msg, RESMGR_HANDLE_T *handle
 	return r;
 }
 
-/* The other connect functions: log, then the framework's default (which
- * iofunc_func_init set, or ENOSYS where it set none). */
+/* The other connect functions log the result of the framework's default,
+ * which iofunc_func_init set. Where it set none, they return ENOSYS. */
 #define CWRAP(fn, mt, xt)                                                                 \
 	static int c_##fn(resmgr_context_t *ctp, mt *msg, RESMGR_HANDLE_T *handle, xt *x) { \
 		int r = cdefault.fn ? cdefault.fn(ctp, msg, handle, x) : ENOSYS;                \
@@ -305,8 +319,8 @@ static int c_open(resmgr_context_t *ctp, io_open_t *msg, RESMGR_HANDLE_T *handle
 	}
 CWRAP(rename, io_rename_t, io_rename_extra_t)
 
-/* unlink: the framework's default (none: ENOSYS), or with -rw the removal
- * of a file. */
+/* c_unlink calls the framework's default, or returns ENOSYS where there is
+ * none. With -rw it removes the file instead. */
 static int c_unlink(resmgr_context_t *ctp, io_unlink_t *msg, RESMGR_HANDLE_T *handle, void *x) {
 	int r;
 	if (!rw) {
@@ -360,8 +374,8 @@ static int c_read(resmgr_context_t *ctp, io_read_t *msg, RESMGR_OCB_T *vocb) {
 			logret("read", EISDIR);
 			return EISDIR;
 		}
-		/* entries: 0 ".", 1 "..", 2.. the children; the offset is the
-		 * index of the next entry */
+		/* Entry 0 is ".", entry 1 is ".." and the children follow. The
+		 * offset is the index of the next entry. */
 		static char out[4096];
 		size_t room = msg->i.nbytes < sizeof out ? msg->i.nbytes : sizeof out, used = 0;
 		for (;;) {
@@ -397,7 +411,7 @@ static int c_read(resmgr_context_t *ctp, io_read_t *msg, RESMGR_OCB_T *vocb) {
 	return _RESMGR_NOREPLY;
 }
 
-/* The other I/O functions: log the result of the framework's default. */
+/* The other I/O functions log the result of the framework's default. */
 #define IOWRAP(fn, mt)                                                        \
 	static int io_##fn(resmgr_context_t *ctp, mt *msg, RESMGR_OCB_T *ocb) { \
 		int r = iodefault.fn ? iodefault.fn(ctp, msg, ocb) : ENOSYS;        \
@@ -406,8 +420,8 @@ static int c_read(resmgr_context_t *ctp, io_read_t *msg, RESMGR_OCB_T *vocb) {
 	}
 IOWRAP(stat, io_stat_t)
 
-/* write: the framework's default, or with -rw the contents of the file
- * written at the offset. */
+/* io_write calls the framework's default. With -rw it writes the contents
+ * of a regular file at the offset instead. */
 static int io_write(resmgr_context_t *ctp, io_write_t *msg, RESMGR_OCB_T *vocb) {
 	iofunc_ocb_t *ocb = vocb;
 	int nonblock, r;
@@ -472,8 +486,8 @@ static int attach(const char *path) {
 	mknode(&nx, &root, "x", S_IFREG | 0644, "hello\n", 2);
 	mknode(&nsub, &root, "sub", S_IFDIR | 0755, NULL, 3);
 	mknode(&ny, &nsub, "y", S_IFREG | 0644, "nested\n", 4);
-	/* nlink as a file system has it: 2 for a directory, plus one for
-	 * each subdirectory */
+	/* nlink as a file system sets it, which is 2 for a directory plus one
+	 * for each subdirectory */
 	root.attr.nlink = 3;
 	nsub.attr.nlink = 2;
 	iofunc_func_init(_RESMGR_CONNECT_NFUNCS, &cfuncs, _RESMGR_IO_NFUNCS, &iofuncs);
@@ -534,8 +548,8 @@ static void printstat(const char *what, const char *path) {
 		printf("%s: lstat: %s\n", what, strerror(errno));
 		return;
 	}
-	/* after the "|" the fields in which servers differ by design: block
-	 * sizes, device and inode numbers */
+	/* The fields after the "|" differ between servers by design. They are
+	 * the block sizes and the device and inode numbers. */
 	printf("%s: mode %#o nlink %u size %lld uid %d gid %d | blksize %u blocksize %u nblocks %d blocks %llu rdev %#x ino %llu dev %#x\n",
 		what, (unsigned)st.st_mode, (unsigned)st.st_nlink, (long long)st.st_size, (int)st.st_uid, (int)st.st_gid,
 		(unsigned)st.st_blksize, (unsigned)st.st_blocksize, (int)st.st_nblocks, (unsigned long long)st.st_blocks,
@@ -567,8 +581,8 @@ static int raw(const char *path) {
 				}
 				printf("record reclen %d namelen %d offset %lld name \"%.*s\" bytes 16-:", d->d_reclen, d->d_namelen,
 					(long long)d->d_offset, d->d_namelen, d->d_name);
-				/* d_ino (bytes 0-7) is the server's own number; the rest
-				 * is compared byte for byte */
+				/* d_ino (bytes 0-7) is a number each server chooses. The
+				 * rest is compared byte for byte. */
 				for (int i = 16; i < 20 + d->d_namelen + 1; i++)
 					printf(" %02x", (unsigned char)buf[off + i]);
 				printf("\n");
@@ -645,8 +659,8 @@ static const char *errname(int e) {
 	return b;
 }
 
-/* calls makes C library calls on base (a directory with a file x and a
- * directory sub) and prints what each returned; the calls that remove x
+/* calls makes C library calls on base, a directory with a file x and a
+ * directory sub, and prints what each returned. The calls that remove x
  * and sub come last. */
 static void calls(const char *base) {
 	char p[256], q[256];
@@ -715,9 +729,9 @@ static void showstat(const char *what, const char *path) {
 		(int)st.st_gid, (long long)st.st_atime, (long long)st.st_mtime, (long long)st.st_ctime);
 }
 
-/* metadata changes the mode, owner and times of base/x and base, through
- * the path and through a descriptor, and shows what stat reports after
- * each call. */
+/* metadata changes the mode, owner and times of base/x and base through
+ * the path and through a descriptor. It shows what stat reports after each
+ * call. */
 static void metadata(const char *base) {
 	char x[256];
 	snprintf(x, sizeof x, "%s/x", base);
@@ -805,7 +819,7 @@ static int facts(void) {
 	printf("\n# what the framework's defaults do with chmod, chown and the times: stat after each call\n");
 	metadata(dir);
 
-	/* QNX's own servers: a qnx6 directory and procnto's /dev/shmem */
+	/* then QNX's own servers, a qnx6 directory and procnto's /dev/shmem */
 	quiet = 1;
 	char q6[600], cwd[512];
 	if (!getcwd(cwd, sizeof cwd))

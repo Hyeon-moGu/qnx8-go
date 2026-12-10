@@ -1,0 +1,120 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Mon, 7 Dec 2026 00:00:00 +0000
+Subject: [PATCH 16/22] runtime, syscall: on qnx, block signals around
+ posix_spawn
+
+A signal that arrives on the thread that calls posix_spawn makes the
+call return EINTR, and it does so late. spawnChild starts the call
+again, but while signals keep arriving on that thread a start takes
+several tries.
+
+Call posix_spawn through a new runtime entry point, syscall6Sigblock. It
+blocks every signal in the calling thread, makes the call and restores
+the mask, inside one entersyscall and exitsyscall region. Each of the
+three steps runs on the g0 stack of the M through libcCall, so all run
+on one thread, and the P is released for the call as for any blocking
+call. runtime_BeforeFork and AfterFork do not fit here. They are made
+for a raw call that keeps the P.
+
+The mask of the child is still set through the spawn attributes. It is
+the mask the calling thread has before this call blocks signals, which
+is the mask a forked child gets. The fork path is unchanged. The restart
+on EINTR stays.
+
+qnx/tests/facts/spawn-eintr.c of qnx8-go shows that a posix_spawn that
+returns EINTR has not started a child, and that with signals blocked
+around the call every call succeeds. qnx/tests/facts/spawn-eintr-go
+starts children with os/exec from several goroutines while signals
+arrive, and checks that every start succeeds and that each child begins
+with the signal mask the program was started with.
+
+diff --git a/src/runtime/sys_qnx.go b/src/runtime/sys_qnx.go
+index d10e203368..e09c60d9dd 100644
+--- a/src/runtime/sys_qnx.go
++++ b/src/runtime/sys_qnx.go
+@@ -625,6 +625,36 @@ func syscall_syscall6(fn, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2, err uintptr)
+ }
+ func syscall6()
+ 
++// sigprocmaskArgs is the argument block of sigprocmask_trampoline. It
++// holds the arguments of sigprocmask as cgo_unsafe_args lays them out.
++type sigprocmaskArgs struct {
++	how      uint32
++	new, old *sigset
++}
++
++// syscall_syscall6Sigblock is syscall6 with every signal blocked in the
++// calling thread for the duration of the libc call. Package syscall uses
++// it for posix_spawn (spawn_qnx.go). Blocking, the call and restoring the
++// mask happen on one M. They are inside one region between entersyscall
++// and exitsyscall, and each runs on the M's g0 stack through libcCall.
++//
++//go:linkname syscall_syscall6Sigblock syscall.syscall6Sigblock
++//go:nosplit
++//go:cgo_unsafe_args
++func syscall_syscall6Sigblock(fn, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2, err uintptr) {
++	var old sigset
++	block := sigprocmaskArgs{_SIG_SETMASK, &sigset_all, &old}
++	restore := sigprocmaskArgs{_SIG_SETMASK, &old, nil}
++	syscallEnter()
++	entersyscall()
++	libcCall(unsafe.Pointer(abi.FuncPCABI0(sigprocmask_trampoline)), unsafe.Pointer(&block))
++	libcCall(unsafe.Pointer(abi.FuncPCABI0(syscall6)), unsafe.Pointer(&fn))
++	libcCall(unsafe.Pointer(abi.FuncPCABI0(sigprocmask_trampoline)), unsafe.Pointer(&restore))
++	syscallLeave()
++	exitsyscall()
++	return
++}
++
+ //go:linkname syscall_syscall6X syscall.syscall6X
+ //go:nosplit
+ //go:cgo_unsafe_args
+diff --git a/src/syscall/spawn_qnx.go b/src/syscall/spawn_qnx.go
+index 5e19c6a403..9ba2d65079 100644
+--- a/src/syscall/spawn_qnx.go
++++ b/src/syscall/spawn_qnx.go
+@@ -63,7 +63,7 @@ func spawnChild(argv0 *byte, argv, envv []*byte, dir *byte, fd []int, sys *SysPr
+ 	// The fork path's child restores the forking M's signal mask
+ 	// (runtime.syscall_runtime_AfterForkInChild). Give the spawned child
+ 	// the same one. Without SETSIGMASK it would inherit the mask of the
+-	// calling thread, which the runtime may have changed for a while.
++	// calling thread, which blocks every signal during the call (below).
+ 	// Signals ignored in the parent stay ignored and caught ones revert to
+ 	// their default action. These are the POSIX exec semantics, the same
+ 	// as after fork and exec.
+@@ -182,14 +182,19 @@ func spawnChild(argv0 *byte, argv, envv []*byte, dir *byte, fd []int, sys *SysPr
+ 		}
+ 	}
+ 
+-	// A signal can interrupt posix_spawn. The call is restarted on
+-	// EINTR, as the calls of the generated wrappers are
+-	// (syscall_qnx.go). A call that returns EINTR has not started a
++	// A signal that arrives on the thread calling posix_spawn makes the
++	// call return EINTR, and it does so late. Under a steady stream of
++	// signals a start can take many tries. The call therefore runs with
++	// every signal blocked in the calling thread (syscall6Sigblock).
++	// Signals for the process go to its other threads, and those sent
++	// to this thread wait until the call returns. The child's mask is
++	// the one set above, not the calling thread's. The call is still
++	// restarted on EINTR. A call that returns EINTR has not started a
+ 	// child (qnx/tests/facts/spawn-eintr.c).
+ 	var cpid int32 // pid_t
+ 	var r uintptr
+ 	for {
+-		r, _, _ = syscall6(abi.FuncPCABI0(libc_posix_spawn_trampoline),
++		r, _, _ = syscall6Sigblock(abi.FuncPCABI0(libc_posix_spawn_trampoline),
+ 			uintptr(unsafe.Pointer(&cpid)), uintptr(unsafe.Pointer(argv0)),
+ 			uintptr(unsafe.Pointer(&acts)), uintptr(unsafe.Pointer(&attr)),
+ 			uintptr(unsafe.Pointer(&argv[0])), uintptr(unsafe.Pointer(&envv[0])))
+@@ -210,6 +215,10 @@ func spawnCall(fn uintptr, a1, a2, a3 uintptr) Errno {
+ 	return Errno(int32(r))
+ }
+ 
++// syscall6Sigblock is syscall6 with every signal blocked in the calling
++// thread during the call. The runtime provides it (sys_qnx.go).
++func syscall6Sigblock(fn, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2 uintptr, err Errno)
++
+ // runtime_spawnSigmask returns the signal mask of the calling thread,
+ // which the fork path's child restores. The runtime provides it
+ // (os_qnx.go).

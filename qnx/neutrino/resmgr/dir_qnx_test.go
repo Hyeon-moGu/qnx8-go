@@ -26,7 +26,7 @@ import (
 )
 
 // memTree is a directory tree in memory, served by memHandler. Each open
-// of a file reads the contents as they were at the open; what an open
+// of a file reads the contents as they were at the open. What an open
 // writes replaces the contents when it is closed. mu protects every node.
 type memTree struct {
 	mu      sync.Mutex
@@ -69,7 +69,7 @@ func (t *memTree) add(path string, dir bool, data string) *memNode {
 	return n
 }
 
-// remove removes path; it reports whether it was there.
+// remove removes path and reports whether it was there.
 func (t *memTree) remove(path string) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -237,8 +237,9 @@ func (d memDir) Rename(ctx context.Context, oldName, newName string) error {
 	return nil
 }
 
-// serveTree registers t at /dev/nto2-NAME-PID, served by n goroutines,
-// until the test ends; it checks at the end that every File was closed.
+// serveTree registers tr at /dev/nto2-NAME-PID and serves it with n
+// goroutines until the test ends. At the end it checks that every File
+// was closed.
 func serveTree(t *testing.T, name string, tr *memTree, n int, tr2 *tracer) (*resmgr.Server, string) {
 	t.Helper()
 	path := fmt.Sprintf("/dev/nto2-%s-%d", name, os.Getpid())
@@ -280,8 +281,9 @@ func serveTree(t *testing.T, name string, tr *memTree, n int, tr2 *tracer) (*res
 }
 
 // TestDir uses a directory tree through package os from the serving
-// process (the descriptors of a resmgr path are not pollable, so the
-// runtime's poller never sends to the server; see selfopen_qnx_test.go).
+// process. Package os does not register regular files and directories
+// with the runtime's poller, so the poller never sends to the server
+// (see selfopen_qnx_test.go).
 func TestDir(t *testing.T) {
 	tr := newMemTree()
 	tr.add("x", false, "hello\n")
@@ -329,10 +331,10 @@ func TestDir(t *testing.T) {
 		t.Errorf("inodes: x %v and %v the same file, x and sub/y not: %v %v %v", fx, fx2, err1, err2, err3)
 	}
 
-	// Errors. (The EISDIR of read(2) on a directory is checked from C, by
-	// scripts/m7-check.sh with dirfacts -raw: the Go port reopens a
+	// Errors. scripts/neutrino-check.sh checks the EISDIR of read(2) on a
+	// directory from C, with dirfacts -raw. The Go port reopens a
 	// directory as a path descriptor, so a Go program's read of one never
-	// reaches the server.)
+	// reaches the server.
 	for _, c := range []struct {
 		err  error
 		want syscall.Errno
@@ -356,7 +358,8 @@ func TestDir(t *testing.T) {
 		t.Errorf("rmdir of a file: %v, want ENOTDIR", err)
 	}
 
-	// Create, write, rename, remove, mkdir.
+	// Create and write a file, rename it, make a directory, and remove
+	// both.
 	if err := os.WriteFile(dir+"/sub/new", []byte("made\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
@@ -402,9 +405,10 @@ func TestDir(t *testing.T) {
 	}
 }
 
-// TestDirListing checks the listing rule: one pass over an open directory
-// returns the entries of a snapshot taken at its first read, each once,
-// whatever is added and removed meanwhile; a rewind starts a new pass.
+// TestDirListing checks the listing rule. One pass over an open directory
+// returns the entries of a snapshot taken at its first read. Each entry
+// comes once, even when entries are added and removed meanwhile. A rewind
+// starts a new pass.
 func TestDirListing(t *testing.T) {
 	tr := newMemTree()
 	for i := range 40 {
@@ -416,7 +420,7 @@ func TestDirListing(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	first, err := f.Readdirnames(5) // one read; the snapshot is taken
+	first, err := f.Readdirnames(5) // one read, which takes the snapshot
 	if err != nil || len(first) != 5 {
 		t.Fatalf("Readdirnames(5) = %v, %v", first, err)
 	}
@@ -440,7 +444,7 @@ func TestDirListing(t *testing.T) {
 	if !slices.Equal(all, want) {
 		t.Errorf("one pass while entries changed: %d names %v, want the 40 of the snapshot", len(all), all)
 	}
-	// Rewind: the next pass sees the changes.
+	// After a rewind, the next pass sees the changes.
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		t.Fatal(err)
 	}
@@ -453,7 +457,7 @@ func TestDirListing(t *testing.T) {
 	}
 }
 
-// TestDirTools runs the target's own programs on a directory tree.
+// TestDirTools runs the target's shell tools on a directory tree.
 func TestDirTools(t *testing.T) {
 	tr := newMemTree()
 	tr.add("x", false, "hello\n")
@@ -503,9 +507,9 @@ func TestDirTools(t *testing.T) {
 	}
 }
 
-// TestLinks serves several paths on one channel: a file, a directory and
-// a second file, with one receiving goroutine, and removes one of them
-// while the others stay.
+// TestLinks serves a file, a directory and a second file on one channel,
+// with one receiving goroutine. It removes one of the paths while the
+// others stay.
 func TestLinks(t *testing.T) {
 	tr := new(tracer)
 	srv, err := resmgr.NewServer(&resmgr.Options{Trace: tr.add})
@@ -585,8 +589,8 @@ func TestLinks(t *testing.T) {
 	waitCloses(t, h2, h2.opens.Load())
 }
 
-// orderHandler records how many requests run at once, per file and in
-// total.
+// orderHandler records how many requests run at the same time, per file
+// and in total.
 type orderHandler struct {
 	active, maxActive atomic.Int32 // requests in progress, any file
 	maxPerFile        atomic.Int32
@@ -638,9 +642,9 @@ func (f *orderFile) Close() error {
 }
 
 // TestServeConcurrent serves one path with four receiving goroutines and
-// checks the guarantees of Serve: requests on one open file never overlap,
-// even when many threads share its descriptor, while requests on
-// different files do.
+// checks the guarantees of Serve. Requests on one open file never
+// overlap, even when many threads share its descriptor. Requests on
+// different files do overlap.
 func TestServeConcurrent(t *testing.T) {
 	h := &orderHandler{}
 	path := fmt.Sprintf("/dev/nto2-order-%d", os.Getpid())
@@ -724,8 +728,8 @@ func init() {
 	}
 }
 
-// stressContent is what a stress file holds: a header naming the file and
-// the version, and a body that depends on both.
+// stressContent is what a stress file holds. It is a header that names
+// the file and the version, followed by a body that depends on both.
 func stressContent(name string, version int) []byte {
 	var b bytes.Buffer
 	fmt.Fprintf(&b, "%s %d\n", name, version)

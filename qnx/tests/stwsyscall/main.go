@@ -2,29 +2,30 @@
 // which entered a blocking system call at the moment the world was being
 // stopped.
 //
-// What it does. A child process runs two kinds of goroutines for -dur:
+// A child process runs two kinds of goroutines for -dur:
 //
 //   - -readers goroutines that enter blocking system calls at a high rate.
-//     With -mode dep (the default) each one blocks in read(2) on its own
-//     pipe; a partner goroutine of the same process writes the byte that
-//     ends the read. With -mode timed each one calls nanosleep(2) for
-//     -block, a call that ends by itself.
+//     With -mode dep (the default) each one blocks in read(2) on a
+//     separate pipe. A partner goroutine of the same process writes the
+//     byte that ends the read. With -mode timed each one calls
+//     nanosleep(2) for -block, a call that ends by itself.
 //   - one goroutine that calls runtime.GC in a loop and times every call.
 //     runtime.GC stops the world twice per cycle.
 //
 // A stop-the-world must take the P of every goroutine that sits in a
-// system call. If a goroutine switches to the system-call state just after
-// the stopping thread looked at its P, nothing else takes that P while the
-// call lasts: the stop waits for the call to return. In -mode timed that
-// is up to -block. In -mode dep the call can only return when the partner
-// goroutine runs, which it cannot while the world is being stopped; the
-// stop then lasts until sysmon wakes from the long sleep it takes while a
-// stop is pending: 60 s, or less if a timer is due earlier. This program
-// has no timers of its own, but the runtime's scavenger often sleeps on a
-// timer of about 1 s, so stalls of about 1 s are common too.
+// system call. A goroutine can switch to the system-call state just after
+// the stopping thread looked at its P. Then nothing else takes that P
+// while the call lasts, and the stop waits for the call to return. In
+// -mode timed that is up to -block. In -mode dep the call can only return
+// when the partner goroutine runs, which it cannot while the world is
+// being stopped. The stop then lasts until sysmon wakes from the long
+// sleep it takes while a stop is pending. That sleep is 60 s, or less if a
+// timer is due earlier. This program has no timers, but the runtime's
+// scavenger often sleeps on a timer of about 1 s. So stalls of about 1 s
+// occur too.
 //
-// How to read the output. The parent process starts -runs children one
-// after the other and prints their lines:
+// The parent process starts -runs children one after the other and prints
+// their lines:
 //
 //	beat t=...                     every 250 ms while GC calls return
 //	stall gc=N ms=X                a runtime.GC call took longer than -stall
@@ -33,24 +34,27 @@
 //	                               stop-the-world "stopping" time from
 //	                               runtime/metrics (upper bucket bound)
 //
-// and a summary: runs, run time, runtime.GC calls, blocking calls entered,
-// stalls, the longest stall, and the rates per minute and per million
-// calls. With -dump, the first stall that lasts longer than the watchdog
-// time is ended with SIGQUIT and GOTRACEBACK=crash, and the child's
-// goroutine and thread dump is written to -dumpfile; that child run then
-// ends there.
+// It ends with a summary of:
+//   - runs and run time
+//   - runtime.GC calls and blocking calls entered
+//   - stalls and the longest stall
+//   - the rates of stalls per minute and per million calls
 //
-// No stall in a run does not show the absence of the race: it is a narrow
-// window and its rate depends on how often threads are descheduled between
-// two instructions of the runtime (a loaded host or a virtual machine makes
-// it more likely). A stall of about 60 s or 1 s in -mode dep, or of about
-// -block in -mode timed, with a matching stwstop_gc_max_ms on the end line,
-// is the signature of the race. Shorter stalls with a small
-// stwstop_gc_max_ms (a busy virtual machine can produce GC calls of 100 ms
-// and more) have other causes.
+// With -dump, the first stall that lasts longer than the watchdog time is
+// ended with SIGQUIT and GOTRACEBACK=crash. The child's goroutine and
+// thread dump is written to -dumpfile, and that child run ends there.
 //
-// Build: go build (no cgo, no build tags), for any GOOS with pipes and
-// nanosleep, for example GOOS=linux or GOOS=qnx.
+// A run without a stall does not show the absence of the race. The race
+// window is narrow. Its rate depends on how often threads are descheduled
+// between two instructions of the runtime, and a loaded host or a virtual
+// machine makes it more likely. The signature of the race is a stall with
+// a matching stwstop_gc_max_ms on the end line. Such a stall lasts about
+// 60 s or 1 s in -mode dep, or about -block in -mode timed. Shorter stalls
+// with a small stwstop_gc_max_ms have other causes. A busy virtual machine
+// can produce GC calls of 100 ms and more.
+//
+// Build it with go build, without cgo or build tags, for any GOOS with
+// pipes and nanosleep, for example GOOS=linux or GOOS=qnx.
 package main
 
 import (
@@ -83,7 +87,7 @@ var (
 )
 
 // endExtra, if set by another file built with this one, adds fields to
-// the child's "end" line (used with instrumented runtimes).
+// the child's "end" line. It is used with instrumented runtimes.
 var endExtra func() string
 
 func main() {
@@ -126,7 +130,7 @@ func runChild() {
 					}
 				}
 			}()
-			go func() { // partner: ends each read
+			go func() { // the partner, which ends each read
 				b := []byte{1}
 				for range kick {
 					// Let the reader get into read(2) first.
@@ -229,8 +233,8 @@ type totals struct {
 }
 
 func runParent() {
-	// No core files from the dumps. A limit of 1 byte, not 0: Linux
-	// ignores a limit of 0 when core_pattern is a pipe, but not 1.
+	// No core files from the dumps. The limit is 1 byte, not 0, because
+	// Linux ignores a limit of 0 when core_pattern is a pipe, but not 1.
 	syscall.Setrlimit(syscall.RLIMIT_CORE, &syscall.Rlimit{Cur: 1, Max: 1})
 	self, err := os.Executable()
 	if err != nil {
@@ -321,7 +325,7 @@ func runParent() {
 		if sentQuit {
 			dumped = true
 			tot.dumped++
-			// The run ended in the stall; count it with the time it ran
+			// The run ended in the stall. Count it with the time it ran
 			// and the totals of its last beat.
 			tot.stalls++
 			tot.secs += time.Since(begin).Seconds()

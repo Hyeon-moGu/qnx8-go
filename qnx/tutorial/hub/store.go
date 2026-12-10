@@ -2,11 +2,11 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Package hub is the core of the sensor hub of the tutorial: an in-memory
-// store of the latest reading of named sensors, the HTTP interface to it
-// and a simulator that feeds it. It is plain Go and builds and tests on
-// any system; the QNX interfaces (the path name space and message
-// passing) are in the packages devfile and hubmsg below it.
+// Package hub is the core of the sensor hub of the tutorial. It holds an
+// in-memory store of the latest reading of named sensors, the HTTP
+// interface to it and a simulator that feeds it. It is plain Go and
+// builds and tests on any system. The QNX interfaces, the path name space
+// and message passing, are in the packages devfile and hubmsg below it.
 package hub
 
 import (
@@ -27,27 +27,29 @@ type Reading struct {
 	Updates uint64    `json:"updates"` // how many times it was set
 }
 
-// Sensors is what the interfaces of the hub (HTTP, the files in /dev/hub,
-// QNX messages) need from the store. A Go interface is a set of methods:
-// any type that has them can be used where a Sensors is expected. *Store
-// is the real one; step 5 wraps it in a type that also counts the calls.
+// Sensors is what the interfaces of the hub need from the store. These
+// interfaces are HTTP, the files in /dev/hub and QNX messages. A Go
+// interface is a set of methods. Any type that has them can be used where
+// a Sensors is expected. *Store is the real one, and step 5 wraps it in a
+// type that also counts the calls.
 type Sensors interface {
 	// Set sets the value of a sensor, creating it if needed.
 	Set(name string, value float64) (Reading, error)
 	// Add adds delta to the value of a sensor, creating it if needed.
 	Add(name string, delta float64) (Reading, error)
-	// Get returns the reading of a sensor; ok is false if there is none.
+	// Get returns the reading of a sensor, and ok is false if there is
+	// none.
 	Get(name string) (r Reading, ok bool)
 	// All returns every reading, sorted by name.
 	All() []Reading
 	// Names returns the names of the sensors, sorted, and a channel that
 	// is closed when a sensor is created after the call.
 	Names() (names []string, added <-chan struct{})
-	// Remove removes a sensor; ok is false if there was none.
+	// Remove removes a sensor, and ok is false if there was none.
 	Remove(name string) (ok bool)
 	// Watch calls fn with the new reading after every Set and Add, until
 	// stop is called. fn is called by the goroutine that made the
-	// change, after the store's lock is released; it must not block.
+	// change, after the store's lock is released. fn must not block.
 	Watch(fn func(Reading)) (stop func())
 }
 
@@ -77,8 +79,9 @@ func ValidName(name string) bool {
 }
 
 // A Store holds the latest reading of every sensor. Its methods may be
-// called from any number of goroutines at once: a mutex protects the map.
-// The zero value is not usable; call NewStore.
+// called from any number of goroutines at the same time, because a mutex
+// protects the map. The zero value is not usable. Create a Store with
+// NewStore.
 type Store struct {
 	mu       sync.Mutex
 	sensors  map[string]*Reading
@@ -125,7 +128,7 @@ func (s *Store) update(name string, f func(old float64) float64) (Reading, error
 }
 
 func (s *Store) change(name string, f func(old float64) float64) (Reading, []func(Reading), error) {
-	// Lock, and unlock when change returns: defer runs a call when the
+	// Lock, and unlock when change returns. defer runs a call when the
 	// surrounding function returns, whichever return statement it takes.
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -141,8 +144,9 @@ func (s *Store) change(name string, f func(old float64) float64) (Reading, []fun
 	if r == nil {
 		r = &Reading{Name: name}
 		s.sensors[name] = r
-		// Wake everyone waiting in Names for a new sensor: receiving
-		// from a closed channel never blocks.
+		// Closing the channel wakes everyone who waits in Names for a
+		// new sensor, because receiving from a closed channel never
+		// blocks.
 		close(s.added)
 		s.added = make(chan struct{})
 	}
@@ -153,7 +157,7 @@ func (s *Store) change(name string, f func(old float64) float64) (Reading, []fun
 	for _, w := range s.watchers {
 		watchers = append(watchers, w)
 	}
-	return *r, watchers, nil // a copy: the caller cannot change the store's reading
+	return *r, watchers, nil // a copy, so the caller cannot change the store's reading
 }
 
 // Remove implements Sensors.

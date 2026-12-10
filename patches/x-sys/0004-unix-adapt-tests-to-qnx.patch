@@ -6,22 +6,29 @@ Subject: [PATCH 4/4] unix: adapt tests to qnx
 Run the portable tests on qnx: dirent_test.go, example_exec_test.go,
 example_flock_test.go, fdset_test.go, mmap_unix_test.go, pipe2_test.go,
 syscall_test.go, syscall_unix_test.go, timestruct_test.go and
-syscall_internal_bsd_test.go (QNX's sockaddrs follow the BSD layout).
+syscall_internal_bsd_test.go. The last one applies because the sockaddrs
+of QNX follow the BSD layout.
 
-TestMmap called Madvise, which QNX does not have (no madvise in libc,
-no MADV_* in <sys/mman.h>); the call moves to a helper that is a no-op
-on qnx, so the rest of the test still runs there.
+TestMmap called Madvise, which QNX does not have. libc has no madvise
+and <sys/mman.h> has no MADV_* constants. The call moves to a helper
+that does nothing on qnx, so the rest of the test still runs there.
 
-Not run on qnx, because they test functions QNX does not have:
-dup3_test.go (Dup3), getdirentries_test.go (Getdirentries),
-getfsstat_test.go (Getfsstat), readv_unix_test.go (Preadv and Pwritev;
-Readv and Writev are tested in syscall_qnx_test.go), sendfile_test.go
-(Sendfile), syscall_bsd_test.go (kern.proc and kern.maxproc, which
-io-sock's sysctl tree does not have, SysctlClockinfo, SysctlTimeval),
-sysvshm_unix_test.go (System V shared memory), xattr_test.go
-(extended attributes).
+These files are not run on qnx, because they test functions that QNX
+does not have:
 
-syscall_qnx_test.go tests what is QNX-specific: Sysctl through
+  - dup3_test.go, for Dup3
+  - getdirentries_test.go, for Getdirentries
+  - getfsstat_test.go, for Getfsstat
+  - readv_unix_test.go, for Preadv and Pwritev. Readv and Writev are
+    tested in syscall_qnx_test.go.
+  - sendfile_test.go, for Sendfile
+  - syscall_bsd_test.go, for kern.proc and kern.maxproc, which the
+    sysctl tree of io-sock does not have, and for SysctlClockinfo and
+    SysctlTimeval
+  - sysvshm_unix_test.go, for System V shared memory
+  - xattr_test.go, for extended attributes
+
+syscall_qnx_test.go tests what is specific to QNX: Sysctl through
 sysctlnametomib, Readv and Writev, termios through both TIOCGETA and
 TCGETS on a pseudo terminal, Statvfs and Fstatvfs, the O_DIRECTORY
 upgrade of Open and Openat, Getcwd, the System V WaitStatus, Accept4,
@@ -81,10 +88,10 @@ index 7d08f69..5f4679b 100644
  
 diff --git a/unix/mmap_madvise_test.go b/unix/mmap_madvise_test.go
 new file mode 100644
-index 0000000..e3993b8
+index 0000000..04fef31
 --- /dev/null
 +++ b/unix/mmap_madvise_test.go
-@@ -0,0 +1,15 @@
+@@ -0,0 +1,16 @@
 +// Copyright 2026 The Go Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style
 +// license that can be found in the LICENSE file.
@@ -96,7 +103,8 @@ index 0000000..e3993b8
 +import "golang.org/x/sys/unix"
 +
 +// madviseDontNeed is Madvise(b, MADV_DONTNEED) for TestMmap, on the
-+// systems that have madvise (QNX has not; see syscall_qnx_test.go).
++// systems that have madvise. QNX has no madvise, so syscall_qnx_test.go
++// defines a separate madviseDontNeed for it.
 +func madviseDontNeed(b []byte) error {
 +	return unix.Madvise(b, unix.MADV_DONTNEED)
 +}
@@ -150,10 +158,10 @@ index 7d07b5e..922d98f 100644
  
 diff --git a/unix/syscall_qnx_test.go b/unix/syscall_qnx_test.go
 new file mode 100644
-index 0000000..15af876
+index 0000000..15d12fb
 --- /dev/null
 +++ b/unix/syscall_qnx_test.go
-@@ -0,0 +1,423 @@
+@@ -0,0 +1,426 @@
 +// Copyright 2026 The Go Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style
 +// license that can be found in the LICENSE file.
@@ -175,9 +183,9 @@ index 0000000..15af876
 +	"golang.org/x/sys/unix"
 +)
 +
-+// madviseDontNeed does nothing: QNX has no madvise (libc exports no such
-+// function and <sys/mman.h> defines no MADV_* advice, only
-+// posix_madvise), so TestMmap cannot exercise Madvise on QNX.
++// madviseDontNeed does nothing, because QNX has no madvise. libc exports
++// no such function, and <sys/mman.h> defines no MADV_* advice, only
++// posix_madvise. So TestMmap cannot exercise Madvise on QNX.
 +func madviseDontNeed(b []byte) error {
 +	return nil
 +}
@@ -226,8 +234,8 @@ index 0000000..15af876
 +	}
 +}
 +
-+// openPty opens a free BSD-style pseudo terminal pair: QNX's devc-pty
-+// provides /dev/ptypN (master) and /dev/ttypN (slave).
++// openPty opens a free BSD-style pseudo terminal pair. QNX's devc-pty
++// provides the masters as /dev/ptypN and the slaves as /dev/ttypN.
 +func openPty(t *testing.T) (master, slave int) {
 +	for i := 0; i < 16; i++ {
 +		m, err := unix.Open(fmt.Sprintf("/dev/ptyp%x", i), unix.O_RDWR|unix.O_NOCTTY, 0)
@@ -250,8 +258,8 @@ index 0000000..15af876
 +	defer unix.Close(m)
 +	defer unix.Close(s)
 +
-+	// <sys/ioctl.h> defines both the BSD (TIOCGETA) and the System V
-+	// (TCGETS) names; x/term and go-isatty use one or the other.
++	// <sys/ioctl.h> defines both the BSD name TIOCGETA and the System V
++	// name TCGETS. x/term and go-isatty use one or the other.
 +	t1, err := unix.IoctlGetTermios(s, unix.TIOCGETA)
 +	if err != nil {
 +		t.Fatalf("IoctlGetTermios(TIOCGETA): %v", err)
@@ -338,9 +346,10 @@ index 0000000..15af876
 +	return string(b)
 +}
 +
-+// On QNX the *at functions reject a directory descriptor opened without
-+// O_DIRECTORY; Open gives one with O_DIRECTORY when a read-only open lands
-+// on a directory.
++// TestOpenDirectoryQNX checks the descriptors that Open returns for a
++// directory. On QNX the *at functions reject a directory descriptor
++// opened without O_DIRECTORY. Open gives one with O_DIRECTORY when a
++// read-only open lands on a directory.
 +func TestOpenDirectoryQNX(t *testing.T) {
 +	dir := t.TempDir()
 +	if err := os.WriteFile(filepath.Join(dir, "f"), []byte("data"), 0o644); err != nil {
@@ -368,8 +377,9 @@ index 0000000..15af876
 +	}
 +}
 +
++// TestFsyncDirectoryQNX checks Fsync and Fdatasync on a directory.
 +// Syncing a directory makes a new entry in it durable. QNX refuses fsync
-+// on the O_DIRECTORY descriptor that Open returns for a directory; Fsync
++// on the O_DIRECTORY descriptor that Open returns for a directory. Fsync
 +// and Fdatasync sync it through a plain descriptor.
 +func TestFsyncDirectoryQNX(t *testing.T) {
 +	dir := t.TempDir()
@@ -407,7 +417,8 @@ index 0000000..15af876
 +	}
 +}
 +
-+// WaitStatus uses QNX's System V encoding, not the BSD one.
++// TestWait4QNX checks that WaitStatus uses QNX's System V encoding, not
++// the BSD one.
 +func TestWait4QNX(t *testing.T) {
 +	for _, tt := range []struct {
 +		script string

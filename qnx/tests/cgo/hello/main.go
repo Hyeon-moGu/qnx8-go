@@ -1,7 +1,7 @@
-// Command hello checks the basic cgo calls on QNX: Go calls C functions
-// and gets their results, C prints through stdio, strings and memory pass
-// between Go and C with C.CString, C.GoString, C.GoBytes, C.malloc and
-// C.free. It prints one line per check and exits with status 1 if any
+// Command hello checks the basic cgo calls on QNX. Go calls C functions
+// and gets their results, and C prints through stdio. Strings and memory
+// pass between Go and C with C.CString, C.GoString, C.GoBytes, C.malloc
+// and C.free. It prints one line per check and exits with status 1 if any
 // check failed.
 package main
 

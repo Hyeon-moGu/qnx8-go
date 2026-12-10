@@ -4,30 +4,33 @@
 
 //go:build qnx
 
-// Memdir is a QNX resource manager written in Go that serves a directory
+// Memdir is a QNX resource manager written in Go. It serves a directory
 // tree held in memory, by default at /dev/memdir:
 //
 //	/dev/memdir/x        "hello\n"
 //	/dev/memdir/sub/     a directory
 //	/dev/memdir/sub/y    "nested\n"
 //
-// (the tree that qnx/tests/neutrino/dirfacts.c serves with the C
-// resource-manager framework, so that the two can be compared). The
-// target's own programs work on it: ls, ls -l, cd, cat, find, stat, and
-// also echo > NEW (create), rm, mkdir, rmdir, mv, touch, chmod and
-// chown, which it keeps.
-// Each open of a file reads the contents as they were when it was opened,
-// and the contents written through an open replace the file's when it is
-// closed.
+// This is the tree that qnx/tests/neutrino/dirfacts.c serves with the C
+// resource-manager framework, so that the two can be compared. The
+// programs of the target work on it:
+//
+//   - ls, ls -l, cd, cat, find and stat
+//   - echo > NEW to create a file, rm, mkdir, rmdir and mv
+//   - touch, chmod and chown, whose changes it keeps
+//
+// Reads and writes go to the contents of the file at once, as in the C
+// server. A write on a descriptor with O_APPEND, as in echo >> FILE, lands
+// at the end.
 //
 // Usage:
 //
 //	memdir [-path PATH] [-link PATH2] [-serve N] [-trace]
 //
 // -link serves the directory sub at a second path too, on the same
-// channel. -serve sets the number of goroutines that receive (default 1). With
-// -trace every message the server receives is logged to standard error.
-// SIGTERM or SIGINT removes the path and ends the program.
+// channel. -serve sets the number of goroutines that receive (default 1).
+// With -trace every message the server receives is logged to standard
+// error. SIGTERM or SIGINT removes the path and ends the program.
 package main
 
 import (
@@ -44,7 +47,7 @@ import (
 	"github.com/Hyeon-moGu/qnx8-go/qnx/neutrino/resmgr"
 )
 
-// tree is the whole file tree; mu protects every node in it.
+// tree is the whole file tree. mu protects every node in it.
 type tree struct {
 	mu   sync.Mutex
 	root *node
@@ -60,7 +63,7 @@ type node struct {
 	mtime    time.Time
 }
 
-// handler serves one node; for a directory it is a resmgr.DirHandler.
+// handler serves one node. For a directory it is a resmgr.DirHandler.
 type handler struct {
 	t *tree
 	n *node
@@ -78,8 +81,8 @@ func (h handler) Stat(ctx context.Context) (resmgr.Info, error) {
 	defer h.t.mu.Unlock()
 	info := resmgr.Info{Mode: h.n.perm, Size: int64(len(h.n.data)), ModTime: h.n.mtime, UID: h.n.uid, GID: h.n.gid}
 	if h.n.dir {
-		// As a file system counts them: "." and the entry in the parent,
-		// and the ".." of every subdirectory.
+		// Count the links as a file system does. They are "." and the
+		// entry in the parent, and the ".." of every subdirectory.
 		info.Mode |= os.ModeDir
 		info.Nlink = 2
 		for _, k := range h.n.kids {
@@ -115,52 +118,44 @@ func (h handler) SetAttr(ctx context.Context, a resmgr.Attr) error {
 
 func (h handler) Open(ctx context.Context, req *resmgr.OpenRequest) (resmgr.File, error) {
 	if h.n.dir {
-		return nil, nil // a directory open needs no File: the Server lists it
+		return nil, nil // a directory open needs no File, because the Server lists it
 	}
 	h.t.mu.Lock()
 	defer h.t.mu.Unlock()
-	f := &file{h: h, data: slices.Clone(h.n.data), write: req.Write}
 	if req.Flags&os.O_TRUNC != 0 && req.Write {
-		f.data = nil
-		f.dirty = true
+		h.n.data = nil
+		h.n.mtime = time.Now()
 	}
-	return f, nil
+	return file{h}, nil
 }
 
-// file is one open of a file: a copy of the contents, written back on
-// Close if it was written.
-type file struct {
-	h     handler
-	data  []byte
-	write bool
-	dirty bool
-}
+// file is one open of a file. It reads and writes the contents of the
+// node. Stat reports their length, which is where the Server puts a write
+// on a descriptor with O_APPEND.
+type file struct{ h handler }
 
-func (f *file) Read(ctx context.Context, p []byte, off int64) (int, error) {
-	if off >= int64(len(f.data)) {
+func (f file) Read(ctx context.Context, p []byte, off int64) (int, error) {
+	f.h.t.mu.Lock()
+	defer f.h.t.mu.Unlock()
+	if off >= int64(len(f.h.n.data)) {
 		return 0, nil
 	}
-	return copy(p, f.data[off:]), nil
+	return copy(p, f.h.n.data[off:]), nil
 }
 
-func (f *file) Write(ctx context.Context, p []byte, off int64) (int, error) {
-	if end := off + int64(len(p)); end > int64(len(f.data)) {
-		f.data = append(f.data, make([]byte, end-int64(len(f.data)))...)
+func (f file) Write(ctx context.Context, p []byte, off int64) (int, error) {
+	f.h.t.mu.Lock()
+	defer f.h.t.mu.Unlock()
+	n := f.h.n
+	if end := off + int64(len(p)); end > int64(len(n.data)) {
+		n.data = append(n.data, make([]byte, end-int64(len(n.data)))...)
 	}
-	copy(f.data[off:], p)
-	f.dirty = true
+	copy(n.data[off:], p)
+	n.mtime = time.Now()
 	return len(p), nil
 }
 
-func (f *file) Close() error {
-	if f.dirty {
-		f.h.t.mu.Lock()
-		f.h.n.data = f.data
-		f.h.n.mtime = time.Now()
-		f.h.t.mu.Unlock()
-	}
-	return nil
-}
+func (f file) Close() error { return nil }
 
 type dirHandler struct{ handler }
 
@@ -285,7 +280,7 @@ func main() {
 		log.Fatal(err)
 	}
 	if *also != "" {
-		// A second path on the same channel: the directory sub.
+		// Serve the directory sub at a second path on the same channel.
 		if _, err := srv.Link(*also, dirHandler{handler{t, sub}}); err != nil {
 			log.Fatal(err)
 		}

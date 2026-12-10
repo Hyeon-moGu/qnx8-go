@@ -19,9 +19,9 @@
 //	go tool pprof -top cpu.prof
 //
 // SIGQUIT makes the Go runtime print the stack of every goroutine to
-// standard error and exit with status 2: the way to see what a stuck Go
+// standard error and exit with status 2. This shows what a stuck Go
 // program is doing. The paths and the name it registered go away with the
-// process, so it can be started again at once.
+// process, so it can be started again immediately.
 //
 // Usage:
 //
@@ -45,16 +45,18 @@ import (
 	"github.com/Hyeon-moGu/qnx8-go/qnx/tutorial/hub/hubmsg"
 )
 
-// The counters, published at /debug/vars (expvar registers that page on
-// http.DefaultServeMux). Each is a map from interface name to count.
+// updates and queries are the counters published at /debug/vars. expvar
+// registers that page on http.DefaultServeMux. Each counter is a map from
+// interface name to count.
 var (
 	updates = expvar.NewMap("updates")
 	queries = expvar.NewMap("queries")
 )
 
-// counted is the store as one interface sees it: every call is counted
-// under the interface's name, then passed on. Embedding hub.Sensors gives
-// counted all its methods; the ones defined below replace them.
+// counted is the store as one interface sees it. Every call is counted
+// under the name of the interface, then passed on. Embedding hub.Sensors
+// gives counted all its methods. The methods defined below replace the
+// embedded ones of the same name.
 type counted struct {
 	hub.Sensors
 	via string

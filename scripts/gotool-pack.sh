@@ -2,41 +2,48 @@
 # Build the Go toolchain for QNX ($QNX_ARCH) and assemble a GOROOT that can
 # be copied to the target, so that go build, go run, go test and go vet
 # run there.
-#
-# The toolchain is cross-compiled from $QNX8GO_WORK/go with the host
-# toolchain of that checkout (scripts/build-go.sh must have run):
-#   GOOS=qnx GOARCH=amd64|arm64 CGO_ENABLED=0 go install cmd
-# which leaves bin/qnx_<goarch>/{go,gofmt} and pkg/tool/qnx_<goarch>/. The
-# GOROOT for the target is assembled in $QNX8GO_WORK/goroot-$QNX_ARCH
-# (outside the repository; it is replaced on each run) and holds:
-#   bin/go, bin/gofmt          the qnx binaries
-#   pkg/tool/qnx_<goarch>/     compile, link, asm, vet, cgo, ...
-#   pkg/include/               headers for assembly files
-#   src/                       the standard library, with its tests and
-#                              testdata; src/cmd only with --cmd-src
-#   lib/time/zoneinfo.zip      time zones (QNX has no zoneinfo database)
-#   lib/fips140/               GOFIPS140 snapshots
-#   doc/                       (internal/godebugs reads doc/godebug.md)
-#   go.env, VERSION, LICENSE, PATENTS
-#   .qnx8go-checkout           the commit of $QNX8GO_WORK/go it was made from
-# Generated sources that make.bash wrote for the host (for example
-# src/internal/buildcfg/zbootstrap.go) are included: the standard library
-# does not build without them. Build output and .git are not.
-#
-# The target's /data has 4 GB and 65,536 inodes, so the size and the number
-# of files and directories are printed. Host paths in the output are
-# shown with the home directory as /home/user, as in the other scripts.
-#
-# With --ship the GOROOT is also copied to the target (tar through ssh) into
-# $QNX8GO_GOTOOL_DIR, replacing what is there.
-#
 # Usage: scripts/gotool-pack.sh [--no-build] [--cmd-src] [--ship]
 #   --no-build  use the binaries that go install left last time
-#   --cmd-src   also include src/cmd (to build or document cmd on the target;
-#               go/types' TestGenerate reads cmd/compile's sources)
+#   --cmd-src   also include src/cmd, to build or document cmd on the
+#               target. TestGenerate of go/types reads the sources of
+#               cmd/compile.
 #   --ship      copy the GOROOT to the target afterwards
-# Environment: QNX_ARCH, QNX8GO_WORK (see lib.sh);
+# Environment: QNX_ARCH, QNX8GO_WORK (see lib.sh)
 #   QNX8GO_GOTOOL_DIR  GOROOT on the target (default /data/qnx8go/goroot)
+#
+# The toolchain is cross-compiled from $QNX8GO_WORK/go with the host
+# toolchain of that checkout, so scripts/build-go.sh must have run. The
+# build uses the flags that cmd/dist uses for release builds, as
+# scripts/crosshost-pack.sh does, so that the binaries carry no path of the
+# build host. The command is
+#   GOOS=qnx GOARCH=amd64|arm64 CGO_ENABLED=0 \
+#   GOFLAGS='-trimpath -ldflags=-w -gcflags=cmd/...=-dwarf=false' \
+#   GOTOOLCHAIN=local go install cmd
+# and it leaves bin/qnx_<goarch>/{go,gofmt} and pkg/tool/qnx_<goarch>/.
+#
+# The GOROOT for the target is assembled in $QNX8GO_WORK/goroot-$QNX_ARCH,
+# outside the repository. It is replaced on each run and holds:
+#   bin/go, bin/gofmt          the qnx binaries
+#   pkg/tool/qnx_<goarch>/     compile, link, asm, vet, cgo and the others
+#   pkg/include/               headers for assembly files
+#   src/                       the standard library, with its tests and
+#                              testdata. src/cmd only with --cmd-src.
+#   lib/time/zoneinfo.zip      time zones (QNX has no zoneinfo database)
+#   lib/fips140/               GOFIPS140 snapshots
+#   doc/                       internal/godebugs reads doc/godebug.md
+#   go.env, VERSION, LICENSE, PATENTS
+#   .qnx8go-checkout           the commit of $QNX8GO_WORK/go it was made from
+# Generated sources that make.bash wrote for the host are included, for
+# example src/internal/buildcfg/zbootstrap.go. The standard library does
+# not build without them. Build output and .git are not included.
+#
+# The /data of the target has 4 GB and 65,536 inodes, so the size and the
+# number of files and directories are printed. Host paths in the output
+# are shown with the home directory as /home/user, as in the other scripts.
+#
+# With --ship the GOROOT is also copied to the target into
+# $QNX8GO_GOTOOL_DIR, as a tar stream through ssh. It replaces what is
+# there.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
@@ -62,11 +69,11 @@ out=$QNX8GO_WORK/goroot-$QNX_ARCH
 rgoroot=${QNX8GO_GOTOOL_DIR:-/data/qnx8go/goroot}
 scrub() { sed "s#$HOME/#/home/user/#g"; }
 
-[ -x "$go" ] || { echo "no host toolchain at $(echo "$go" | scrub); run scripts/build-go.sh" >&2; exit 2; }
+[ -x "$go" ] || { echo "no host toolchain at $(echo "$go" | scrub). Run scripts/build-go.sh." >&2; exit 2; }
 
-# One run at a time for a work directory: the assembled tree is replaced
-# on each run, and a second run must not do that while the first is still
-# copying it to a target.
+# One run at a time per work directory. Each run replaces the assembled
+# tree, and a second run must not do that while the first is still copying
+# it to a target.
 exec 9>"$QNX8GO_WORK/.gotool-pack.lock"
 flock 9
 
@@ -75,10 +82,13 @@ echo "# date: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 echo "# upstream: $(upstream_get tag) ($(upstream_get commit))"
 echo "# checkout: $(cd "$QNX8GO_GOROOT" && git rev-parse --short HEAD)$( [ -z "$(cd "$QNX8GO_GOROOT" && git status --porcelain --untracked-files=no)" ] || echo ' (dirty)'), host $("$go" version)"
 
+flags='-trimpath -ldflags=-w -gcflags=cmd/...=-dwarf=false'
 if [ -n "$build" ]; then
-	echo "\$ GOOS=qnx GOARCH=$goarch CGO_ENABLED=0 go install cmd"
+	echo "\$ GOOS=qnx GOARCH=$goarch CGO_ENABLED=0 GOFLAGS='$flags' GOTOOLCHAIN=local go install cmd"
 	start=$SECONDS
-	(cd "$QNX8GO_GOROOT/src" && GOOS=qnx GOARCH=$goarch CGO_ENABLED=0 "$go" install cmd) 2>&1 | scrub
+	(cd "$QNX8GO_GOROOT/src" && GOOS=qnx GOARCH=$goarch CGO_ENABLED=0 \
+		GOFLAGS=$flags GOTOOLCHAIN=local "$go" install cmd) 2>&1 | scrub
+	[ "${PIPESTATUS[0]}" -eq 0 ] || { echo "go install cmd failed" >&2; exit 1; }
 	echo "# build time: $((SECONDS - start)) s"
 fi
 bin=$QNX8GO_GOROOT/bin/qnx_$goarch

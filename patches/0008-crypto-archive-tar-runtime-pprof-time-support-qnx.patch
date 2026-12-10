@@ -1,34 +1,31 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Tue, 1 Dec 2026 12:08:00 +0000
-Subject: [PATCH 08/14] crypto, archive/tar, runtime/pprof, time: support qnx
+Subject: [PATCH 08/22] crypto, archive/tar, runtime/pprof, time: support qnx
 
-  - crypto/internal/sysrand: use /dev/urandom on qnx. QNX 8.0 libc has
-    no getrandom, getentropy or arc4random_buf; the random(8) service
-    provides /dev/urandom.
-  - crypto/x509: QNX OS 8.0 ships no CA certificate bundle in its
-    default target image. The QNX SDP 8.0 OpenSSL is configured with
-    OPENSSLDIR "/usr/ssl" (strings in libcrypto.so.3); look there
-    first, then in /etc/ssl. The Unix loader (root_unix.go) applies
-    unchanged, so SSL_CERT_FILE and SSL_CERT_DIR override both.
-  - archive/tar: the Atim and Ctim fields of struct stat apply
-    unchanged.
-  - runtime/pprof: omit MaxRSS on qnx. QNX 8.0's getrusage leaves
-    ru_maxrss at 0 (a program that touched 100 MiB still reports 0).
-  - time: the local time zone. QNX has no zone files; it keeps the
-    zone as a POSIX TZ string such as JST-9 or
-    EST5EDT4,M3.2.0/2,M11.1.0/2, in $TZ or, without it, in the
-    configuration string _CS_TIMEZONE (what getconf and setconf show
-    and set, and what libc's localtime follows). time.Local was UTC in
-    both cases while date printed local time. On qnx a $TZ that names
-    no zone file is now taken as such a string, and with $TZ unset and
-    no /etc/localtime, Local follows _CS_TIMEZONE, read with confstr.
-    The Location is built from the string by the parser the package
-    has for the footer of zone files (tzStringLocation, tested on every
-    system). $TZ keeps its meaning (set but empty is UTC), and as on
-    other systems a running program does not see a later change.
-    TestEnvTZUsage expects "Local" on qnx when the configuration string
-    holds a zone.
+  - crypto/internal/sysrand uses /dev/urandom on qnx. The QNX 8.0 libc
+    has no getrandom, getentropy or arc4random_buf.
+
+  - crypto/x509 looks for CA certificates in /usr/ssl, the OPENSSLDIR of
+    the OpenSSL in the QNX SDP 8.0, and then in /etc/ssl. The Unix
+    loader applies unchanged, so SSL_CERT_FILE and SSL_CERT_DIR override
+    both.
+
+  - archive/tar uses the Atim and Ctim fields of struct stat.
+
+  - runtime/pprof omits MaxRSS on qnx, because getrusage leaves
+    ru_maxrss at 0.
+
+  - time reads the local time zone as the C library does. The zone is
+    in $TZ or, without that, in the configuration string _CS_TIMEZONE,
+    which getconf and setconf show and set. The value names a zone
+    file under /usr/share/zoneinfo, or it is a POSIX TZ string such as
+    JST-9 or EST5EDT4,M3.2.0/2,M11.1.0/2. The QNX SDP ships no zone
+    files, so the string is the usual form. A zone file comes first,
+    and after a leading colon the value names a file only.
+    /etc/localtime is not read on qnx. The Location for a TZ string is
+    built by the parser that the package has for the footer of zone
+    files. A set but empty $TZ is UTC.
 
 diff --git a/src/archive/tar/stat_actime1.go b/src/archive/tar/stat_actime1.go
 index c4c2480fee..3a16d2af52 100644
@@ -77,10 +74,10 @@ index 0000000000..f83b06df16
 +}
 diff --git a/src/crypto/x509/root_qnx.go b/src/crypto/x509/root_qnx.go
 new file mode 100644
-index 0000000000..f9d05b601b
+index 0000000000..427a022cf3
 --- /dev/null
 +++ b/src/crypto/x509/root_qnx.go
-@@ -0,0 +1,23 @@
+@@ -0,0 +1,24 @@
 +// Copyright 2026 The Go Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style
 +// license that can be found in the LICENSE file.
@@ -89,8 +86,9 @@ index 0000000000..f9d05b601b
 +
 +// QNX OS 8.0 ships no CA certificate bundle in its default target image.
 +// The OpenSSL in the QNX SDP 8.0 is configured with OPENSSLDIR "/usr/ssl"
-+// (strings in libcrypto.so.3), so look where it does; /etc/ssl is also
-+// tried, as on other systems. SSL_CERT_FILE and SSL_CERT_DIR override both.
++// (strings in libcrypto.so.3), so look where it does. /etc/ssl is also
++// tried, as it is on other systems. SSL_CERT_FILE and SSL_CERT_DIR
++// override both.
 +
 +// Possible certificate files; stop after finding one.
 +var certFiles = []string{
@@ -118,7 +116,7 @@ index 3f84b55f9f..e875781c29 100644
  package x509
  
 diff --git a/src/runtime/pprof/pprof_rusage.go b/src/runtime/pprof/pprof_rusage.go
-index aa429fb06a..a071bbca20 100644
+index aa429fb06a..55a16c476c 100644
 --- a/src/runtime/pprof/pprof_rusage.go
 +++ b/src/runtime/pprof/pprof_rusage.go
 @@ -23,6 +23,9 @@ func addMaxRSS(w io.Writer) {
@@ -126,17 +124,17 @@ index aa429fb06a..a071bbca20 100644
  	case "illumos", "solaris":
  		rssToBytes = uintptr(syscall.Getpagesize())
 +	case "qnx":
-+		// QNX 8.0 does not fill in ru_maxrss (it is always 0).
++		// QNX 8.0 does not fill in ru_maxrss, which is always 0.
 +		return
  	default:
  		panic("unsupported OS")
  	}
 diff --git a/src/time/export_tzstring_test.go b/src/time/export_tzstring_test.go
 new file mode 100644
-index 0000000000..336f0999cd
+index 0000000000..2980276631
 --- /dev/null
 +++ b/src/time/export_tzstring_test.go
-@@ -0,0 +1,16 @@
+@@ -0,0 +1,18 @@
 +// Copyright 2026 The Go Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style
 +// license that can be found in the LICENSE file.
@@ -153,12 +151,14 @@ index 0000000000..336f0999cd
 +	}
 +	return names
 +}
++
++var TZLocation = tzLocation
 diff --git a/src/time/export_unix_test.go b/src/time/export_unix_test.go
 new file mode 100644
-index 0000000000..72e3d250b4
+index 0000000000..4102303f5c
 --- /dev/null
 +++ b/src/time/export_unix_test.go
-@@ -0,0 +1,16 @@
+@@ -0,0 +1,35 @@
 +// Copyright 2026 The Go Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style
 +// license that can be found in the LICENSE file.
@@ -167,20 +167,39 @@ index 0000000000..72e3d250b4
 +
 +package time
 +
-+// SystemTZString returns the POSIX TZ string the system is configured
-+// with, as initLocal reads it, and whether the system keeps one (QNX).
++// SystemTZString returns the string that configures the local time zone
++// of the system, as initLocal reads it, and whether the system keeps one
++// (QNX).
 +func SystemTZString() (string, bool) {
 +	if systemTZString == nil {
 +		return "", false
 +	}
 +	return systemTZString(), true
 +}
++
++// SystemLocation returns the Location that initLocal takes from the
++// string of SystemTZString when $TZ is not set, and whether that string
++// gives one.
++func SystemLocation() (*Location, bool) {
++	if systemTZString == nil {
++		return nil, false
++	}
++	return tzLocation("Local", systemTZString(), platformZoneSources)
++}
++
++// SetSystemTZStringForTest makes initLocal take s as the string that
++// configures the system. It returns a function that undoes this.
++func SetSystemTZStringForTest(s string) (restore func()) {
++	orig := systemTZString
++	systemTZString = func() string { return s }
++	return func() { systemTZString = orig }
++}
 diff --git a/src/time/zoneinfo_qnx.go b/src/time/zoneinfo_qnx.go
 new file mode 100644
-index 0000000000..b559819588
+index 0000000000..079ca72e1e
 --- /dev/null
 +++ b/src/time/zoneinfo_qnx.go
-@@ -0,0 +1,36 @@
+@@ -0,0 +1,38 @@
 +// Copyright 2026 The Go Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style
 +// license that can be found in the LICENSE file.
@@ -197,10 +216,12 @@ index 0000000000..b559819588
 +// time zone (<confname.h> in the QNX SDP 8.0).
 +const _CS_TIMEZONE = 203
 +
-+// confTimezone returns the configuration string _CS_TIMEZONE, from which
-+// QNX's libc takes the local time zone when $TZ is unset (getconf
-+// _CS_TIMEZONE prints it, setconf _CS_TIMEZONE sets it), or "" if it is
-+// not set.
++// confTimezone returns the configuration string _CS_TIMEZONE, or "" if it
++// is not set. QNX's libc takes the local time zone from this string when
++// $TZ is unset. The string is a POSIX TZ string such as JST-9, or the
++// name of a zone file such as Asia/Tokyo where zone files are installed
++// in /usr/share/zoneinfo. getconf _CS_TIMEZONE prints it, and setconf
++// _CS_TIMEZONE sets it.
 +func confTimezone() string {
 +	var buf [64]byte
 +	b := buf[:]
@@ -219,10 +240,10 @@ index 0000000000..b559819588
 +func confstr(name int, buf []byte) (n uintptr)
 diff --git a/src/time/zoneinfo_qnx_test.go b/src/time/zoneinfo_qnx_test.go
 new file mode 100644
-index 0000000000..9ee9a4ae1b
+index 0000000000..212d910528
 --- /dev/null
 +++ b/src/time/zoneinfo_qnx_test.go
-@@ -0,0 +1,86 @@
+@@ -0,0 +1,197 @@
 +// Copyright 2026 The Go Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style
 +// license that can be found in the LICENSE file.
@@ -232,18 +253,22 @@ index 0000000000..9ee9a4ae1b
 +import (
 +	"os"
 +	"os/exec"
++	"path/filepath"
 +	"strings"
 +	"testing"
 +	"time"
 +)
 +
-+// With $TZ unset and no /etc/localtime, Local follows the configuration
-+// string _CS_TIMEZONE, from which QNX's libc takes the local time zone.
-+// The test reads the system's setting and does not change it.
++var (
++	qnxJan = time.Date(2026, 1, 15, 12, 0, 0, 0, time.UTC)
++	qnxJul = time.Date(2026, 7, 15, 12, 0, 0, 0, time.UTC)
++)
++
++// TestConfTimezone checks that Local follows the configuration string
++// _CS_TIMEZONE when $TZ is unset. QNX's libc takes the local time zone
++// from that string and does not read /etc/localtime. The test reads the
++// system's setting and does not change it.
 +func TestConfTimezone(t *testing.T) {
-+	if _, err := os.Stat("/etc/localtime"); err == nil {
-+		t.Skip("/etc/localtime exists and comes first")
-+	}
 +	tz, ok := time.SystemTZString()
 +	if !ok {
 +		t.Fatal("no system TZ string on qnx")
@@ -254,22 +279,21 @@ index 0000000000..9ee9a4ae1b
 +	} else if got := strings.TrimSpace(string(out)); got != tz {
 +		t.Errorf("getconf _CS_TIMEZONE prints %q, confstr gives %q", got, tz)
 +	}
-+	want, ok := time.TZStringLocation("Local", tz)
-+	if !ok {
-+		t.Skipf("_CS_TIMEZONE %q is not a POSIX TZ string", tz)
++	want, wantName := time.UTC, "UTC"
++	if l, ok := time.SystemLocation(); ok {
++		want, wantName = l, "Local"
++	} else {
++		t.Logf("_CS_TIMEZONE %q gives no zone", tz)
 +	}
 +
 +	defer time.ForceUSPacificForTesting()
 +	t.Setenv("TZ", "")
 +	os.Unsetenv("TZ")
 +	time.ResetLocalOnceForTest()
-+	if got := time.Local.String(); got != "Local" {
-+		t.Errorf("Local is %q, want %q", got, "Local")
++	if got := time.Local.String(); got != wantName {
++		t.Errorf("Local is %q, want %q", got, wantName)
 +	}
-+	for _, d := range []time.Time{
-+		time.Date(2026, 1, 15, 12, 0, 0, 0, time.UTC),
-+		time.Date(2026, 7, 15, 12, 0, 0, 0, time.UTC),
-+	} {
++	for _, d := range []time.Time{qnxJan, qnxJul} {
 +		const layout = "2006-01-02 15:04:05 MST -0700"
 +		got, wantS := d.In(time.Local).Format(layout), d.In(want).Format(layout)
 +		t.Logf("%v is %s in Local", d, got)
@@ -279,12 +303,11 @@ index 0000000000..9ee9a4ae1b
 +	}
 +}
 +
-+// Local follows a POSIX TZ string in $TZ, the form in which QNX
-+// configures the local time zone.
++// TestEnvTZString checks that Local follows a POSIX TZ string in $TZ, a
++// form in which QNX configures the local time zone. After a leading colon
++// QNX's libc takes the value as the name of a zone file only.
 +func TestEnvTZString(t *testing.T) {
 +	defer time.ForceUSPacificForTesting()
-+	jan := time.Date(2026, 1, 15, 12, 0, 0, 0, time.UTC)
-+	jul := time.Date(2026, 7, 15, 12, 0, 0, 0, time.UTC)
 +	for _, tt := range []struct {
 +		tz               string
 +		local            string
@@ -295,26 +318,135 @@ index 0000000000..9ee9a4ae1b
 +		{"EST5EDT4,M3.2.0/2,M11.1.0/2", "EST5EDT4,M3.2.0/2,M11.1.0/2", "EST", "EDT", -5 * 3600, -4 * 3600},
 +		{"UTC0", "UTC0", "UTC", "UTC", 0, 0},
 +		{"not a zone", "UTC", "UTC", "UTC", 0, 0},
++		{":JST-9", "UTC", "UTC", "UTC", 0, 0},
 +	} {
 +		t.Setenv("TZ", tt.tz)
 +		time.ResetLocalOnceForTest()
 +		if got := time.Local.String(); got != tt.local {
 +			t.Errorf("TZ=%q: Local is %q, want %q", tt.tz, got, tt.local)
 +		}
-+		if name, off := jan.In(time.Local).Zone(); name != tt.janName || off != tt.janOff {
++		if name, off := qnxJan.In(time.Local).Zone(); name != tt.janName || off != tt.janOff {
 +			t.Errorf("TZ=%q: January in zone %s %d, want %s %d", tt.tz, name, off, tt.janName, tt.janOff)
 +		}
-+		if name, off := jul.In(time.Local).Zone(); name != tt.julName || off != tt.julOff {
++		if name, off := qnxJul.In(time.Local).Zone(); name != tt.julName || off != tt.julOff {
 +			t.Errorf("TZ=%q: July in zone %s %d, want %s %d", tt.tz, name, off, tt.julName, tt.julOff)
 +		}
 +	}
 +}
++
++// qnxZoneDir returns a directory of zone files made from the Berlin file
++// in testdata. Europe/Berlin is that zone. EST5 has the same content
++// under a name that is also a POSIX TZ string.
++func qnxZoneDir(t *testing.T) string {
++	data, err := os.ReadFile("testdata/2020b_Europe_Berlin")
++	if err != nil {
++		t.Fatal(err)
++	}
++	dir := t.TempDir()
++	if err := os.Mkdir(filepath.Join(dir, "Europe"), 0o777); err != nil {
++		t.Fatal(err)
++	}
++	for _, name := range []string{"Europe/Berlin", "EST5"} {
++		if err := os.WriteFile(filepath.Join(dir, name), data, 0o666); err != nil {
++			t.Fatal(err)
++		}
++	}
++	return dir
++}
++
++// TestTZLocation checks how a value of _CS_TIMEZONE is read. QNX's libc
++// takes it as the name of a zone file first and as a POSIX TZ string
++// second, and after a leading colon as the name of a zone file only.
++func TestTZLocation(t *testing.T) {
++	dir := qnxZoneDir(t)
++	for _, tt := range []struct {
++		s                string
++		janName, julName string
++		janOff, julOff   int
++	}{
++		{"JST-9", "JST", "JST", 9 * 3600, 9 * 3600},
++		{"EST5EDT4,M3.2.0/2,M11.1.0/2", "EST", "EDT", -5 * 3600, -4 * 3600},
++		{"Europe/Berlin", "CET", "CEST", 3600, 2 * 3600},
++		{":Europe/Berlin", "CET", "CEST", 3600, 2 * 3600},
++		// The file EST5 comes before the string EST5.
++		{"EST5", "CET", "CEST", 3600, 2 * 3600},
++		{"EST6", "EST", "EST", -6 * 3600, -6 * 3600},
++		{dir + "/Europe/Berlin", "CET", "CEST", 3600, 2 * 3600},
++		{":" + dir + "/Europe/Berlin", "CET", "CEST", 3600, 2 * 3600},
++	} {
++		l, ok := time.TZLocation("Local", tt.s, []string{dir})
++		if !ok {
++			t.Errorf("tzLocation(%q) failed", tt.s)
++			continue
++		}
++		if l.String() != "Local" {
++			t.Errorf("tzLocation(%q): name %q, want Local", tt.s, l.String())
++		}
++		if name, off := qnxJan.In(l).Zone(); name != tt.janName || off != tt.janOff {
++			t.Errorf("tzLocation(%q): January in zone %s %d, want %s %d", tt.s, name, off, tt.janName, tt.janOff)
++		}
++		if name, off := qnxJul.In(l).Zone(); name != tt.julName || off != tt.julOff {
++			t.Errorf("tzLocation(%q): July in zone %s %d, want %s %d", tt.s, name, off, tt.julName, tt.julOff)
++		}
++	}
++
++	for _, s := range []string{"", ":", ":JST-9", ":EST6", "Nowhere/None", ":Nowhere/None", "not a zone", dir + "/Nowhere"} {
++		if l, ok := time.TZLocation("Local", s, []string{dir}); ok {
++			t.Errorf("tzLocation(%q) gives %v, want failure", s, qnxJan.In(l))
++		}
++	}
++}
++
++// TestSystemTZString checks that Local follows the string that configures
++// the system when $TZ is unset, and $TZ when it is set. The test gives
++// initLocal the string in place of _CS_TIMEZONE and does not change the
++// system's setting.
++func TestSystemTZString(t *testing.T) {
++	dir := qnxZoneDir(t)
++	defer time.ForceUSPacificForTesting()
++	const unset = "(unset)"
++	for _, tt := range []struct {
++		conf, tz         string
++		local            string
++		janName, julName string
++		janOff, julOff   int
++	}{
++		{"JST-9", unset, "Local", "JST", "JST", 9 * 3600, 9 * 3600},
++		{"EST5EDT4,M3.2.0/2,M11.1.0/2", unset, "Local", "EST", "EDT", -5 * 3600, -4 * 3600},
++		{dir + "/Europe/Berlin", unset, "Local", "CET", "CEST", 3600, 2 * 3600},
++		{":" + dir + "/EST5", unset, "Local", "CET", "CEST", 3600, 2 * 3600},
++		{":JST-9", unset, "UTC", "UTC", "UTC", 0, 0},
++		{"Nowhere/None", unset, "UTC", "UTC", "UTC", 0, 0},
++		{"", unset, "UTC", "UTC", "UTC", 0, 0},
++		// $TZ comes first, also when it is empty or names no zone.
++		{"JST-9", "EST6", "EST6", "EST", "EST", -6 * 3600, -6 * 3600},
++		{"JST-9", "", "UTC", "UTC", "UTC", 0, 0},
++		{"JST-9", "Nowhere/None", "UTC", "UTC", "UTC", 0, 0},
++	} {
++		restore := time.SetSystemTZStringForTest(tt.conf)
++		t.Setenv("TZ", tt.tz)
++		if tt.tz == unset {
++			os.Unsetenv("TZ")
++		}
++		time.ResetLocalOnceForTest()
++		if got := time.Local.String(); got != tt.local {
++			t.Errorf("_CS_TIMEZONE=%q TZ=%q: Local is %q, want %q", tt.conf, tt.tz, got, tt.local)
++		}
++		if name, off := qnxJan.In(time.Local).Zone(); name != tt.janName || off != tt.janOff {
++			t.Errorf("_CS_TIMEZONE=%q TZ=%q: January in zone %s %d, want %s %d", tt.conf, tt.tz, name, off, tt.janName, tt.janOff)
++		}
++		if name, off := qnxJul.In(time.Local).Zone(); name != tt.julName || off != tt.julOff {
++			t.Errorf("_CS_TIMEZONE=%q TZ=%q: July in zone %s %d, want %s %d", tt.conf, tt.tz, name, off, tt.julName, tt.julOff)
++		}
++		restore()
++	}
++}
 diff --git a/src/time/zoneinfo_tzstring.go b/src/time/zoneinfo_tzstring.go
 new file mode 100644
-index 0000000000..64530f0f02
+index 0000000000..ddf3b8210e
 --- /dev/null
 +++ b/src/time/zoneinfo_tzstring.go
-@@ -0,0 +1,36 @@
+@@ -0,0 +1,67 @@
 +// Copyright 2026 The Go Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style
 +// license that can be found in the LICENSE file.
@@ -324,8 +456,10 @@ index 0000000000..64530f0f02
 +// tzStringLocation returns a Location with the given name that follows the
 +// POSIX TZ string s, such as "JST-9" or "EST5EDT4,M3.2.0/2,M11.1.0/2",
 +// and reports whether s is one. The Location is what a zone file without
-+// transitions and with s as its footer would give: s applies to all time.
-+// QNX configures the local time zone in this form only.
++// transitions and with s as its footer would give, so s applies to all
++// time.
++// QNX configures the local time zone in this form, or as the name of a
++// zone file where zone files are installed.
 +func tzStringLocation(name, s string) (*Location, bool) {
 +	// Check the whole string, rules included.
 +	if _, _, _, _, _, ok := tzset(s, alpha, 0); !ok {
@@ -351,12 +485,41 @@ index 0000000000..64530f0f02
 +		extend: s,
 +	}, true
 +}
++
++// tzLocation returns a Location with the given name for s, a value of the
++// QNX configuration string _CS_TIMEZONE, and reports whether s gives one.
++// It follows the QNX C library, which reads that string as it reads $TZ.
++// s is the absolute path of a zone file, or the name of a zone file in
++// one of the sources, or a POSIX TZ string. A zone file comes before the
++// string. After a leading colon s is not taken as a POSIX TZ string.
++// Unlike the C library, tzLocation does not take an absolute path as a
++// POSIX TZ string either.
++func tzLocation(name, s string, sources []string) (*Location, bool) {
++	colon := s != "" && s[0] == ':'
++	if colon {
++		s = s[1:]
++	}
++	if s == "" {
++		return nil, false
++	}
++	if s[0] == '/' {
++		sources = []string{""}
++	}
++	if z, err := loadLocation(s, sources); err == nil {
++		z.name = name
++		return z, true
++	}
++	if colon || s[0] == '/' {
++		return nil, false
++	}
++	return tzStringLocation(name, s)
++}
 diff --git a/src/time/zoneinfo_tzstring_test.go b/src/time/zoneinfo_tzstring_test.go
 new file mode 100644
-index 0000000000..a192e5536d
+index 0000000000..4fb57e1e48
 --- /dev/null
 +++ b/src/time/zoneinfo_tzstring_test.go
-@@ -0,0 +1,96 @@
+@@ -0,0 +1,97 @@
 +// Copyright 2026 The Go Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style
 +// license that can be found in the LICENSE file.
@@ -434,7 +597,8 @@ index 0000000000..a192e5536d
 +	}
 +}
 +
-+// A time string with a zone abbreviation parses in such a Location.
++// TestTZStringLocationParse checks that a time string with a zone
++// abbreviation parses in such a Location.
 +func TestTZStringLocationParse(t *testing.T) {
 +	l, ok := TZStringLocation("Local", "EST5EDT4,M3.2.0/2,M11.1.0/2")
 +	if !ok {
@@ -454,7 +618,7 @@ index 0000000000..a192e5536d
 +	}
 +}
 diff --git a/src/time/zoneinfo_unix.go b/src/time/zoneinfo_unix.go
-index b52c67d069..c420719fbe 100644
+index b52c67d069..b7bc06489e 100644
 --- a/src/time/zoneinfo_unix.go
 +++ b/src/time/zoneinfo_unix.go
 @@ -12,6 +12,7 @@
@@ -465,38 +629,52 @@ index b52c67d069..c420719fbe 100644
  	"syscall"
  )
  
-@@ -25,6 +26,11 @@ var platformZoneSources = []string{
+@@ -25,6 +26,12 @@ var platformZoneSources = []string{
  	"/etc/zoneinfo",
  }
  
-+// systemTZString, if not nil, returns the local time zone configured for
-+// the system as a POSIX TZ string, used without $TZ and /etc/localtime.
-+// QNX keeps the zone in that form only (zoneinfo_qnx.go).
++// systemTZString, if not nil, returns the string that configures the
++// local time zone of the system. initLocal uses it in place of
++// /etc/localtime when $TZ is not set. On QNX it is the configuration
++// string _CS_TIMEZONE, for example JST-9 or Asia/Tokyo (zoneinfo_qnx.go).
 +var systemTZString func() string
 +
  func initLocal() {
  	// consult $TZ to find the time zone to use.
  	// no $TZ means use the system default /etc/localtime.
-@@ -42,6 +48,12 @@ func initLocal() {
- 			localLoc.name = "Local"
+@@ -35,6 +42,13 @@ func initLocal() {
+ 
+ 	tz, ok := syscall.Getenv("TZ")
+ 	switch {
++	case !ok && systemTZString != nil:
++		// The QNX C library reads _CS_TIMEZONE as it reads $TZ,
++		// and it does not read /etc/localtime.
++		if z, ok := tzLocation("Local", systemTZString(), platformZoneSources); ok {
++			localLoc = *z
++			return
++		}
+ 	case !ok:
+ 		z, err := loadLocation("localtime", []string{"/etc"})
+ 		if err == nil {
+@@ -43,7 +57,8 @@ func initLocal() {
  			return
  		}
-+		if systemTZString != nil {
-+			if z, ok := tzStringLocation("Local", systemTZString()); ok {
-+				localLoc = *z
-+				return
-+			}
-+		}
  	case tz != "":
- 		if tz[0] == ':' {
+-		if tz[0] == ':' {
++		colon := tz[0] == ':'
++		if colon {
  			tz = tz[1:]
-@@ -61,6 +73,14 @@ func initLocal() {
+ 		}
+ 		if tz != "" && tz[0] == '/' {
+@@ -61,6 +76,16 @@ func initLocal() {
  				localLoc = *z
  				return
  			}
-+			// QNX has no zone files: it configures the zone with
-+			// a POSIX TZ string such as JST-9.
-+			if runtime.GOOS == "qnx" {
++			// The QNX C library takes a value that names no zone
++			// file as a POSIX TZ string such as JST-9, unless the
++			// value starts with a colon. The QNX SDP ships no zone
++			// files.
++			if runtime.GOOS == "qnx" && !colon {
 +				if z, ok := tzStringLocation(tz, tz); ok {
 +					localLoc = *z
 +					return
@@ -506,25 +684,26 @@ index b52c67d069..c420719fbe 100644
  	}
  
 diff --git a/src/time/zoneinfo_unix_test.go b/src/time/zoneinfo_unix_test.go
-index 92680c4f8f..ef8f440070 100644
+index 92680c4f8f..4bae59966e 100644
 --- a/src/time/zoneinfo_unix_test.go
 +++ b/src/time/zoneinfo_unix_test.go
-@@ -27,6 +27,14 @@ func TestEnvTZUsage(t *testing.T) {
+@@ -27,6 +27,15 @@ func TestEnvTZUsage(t *testing.T) {
  	if _, err := os.Stat("/etc/localtime"); os.IsNotExist(err) {
  		localZoneName = "UTC"
  	}
-+	// Without $TZ and /etc/localtime, QNX takes the zone from the
-+	// configuration string _CS_TIMEZONE.
++	// Without $TZ, QNX takes the zone from the configuration string
++	// _CS_TIMEZONE and does not read /etc/localtime.
 +	unsetZoneName := localZoneName
-+	if s, ok := time.SystemTZString(); ok && localZoneName == "UTC" {
-+		if _, ok := time.TZStringLocation("Local", s); ok {
++	if _, ok := time.SystemTZString(); ok {
++		unsetZoneName = "UTC"
++		if _, ok := time.SystemLocation(); ok {
 +			unsetZoneName = "Local"
 +		}
 +	}
  
  	cases := []struct {
  		nilFlag bool
-@@ -34,7 +42,7 @@ func TestEnvTZUsage(t *testing.T) {
+@@ -34,7 +43,7 @@ func TestEnvTZUsage(t *testing.T) {
  		local   string
  	}{
  		// no $TZ means use the system default /etc/localtime.

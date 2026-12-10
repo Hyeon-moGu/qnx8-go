@@ -2,16 +2,16 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Step 1 is the smallest Go program worth running on QNX: it says where it
-// runs. Build it on the development host and copy the binary to the
-// target; the binary is static and needs nothing else there:
+// Step 1 is the smallest Go program worth running on QNX. It says where it
+// runs. The binary is static and needs nothing else on the target. Build
+// it on the development host and copy it to the target:
 //
 //	GOOS=qnx GOARCH=amd64 CGO_ENABLED=0 go build -o hello ./step1-hello
 //
-// GOOS and GOARCH select the target (GOARCH=arm64 for aarch64le), and
-// CGO_ENABLED=0 says that no C compiler takes part: the qnx port reaches
-// the C library through its own assembly stubs, so the SDP is not needed
-// to build Go programs.
+// GOOS and GOARCH select the target. Use GOARCH=arm64 for aarch64le.
+// CGO_ENABLED=0 says that no C compiler takes part. The qnx port reaches
+// the C library through assembly stubs, so the SDP is not needed to build
+// Go programs.
 package main
 
 import (

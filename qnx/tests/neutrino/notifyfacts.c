@@ -7,27 +7,33 @@
  * and what the C resource-manager framework stores and answers. Package
  * resmgr (qnx/neutrino/resmgr, notify_qnx.go) implements notification
  * against what this program shows. The client side of QNX's own servers
- * is in qnx/tests/facts/ionotify.c and ionotify2.c; this program looks at
+ * is in qnx/tests/facts/ionotify.c and ionotify2.c. This program looks at
  * the server side.
  *
  * The C server is a queue of bytes served with the framework as a C
- * resource manager normally does it: io_notify calls iofunc_notify with
- * the conditions met now (output always, input when the queue holds
- * data), io_write appends and calls iofunc_notify_trigger, io_read takes
- * from the queue and answers EAGAIN to a non-blocking open when it is
- * empty, io_close_ocb calls iofunc_notify_remove. Every message is logged
- * as it is received, with the fields of _IO_NOTIFY, and every trigger
- * logs the framework's lists of armed events (iofunc_notify_event_t).
+ * resource manager normally does it:
+ *
+ *   - io_notify calls iofunc_notify with the conditions met now. Output
+ *     is always met, and input is met when the queue holds data.
+ *   - io_write appends and calls iofunc_notify_trigger.
+ *   - io_read takes from the queue. When the queue is empty, it answers
+ *     EAGAIN to a non-blocking open.
+ *   - io_close_ocb calls iofunc_notify_remove.
+ *
+ * Every message is logged as it is received, with the fields of
+ * _IO_NOTIFY. Every trigger logs the framework's lists of armed events
+ * (iofunc_notify_event_t).
  *
  * Usage: notifyfacts [GOCLIENT]
  *
- * GOCLIENT, if given, is a program run as a client after the C clients
- * (scripts/m7-check.sh gives the resmgr test binary, whose
- * TestNotifyFactsClient opens the path with package os, reads with a
- * deadline that expires, and reads again while data is written): it shows
- * what the Go runtime's poller sends.
+ * GOCLIENT, if given, is a program run as a client after the C clients.
+ * It shows what the Go runtime's poller sends. scripts/neutrino-check.sh
+ * gives the resmgr test binary. Its TestNotifyFactsClient opens the path
+ * with package os and reads with a deadline that expires. It then reads
+ * again while data is written.
  *
- * Run as root (resmgr_attach needs it).
+ * Run as root, because resmgr_attach needs it.
+ *
  * Build: qcc -Wall -Wextra -o notifyfacts notifyfacts.c
  */
 #include <errno.h>
@@ -176,7 +182,7 @@ static int io_write(resmgr_context_t *ctp, io_write_t *msg, RESMGR_OCB_T *ocb) {
 		return r;
 	size_t n = msg->i.nbytes;
 	pthread_mutex_lock(&mu);
-	int tran = qlen == 0; /* data into an empty queue: a transition (TRANARM) */
+	int tran = qlen == 0; /* data into an empty queue is a transition (TRANARM) */
 	if (n > sizeof queue - qlen)
 		n = sizeof queue - qlen;
 	resmgr_msgread(ctp, queue + qlen, n, sizeof msg->i);
@@ -205,8 +211,8 @@ static int io_read(resmgr_context_t *ctp, io_read_t *msg, RESMGR_OCB_T *ocb) {
 	qlen -= n;
 	pthread_mutex_unlock(&mu);
 	if (n == 0) {
-		/* this server does not block readers: an empty queue is EAGAIN for a
-		 * non-blocking open, the end of the data otherwise */
+		/* This server does not block readers. An empty queue is EAGAIN for
+		 * a non-blocking open, and the end of the data otherwise. */
 		logf_("     read: queue empty, %s\n", nonblock ? "non-blocking open: EAGAIN" : "end of data");
 		if (nonblock)
 			return EAGAIN;
@@ -222,7 +228,7 @@ static int io_devctl(resmgr_context_t *ctp, io_devctl_t *msg, RESMGR_OCB_T *ocb)
 	int r = iodefault.devctl(ctp, msg, ocb);
 	char rep[96] = "";
 	if (r == _RESMGR_NPARTS(1)) {
-		/* the reply the framework sends: the first part of ctp->iov */
+		/* the reply the framework sends is the first part of ctp->iov */
 		const struct _io_devctl_reply *x = GETIOVBASE(&ctp->iov[0]);
 		size_t len = GETIOVLEN(&ctp->iov[0]);
 		int data = 0;

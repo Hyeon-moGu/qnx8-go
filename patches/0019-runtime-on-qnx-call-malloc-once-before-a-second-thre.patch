@@ -1,0 +1,202 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Wed, 9 Dec 2026 15:05:24 +0900
+Subject: [PATCH 19/22] runtime: on qnx, call malloc once before a second
+ thread starts
+
+The C library sets up its allocator in the first call to malloc, and it
+expects that call while the process has one thread. A C program makes
+it in its start-up code, before main, when crt1.o registers the exit
+functions. A Go program without cgo does not link crt1.o. Its first
+call came from the first C library function that allocates, such as
+posix_spawn, fdopendir or confstr, and several threads can be in one of
+them at once. A process whose threads started its first children at the
+same moment failed in about one run of fifty.
+
+osinit now calls malloc and frees the block while the process has one
+thread.
+
+The test starts four children at the same moment in a process that has
+started none before.
+
+diff --git a/src/runtime/crash_unix_test.go b/src/runtime/crash_unix_test.go
+index 2a33d41808..572a603a46 100644
+--- a/src/runtime/crash_unix_test.go
++++ b/src/runtime/crash_unix_test.go
+@@ -330,3 +330,22 @@ func TestSignalM(t *testing.T) {
+ 		t.Fatalf("signal sent to M %d, but received on M %d", want, got)
+ 	}
+ }
++
++// TestStartChildrenFirst runs a program whose first children are started
++// by several threads at the same moment. On a system whose C library sets
++// up its allocator in the first call, these are the first calls.
++func TestStartChildrenFirst(t *testing.T) {
++	testenv.MustHaveExec(t)
++	t.Parallel()
++
++	n := 100
++	if testing.Short() {
++		n = 20
++	}
++	for i := range n {
++		got := runTestProg(t, "testprog", "StartChildrenFirst")
++		if got != "OK\n" {
++			t.Fatalf("run %d: want OK, got:\n%s", i+1, got)
++		}
++	}
++}
+diff --git a/src/runtime/os_qnx.go b/src/runtime/os_qnx.go
+index a813aaaa82..8d057fc1f2 100644
+--- a/src/runtime/os_qnx.go
++++ b/src/runtime/os_qnx.go
+@@ -87,6 +87,15 @@ func osinit() {
+ 	physPageSize = getPageSize()
+ 	archCPUFeatures()
+ 
++	// The C library sets up its allocator in the first call to malloc.
++	// The start-up code of a C program (crt1.o) makes that call before
++	// main when it registers the exit functions. A Go program without
++	// cgo does not link crt1.o, so make the call here, while the process
++	// has one thread. The first call would otherwise come from the first
++	// C library function that allocates, such as posix_spawn or
++	// fdopendir, and several threads can be in one of them at once.
++	firstMalloc()
++
+ 	// A SIGCHLD that the parent ignored stays ignored across exec. The
+ 	// system then discards the status of every child, and waiting for
+ 	// one fails with ECHILD. SIGCHLD keeps its default action in a Go
+diff --git a/src/runtime/sys_qnx.go b/src/runtime/sys_qnx.go
+index e09c60d9dd..30b0d1f52b 100644
+--- a/src/runtime/sys_qnx.go
++++ b/src/runtime/sys_qnx.go
+@@ -214,6 +214,14 @@ func sysconf(name int32) (ret int64) {
+ }
+ func sysconf_trampoline()
+ 
++// firstMalloc calls malloc once and frees the result. See osinit.
++//
++//go:nosplit
++func firstMalloc() {
++	libcCall(unsafe.Pointer(abi.FuncPCABI0(firstMalloc_trampoline)), unsafe.Pointer(nil))
++}
++func firstMalloc_trampoline()
++
+ // dlsym returns the address of the symbol name (NUL-terminated), looked
+ // up from handle, or nil if there is none.
+ //
+@@ -757,6 +765,8 @@ func syscall_rawSyscall10X(fn, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10 uintptr)
+ //go:cgo_import_dynamic libc_sched_yield sched_yield "libc.so.6"
+ //go:cgo_import_dynamic libc_sysconf sysconf "libc.so.6"
+ //go:cgo_import_dynamic libc_dlsym dlsym "libc.so.6"
++//go:cgo_import_dynamic libc_malloc malloc "libc.so.6"
++//go:cgo_import_dynamic libc_free free "libc.so.6"
+ 
+ //go:cgo_import_dynamic libc_mmap mmap "libc.so.6"
+ //go:cgo_import_dynamic libc_munmap munmap "libc.so.6"
+diff --git a/src/runtime/sys_qnx_amd64.s b/src/runtime/sys_qnx_amd64.s
+index 3639dbfefe..7c9914b493 100644
+--- a/src/runtime/sys_qnx_amd64.s
++++ b/src/runtime/sys_qnx_amd64.s
+@@ -268,6 +268,13 @@ TEXT runtime·sysconf_trampoline(SB),NOSPLIT,$0
+ 	MOVQ	AX, 8(BX)		// return value (long)
+ 	RET
+ 
++TEXT runtime·firstMalloc_trampoline(SB),NOSPLIT,$0
++	MOVQ	$16, DI			// arg 1 size
++	CALL	libc_malloc(SB)
++	MOVQ	AX, DI			// arg 1 the block
++	CALL	libc_free(SB)
++	RET
++
+ TEXT runtime·dlsym_trampoline(SB),NOSPLIT,$0
+ 	MOVQ	DI, BX			// BX is callee-saved
+ 	MOVQ	8(BX), SI		// arg 2 - name
+diff --git a/src/runtime/sys_qnx_arm64.s b/src/runtime/sys_qnx_arm64.s
+index d05fa94435..aa987f64d0 100644
+--- a/src/runtime/sys_qnx_arm64.s
++++ b/src/runtime/sys_qnx_arm64.s
+@@ -260,6 +260,12 @@ TEXT runtime·sysconf_trampoline(SB),NOSPLIT,$0
+ 	MOVD	R0, 8(R19)		// return value (long)
+ 	RET
+ 
++TEXT runtime·firstMalloc_trampoline(SB),NOSPLIT,$0
++	MOVD	$16, R0			// arg 1 - size
++	CALL	libc_malloc(SB)
++	CALL	libc_free(SB)		// arg 1 - the block
++	RET
++
+ TEXT runtime·dlsym_trampoline(SB),NOSPLIT,$0
+ 	MOVD	R0, R19			// pointer to args
+ 	MOVD	8(R19), R1		// arg 2 - name
+diff --git a/src/runtime/testdata/testprog/startchildren.go b/src/runtime/testdata/testprog/startchildren.go
+new file mode 100644
+index 0000000000..9b3ebdd6f6
+--- /dev/null
++++ b/src/runtime/testdata/testprog/startchildren.go
+@@ -0,0 +1,65 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++//go:build unix
++
++package main
++
++import (
++	"fmt"
++	"os"
++	"runtime"
++	"sync"
++	"sync/atomic"
++	"syscall"
++)
++
++func init() {
++	register("StartChildrenFirst", StartChildrenFirst)
++	register("StartChildrenFirstChild", func() {})
++}
++
++// StartChildrenFirst starts four children at the same moment, each from
++// its own thread. The process has started no child before.
++func StartChildrenFirst() {
++	const n = 4
++	var ready, done sync.WaitGroup
++	var start atomic.Bool
++	var failed atomic.Bool
++	ready.Add(n)
++	done.Add(n)
++	for range n {
++		go func() {
++			defer done.Done()
++			runtime.LockOSThread()
++			ready.Done()
++			for !start.Load() {
++			}
++			pid, err := syscall.ForkExec(os.Args[0], []string{os.Args[0], "StartChildrenFirstChild"},
++				&syscall.ProcAttr{Env: os.Environ(), Files: []uintptr{0, 1, 2}})
++			if err != nil {
++				fmt.Println("start:", err)
++				failed.Store(true)
++				return
++			}
++			var ws syscall.WaitStatus
++			for {
++				_, err = syscall.Wait4(pid, &ws, 0, nil)
++				if err != syscall.EINTR {
++					break
++				}
++			}
++			if err != nil || !ws.Exited() || ws.ExitStatus() != 0 {
++				fmt.Printf("child: %v, wait status %#x\n", err, uint32(ws))
++				failed.Store(true)
++			}
++		}()
++	}
++	ready.Wait()
++	start.Store(true)
++	done.Wait()
++	if !failed.Load() {
++		fmt.Println("OK")
++	}
++}

@@ -2,12 +2,12 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Package hubmsg is the QNX message-passing interface of the sensor hub:
-// the message format of step4-messages/hubmsg.h, mirrored in Go, and (on
-// QNX) the server that answers it.
+// Package hubmsg is the QNX message-passing interface of the sensor hub.
+// It mirrors in Go the message format of step4-messages/hubmsg.h. On QNX
+// it also holds the server that answers these messages.
 //
 // The format is encoded field by field with an explicit byte order
-// instead of by overlaying a Go struct on the bytes: Go does not promise
+// instead of by overlaying a Go struct on the bytes. Go does not promise
 // a struct layout, and the explicit form is the same on every
 // architecture. This file is plain Go and is tested on any system.
 package hubmsg
@@ -35,7 +35,7 @@ const (
 	RequestSize = 32 // sizeof(hub_msg_t)
 	ReplySize   = 24 // sizeof(hub_reply_t)
 	WatchSize   = 56 // sizeof(hub_watch_t)
-	EventSize   = 32 // sizeof(struct sigevent); on QNX, server_qnx_test.go checks it against package neutrino
+	EventSize   = 32 // sizeof(struct sigevent), checked against package neutrino by server_qnx_test.go
 )
 
 // The fields are little-endian (hubmsg.h).
@@ -77,8 +77,8 @@ func DecodeRequest(b []byte) (Request, error) {
 	}, nil
 }
 
-// Type returns the type of the message in b (the uint16 at offset 0 of
-// every message of hubmsg.h), or 0 if b is too short.
+// Type returns the type of the message in b, or 0 if b is too short. The
+// type is the uint16 at offset 0 of every message of hubmsg.h.
 func Type(b []byte) uint16 {
 	if len(b) < 2 {
 		return 0
@@ -86,10 +86,10 @@ func Type(b []byte) uint16 {
 	return le.Uint16(b)
 }
 
-// A Watch is a hub_watch_t: a request to be notified of every change of
-// the sensor Name. Event holds the bytes of the client's struct sigevent,
-// registered for the hub; this file does not look inside it (on QNX,
-// package neutrino reads it with EventFromBytes).
+// A Watch is a hub_watch_t, a request to be notified of every change of
+// the sensor Name. Event holds the bytes of the struct sigevent that the
+// client registered for the hub. This file does not look inside it. On
+// QNX, package neutrino reads it with EventFromBytes.
 type Watch struct {
 	Name  string
 	Event [EventSize]byte

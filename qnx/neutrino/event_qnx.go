@@ -14,14 +14,14 @@ import (
 	"github.com/Hyeon-moGu/qnx8-go/qnx/neutrino/internal/nto"
 )
 
-// An Event is how a server notifies a client: a struct sigevent
+// An Event is how a server notifies a client. It is a struct sigevent
 // (sys/siginfo.h) that the client fills in, registers for the server and
-// passes to it in a message, and that the server delivers later, at any
-// time and as often as it wants, with ReceiveID.DeliverEvent. This is how
-// a QNX server tells a client that something changed (ionotify works the
-// same way). Package neutrino makes pulse events, which a Go client
-// receives with Channel.Receive or Channel.ReceivePulse and a C client
-// with MsgReceive or MsgReceivePulse.
+// passes to it in a message. The server delivers it later with
+// ReceiveID.DeliverEvent, at any time and as often as it wants. This is
+// how a QNX server tells a client that something changed, and ionotify
+// works the same way. Package neutrino makes pulse events. A Go client
+// receives them with Channel.Receive or Channel.ReceivePulse, and a C
+// client with MsgReceive or MsgReceivePulse.
 //
 // The client side:
 //
@@ -43,30 +43,30 @@ import (
 // On QNX 8.0 (qnx/tests/neutrino/facts.c, "events"):
 //
 //   - The kernel delivers only an event that the client registered with
-//     MsgRegisterEvent for the delivering server's process (Register) or
-//     for any server (RegisterAnyServer). For any other event,
-//     DeliverEvent fails with EACCES and nothing arrives.
+//     MsgRegisterEvent. Register registers it for the process of the
+//     delivering server, and RegisterAnyServer for any server. For any
+//     other event, DeliverEvent fails with EACCES and nothing arrives.
 //   - The rcvid of a message stays usable for DeliverEvent after the
-//     message has been replied to, also after the client has sent other
-//     messages, for as long as the client has a connection to the
-//     server's channel. When the client's last connection goes away
-//     DeliverEvent fails with ESRCH; but once the client connects again
-//     (and gets the same server connection ID) the old rcvid delivers
-//     again. A server must therefore forget the rcvids of a client when it
-//     receives the client's PulseDisconnect, before the server connection
-//     is detached (see Channel.SetManualDetach).
-//   - A value set by the server (SetValue) arrives only if the client made
-//     the event updateable (SetUpdateable) before registering it;
-//     otherwise the registered value arrives.
+//     message has been replied to, and after the client has sent other
+//     messages. It stays usable for as long as the client has a
+//     connection to the server's channel. When the client's last
+//     connection goes away, DeliverEvent fails with ESRCH. But once the
+//     client connects again and gets the same server connection ID, the
+//     old rcvid delivers again. A server must therefore forget the rcvids
+//     of a client when it receives the client's PulseDisconnect, before
+//     the server connection is detached (see Channel.SetManualDetach).
+//   - A value set by the server with SetValue arrives only if the client
+//     made the event updateable with SetUpdateable before registering it.
+//     Otherwise the registered value arrives.
 //
 // Registering takes one of the 255 event registrations a QNX 8.0 process
-// may hold (PORTING_NOTES, ionotify facts); Unregister gives it back.
+// may hold (PORTING_NOTES, ionotify facts). Unregister gives it back.
 type Event struct {
 	raw nto.Sigevent
 }
 
-// EventSize is the size of struct sigevent: the number of bytes an Event
-// occupies in a message (AppendBinary, EventFromBytes).
+// EventSize is the size of struct sigevent. It is the number of bytes an
+// Event occupies in a message (AppendBinary, EventFromBytes).
 const EventSize = int(unsafe.Sizeof(nto.Sigevent{}))
 
 // ErrEventFormat is returned by EventFromBytes for a short buffer.
@@ -118,18 +118,18 @@ func (e *Event) Value() int64 {
 	return int64(binary.NativeEndian.Uint64(e.raw.Value[:]))
 }
 
-// SetValue sets the value. A server may set it before DeliverEvent; it
+// SetValue sets the value. A server may set it before DeliverEvent. It
 // arrives only if the client made the event updateable.
 func (e *Event) SetValue(v int64) { binary.NativeEndian.PutUint64(e.raw.Value[:], uint64(v)) }
 
-// Register registers e for the server that conn is connected to
-// (MsgRegisterEvent(e, coid)): only that server's process can deliver it.
-// The kernel rewrites e into its registered form, which is what must be
-// sent to the server.
+// Register registers e for the server at the other end of the connection
+// server, with MsgRegisterEvent(e, coid). Only the process of that server
+// can deliver it. The kernel rewrites e into its registered form, which is
+// what must be sent to the server.
 //
-// MsgRegisterEvent does not block; it is called with signals blocked, as
-// every call in this package whose interruption would leave its effect
-// unknown.
+// MsgRegisterEvent does not block. It is called with signals blocked,
+// like every call in this package whose interruption would leave its
+// effect unknown.
 func (e *Event) Register(server *Connection) error {
 	if ex := nto.MsgRegisterEvent(&e.raw, int32(server.ID())); ex != 0 {
 		return errnoErr("MsgRegisterEvent", ex)
@@ -156,14 +156,14 @@ func (e *Event) Unregister() error {
 
 // AppendBinary appends the EventSize bytes of e's struct sigevent, in the
 // layout of the C header, to b. The layout is that of the architecture the
-// program runs on; client and server are on the same node.
+// program runs on. Client and server are on the same node.
 func (e *Event) AppendBinary(b []byte) ([]byte, error) {
 	return append(b, unsafe.Slice((*byte)(unsafe.Pointer(&e.raw)), EventSize)...), nil
 }
 
-// EventFromBytes returns the event in the first EventSize bytes of b, as
-// a client put it into a message with AppendBinary or as a C client
-// copied its struct sigevent there.
+// EventFromBytes returns the event in the first EventSize bytes of b. A
+// client puts the event there with AppendBinary, and a C client copies
+// its struct sigevent there.
 func EventFromBytes(b []byte) (Event, error) {
 	var e Event
 	if len(b) < EventSize {
@@ -174,14 +174,14 @@ func EventFromBytes(b []byte) (Event, error) {
 }
 
 // DeliverEvent delivers e to the client that sent the message r
-// (MsgDeliverEvent). r may have been replied to already: the rcvid stays
-// usable while the client keeps a connection to the channel (see Event).
-// It fails with EACCES if the client did not register e for this server
-// and with ESRCH if the client has gone. It may be called from any
-// goroutine.
+// (MsgDeliverEvent). r may have been replied to already, because the
+// rcvid stays usable while the client keeps a connection to the channel
+// (see Event). It fails with EACCES if the client did not register e for
+// this server, and with ESRCH if the client has gone. It may be called
+// from any goroutine.
 //
-// MsgDeliverEvent does not block (the kernel queues the pulse); it is
-// called with signals blocked so that an EINTR cannot leave it unknown
+// MsgDeliverEvent does not block, because the kernel queues the pulse. It
+// is called with signals blocked so that an EINTR cannot leave it unknown
 // whether the event was delivered.
 func (r ReceiveID) DeliverEvent(e *Event) error {
 	if ex := nto.MsgDeliverEvent(int64(r), &e.raw); ex != 0 {

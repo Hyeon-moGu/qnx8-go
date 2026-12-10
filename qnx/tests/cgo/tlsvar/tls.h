@@ -16,11 +16,11 @@ struct tv_offsets {
 void tv_offsets(struct tv_offsets *o);
 
 // tv_first checks, on the first call in a thread, that the thread sees
-// the initial values (and zeros) of every variable: it returns 1 if so,
-// 0 if not, and -1 on later calls in the same thread.
+// the initial values and zeros of every variable. It returns 1 if so and
+// 0 if not. On later calls in the same thread it returns -1.
 int tv_first(void);
 
-// tv_write writes values derived from id to every variable; tv_check
+// tv_write writes values derived from id to every variable. tv_check
 // reports whether they are still there.
 void tv_write(long id);
 int tv_check(long id);

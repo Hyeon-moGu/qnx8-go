@@ -12,7 +12,7 @@ import (
 )
 
 // rawSyscall is the runtime's entry point for package syscall's C calls
-// made without entersyscall (runtime/sys_qnx.go): it calls fn with a1 to
+// made without entersyscall (runtime/sys_qnx.go). It calls fn with a1 to
 // a3 and returns errno in err if fn returned -1.
 //
 //go:linkname rawSyscall syscall.rawSyscall
@@ -24,7 +24,7 @@ var libc_fcntl_trampoline_addr uintptr // fcntl_qnx_$GOARCH.s
 
 // fdOpen reports whether fd is an open descriptor of this process. It
 // asks with fcntl(F_GETFD), which the kernel answers without a message to
-// the descriptor's server: a descriptor whose server has died counts as
+// the descriptor's server. A descriptor whose server has died counts as
 // open until it is closed (cclient.c, "the descriptor afterwards").
 // Package syscall has no fcntl for qnx, hence the C call.
 func fdOpen(fd int) bool {

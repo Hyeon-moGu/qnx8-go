@@ -7,22 +7,36 @@
  * (package resmgr, a Pollable File) with poll(), select() or a blocking
  * read. The resmgr tests (poll_qnx_test.go) run it.
  *
- *   pollclient poll PATH MS     poll(POLLIN, MS); then read what is there
+ *   pollclient poll PATH MS     poll(POLLIN, MS), then read what is there
  *   pollclient select PATH MS   the same with select()
  *   pollclient read PATH        one blocking read
- *   pollclient stress PATH MS   read "N\n" records until "end": poll(POLLIN,
- *                               MS) and a non-blocking read, again and again;
- *                               every record must follow the one before
+ *   pollclient stress PATH MS   poll(POLLIN, MS) and a non-blocking read,
+ *                               again and again until the record "end".
+ *                               Every "N\n" record must follow the one
+ *                               before.
  *
- * Each mode prints one line: what the call returned and after how many
- * milliseconds, and what was read. stress prints the number of records,
- * the first and last, gaps, polls that timed out, and polls that returned
- * 0 more than 1000 ms after their timeout ("late"); then, one per line,
- * every poll and read that held the client more than 100 ms beyond what
- * it waited for (a poll that timed out: beyond its timeout; any other
- * call: at all), whatever it returned: "wait poll|read START MS RESULT",
- * START in CLOCK_REALTIME nanoseconds (the test compares these waits with
- * those of its Go readers). Exit status 0, or 1 if a record was missing.
+ * Each mode prints one line. It shows what the call returned, after how
+ * many milliseconds it returned and what was read.
+ *
+ * stress first prints a summary line with these counts:
+ *
+ *   - the number of records, and the first and last record
+ *   - gaps
+ *   - polls that timed out
+ *   - polls that returned 0 more than 1000 ms after their timeout ("late")
+ *
+ * It then prints one line for every poll and read that held the client
+ * more than 100 ms beyond what it waited for, no matter what the call
+ * returned.
+ * A poll that timed out waited for its timeout, and any other call waited
+ * for nothing. Each line has this form:
+ *
+ *   wait poll|read START MS RESULT
+ *
+ * START is in CLOCK_REALTIME nanoseconds. The test compares these waits
+ * with those of its Go readers.
+ *
+ * The exit status is 1 if a record was missing, and 0 otherwise.
  *
  * Build: qcc -Wall -Wextra -o pollclient pollclient.c
  */
@@ -42,7 +56,7 @@ static long ms_since(const struct timespec *t0) {
 	return (t1.tv_sec - t0->tv_sec) * 1000 + (t1.tv_nsec - t0->tv_nsec) / 1000000;
 }
 
-/* The polls and reads of stress that held the client: see note_wait. */
+/* The polls and reads of stress that held the client (note_wait). */
 #define MAXWAITS 4096
 static struct {
 	const char *what;
@@ -59,9 +73,9 @@ static long long realtime_ns(void) {
 }
 
 /* note_wait records a call that took ms milliseconds if it held the client
-   more than 100 ms beyond what it waited for: a poll that timed out (result
-   0) waited for its timeout, timeout_ms; any other call waited for nothing
-   (records come every 20 ms at most). */
+   more than 100 ms beyond what it waited for. A poll that timed out (result
+   0) waited for its timeout, timeout_ms. Any other call waited for nothing,
+   because records come every 20 ms at most. */
 static void note_wait(const char *what, long long start, long ms, long result, long timeout_ms) {
 	long held = result == 0 ? ms - timeout_ms : ms;
 	if (held > 100 && nwaits < MAXWAITS) {

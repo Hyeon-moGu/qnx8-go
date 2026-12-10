@@ -1,29 +1,28 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Tue, 1 Dec 2026 12:07:00 +0000
-Subject: [PATCH 07/14] net, internal/routebsd: support qnx
+Subject: [PATCH 07/22] net, internal/routebsd: support qnx
 
-QNX's io-sock network stack derives from FreeBSD: net uses the BSD
-socket option code, kern.ipc.somaxconn for the listen backlog, the TCP
-keepalive options (same values as FreeBSD) and SOCK_CLOEXEC.
+The io-sock network stack of QNX derives from FreeBSD. Package net uses
+the BSD socket option code, kern.ipc.somaxconn for the listen backlog,
+the TCP keep-alive options and SOCK_CLOEXEC.
 
-QNX defines MSG_CMSG_CLOEXEC but does not apply it: a descriptor
-received with it has FD_CLOEXEC clear (TestUnixConnReadMsgUnixSCMRights
-CloseOnExec on QNX 8.0). The flag is set after recvmsg instead, as on
-FreeBSD and Darwin.
+QNX defines MSG_CMSG_CLOEXEC but does not apply it. A descriptor
+received with it has FD_CLOEXEC clear. The flag is set after recvmsg
+instead, as for FreeBSD and Darwin.
 
-Interface and address enumeration. io-sock exports FreeBSD's
-CTL_NET/AF_ROUTE sysctl tree with FreeBSD's routing message formats
-(struct if_msghdr, ifa_msghdr, ifma_msghdr, if_data in the QNX SDP 8.0
-<net/if.h>; sizes generated, if_msghdr is 0xa8 bytes as on FreeBSD).
+io-sock exports FreeBSD's CTL_NET/AF_ROUTE sysctl tree with FreeBSD's
+routing message formats. The message sizes are generated from the QNX
+SDP 8.0 <net/if.h>.
 
-  - internal/routebsd: build for qnx; sys_qnx.go with the QNX sizes;
-    interface_qnx.go is interface_freebsd.go unchanged.
-  - net: the BSD interface code and FreeBSD's multicast list
+  - internal/routebsd builds for qnx. sys_qnx.go holds the QNX sizes,
+    and interface_qnx.go is interface_freebsd.go unchanged.
+
+  - net uses the BSD interface code and FreeBSD's multicast list
     (NET_RT_IFMALIST).
 
-net.Interfaces, Addrs and MulticastAddrs on a QNX 8.0 target match
-ifconfig -a (names, indexes, MTUs, flags, MAC and IPv4/IPv6 addresses).
+net.Interfaces, Addrs and MulticastAddrs on QNX 8.0 match the output of
+ifconfig -a.
 
 diff --git a/src/internal/routebsd/address.go b/src/internal/routebsd/address.go
 index aa1bc21d3f..13f734d4bf 100644
@@ -79,7 +78,7 @@ index 8d2c7f56dc..089ab83a59 100644
  
 diff --git a/src/internal/routebsd/interface_qnx.go b/src/internal/routebsd/interface_qnx.go
 new file mode 100644
-index 0000000000..d2a302c1a0
+index 0000000000..bcb6592909
 --- /dev/null
 +++ b/src/internal/routebsd/interface_qnx.go
 @@ -0,0 +1,68 @@
@@ -88,8 +87,8 @@ index 0000000000..d2a302c1a0
 +// license that can be found in the LICENSE file.
 +
 +// QNX's io-sock network stack derives from FreeBSD and produces
-+// FreeBSD's interface messages (struct if_msghdr, ifa_msghdr and
-+// ifma_msghdr in <net/if.h> have the FreeBSD layout), so this file is
++// FreeBSD's interface messages. The structs if_msghdr, ifa_msghdr and
++// ifma_msghdr in <net/if.h> have the FreeBSD layout. So this file is
 +// interface_freebsd.go unchanged.
 +
 +package routebsd
@@ -321,7 +320,7 @@ index d57f44d9ee..3157513197 100644
  package socktest
  
 diff --git a/src/net/sock_bsd.go b/src/net/sock_bsd.go
-index 27daf722b5..16655b5035 100644
+index 27daf722b5..40e79deec0 100644
 --- a/src/net/sock_bsd.go
 +++ b/src/net/sock_bsd.go
 @@ -2,7 +2,7 @@
@@ -338,8 +337,8 @@ index 27daf722b5..16655b5035 100644
  	case "openbsd":
  		n, err = syscall.SysctlUint32("kern.somaxconn")
 +	case "qnx":
-+		// io-sock (FreeBSD-derived) has kern.ipc.somaxconn (verified
-+		// with sysctl(8) on QNX 8.0).
++		// io-sock derives from FreeBSD and has kern.ipc.somaxconn
++		// (qnx/tests/facts/sockfacts.c, step 5).
 +		n, err = syscall.SysctlUint32("kern.ipc.somaxconn")
  	}
  	if n == 0 || err != nil {

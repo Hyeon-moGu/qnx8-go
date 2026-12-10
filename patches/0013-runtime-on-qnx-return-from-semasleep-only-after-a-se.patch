@@ -1,0 +1,176 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Mon, 7 Dec 2026 00:00:00 +0000
+Subject: [PATCH 13/22] runtime: on qnx, return from semasleep only after a
+ semawakeup
+
+notesleep and lock2 take a return from semasleep(-1) as proof of a
+semawakeup. On qnx semasleep waits in sem_wait, which every signal
+interrupts, and it returned as soon as sem_wait returned 0. The
+guarantee then rested on the result of one libc call.
+
+Count the wakeups in mOS.semWakeups instead. semawakeup increments the
+count before it posts, and semasleep returns 0 only after it has
+consumed one. Otherwise it waits again, so a wait that ends early for
+any reason cannot be mistaken for a wakeup. A post whose wakeup was
+already consumed leaves the semaphore one ahead, and the wait that it
+ends early finds no wakeup and waits again. Timeouts are reported as
+before.
+
+A sleeper that is awake for another reason, typically a signal that
+interrupted its sem_wait, can consume the wakeup between the waker's
+count and its sem_post. If its M then exits, mdestroy must not destroy
+the semaphore under the post that is still to come. The semawakeup calls
+in progress are counted in mOS.semWakers, from before the wakeup is
+counted until sem_post has returned, and mdestroy waits for the count to
+reach zero. No new call can start then, because a semawakeup for an M
+follows its removal from a note or from a mutex's list of waiters, and
+an exiting M is on none. mdestroy yields a few times and then sleeps
+between checks, because sched_yield gives the CPU only to threads of the
+same priority.
+
+diff --git a/src/runtime/os_qnx.go b/src/runtime/os_qnx.go
+index 549c2b6e77..aa7b9d2b8c 100644
+--- a/src/runtime/os_qnx.go
++++ b/src/runtime/os_qnx.go
+@@ -25,6 +25,14 @@ type mOS struct {
+ 	sem     semt
+ 	seminit bool
+ 
++	// semWakeups is the number of semawakeup calls for this M that
++	// semasleep has not yet consumed. See semasleep.
++	semWakeups atomic.Int32
++
++	// semWakers is the number of semawakeup calls for this M that have
++	// not yet returned. See mdestroy.
++	semWakers atomic.Int32
++
+ 	// profTimer is this thread's CPU-time profiling timer. It is valid
+ 	// if profTimerSet. See setThreadCPUProfiler.
+ 	profTimer    timert
+@@ -130,8 +138,8 @@ func semacreate(mp *m) {
+ }
+ 
+ // semasleep waits on the current M's semaphore for at most ns
+-// nanoseconds, or forever if ns < 0. It returns 0 if the semaphore was
+-// acquired and -1 on timeout.
++// nanoseconds, or forever if ns < 0. It returns 0 if the M was woken by
++// semawakeup and -1 on timeout.
+ //
+ // QNX has no SA_RESTART, so every signal delivered to this thread
+ // interrupts the wait with EINTR. The SIGURG used for goroutine
+@@ -139,18 +147,27 @@ func semacreate(mp *m) {
+ // and on CLOCK_MONOTONIC, the clock of nanotime, so retries do not
+ // extend it.
+ //
++// A return from sem_wait is not taken as proof of a wakeup. The callers
++// in lock_sema.go and lock_spinbit.go rely on semasleep(-1) returning
++// only after a semawakeup. So semawakeup counts its wakeups in
++// mp.semWakeups before it posts, and semasleep returns 0 only after it
++// has consumed one. Otherwise it waits again, so a wait that ends early
++// for any reason cannot be mistaken for a wakeup. A post whose wakeup
++// was already consumed leaves the semaphore's count one ahead, and the
++// next wait that it ends early just waits again.
++//
+ //go:nosplit
+ func semasleep(ns int64) int32 {
+ 	mp := getg().m
+ 	if ns < 0 {
+ 		for {
+ 			ret := sem_wait(&mp.sem)
+-			if ret == 0 {
+-				return 0
+-			}
+-			if ret != -_EINTR {
++			if ret != 0 && ret != -_EINTR {
+ 				semfail("sem_wait", ret)
+ 			}
++			if semtake(mp) {
++				return 0
++			}
+ 		}
+ 	}
+ 	var ts timespec
+@@ -158,14 +175,31 @@ func semasleep(ns int64) int32 {
+ 	for {
+ 		ret := sem_clockwait(&mp.sem, _CLOCK_MONOTONIC, &ts)
+ 		switch ret {
+-		case 0:
+-			return 0
++		case 0, -_EINTR:
++			if semtake(mp) {
++				return 0
++			}
+ 		case -_ETIMEDOUT:
+ 			return -1
+-		case -_EINTR:
+-			continue
++		default:
++			semfail("sem_clockwait", ret)
++		}
++	}
++}
++
++// semtake consumes one of mp's pending wakeups and reports whether there
++// was one.
++//
++//go:nosplit
++func semtake(mp *m) bool {
++	for {
++		n := mp.semWakeups.Load()
++		if n <= 0 {
++			return false
++		}
++		if mp.semWakeups.CompareAndSwap(n, n-1) {
++			return true
+ 		}
+-		semfail("sem_clockwait", ret)
+ 	}
+ }
+ 
+@@ -173,11 +207,18 @@ func semasleep(ns int64) int32 {
+ // semasleep return immediately. It can be called on a signal stack,
+ // because sem_post is async-signal-safe.
+ //
++// The call is counted in mp.semWakers from before the wakeup is counted
++// until sem_post has returned. So mdestroy does not destroy the semaphore
++// under a post that is still to come. See mdestroy.
++//
+ //go:nosplit
+ func semawakeup(mp *m) {
++	mp.semWakers.Add(1)
++	mp.semWakeups.Add(1)
+ 	if ret := sem_post(&mp.sem); ret != 0 {
+ 		semfail("sem_post", ret)
+ 	}
++	mp.semWakers.Add(-1)
+ }
+ 
+ //go:nosplit
+@@ -302,6 +343,26 @@ func mdestroy(mp *m) {
+ 		timer_delete(mp.profTimer)
+ 		mp.profTimerSet = false
+ 	}
++	// semasleep returns as soon as it has consumed a wakeup, and
++	// semawakeup counts the wakeup before it calls sem_post. So this M
++	// can get here while the semawakeup that woke it has yet to call
++	// sem_post on mp.sem, for example after a signal interrupted its
++	// sem_wait. A destroyed semaphore would make that call fail. Wait
++	// for the calls in progress to return. No new one can start. A
++	// semawakeup for mp follows the removal of mp from a note or from
++	// a mutex's list of waiters, and mp is on none now. mexit keeps mp
++	// from being freed until this function has returned.
++	//
++	// The waker is usually about to return, so yield first. sched_yield
++	// gives the CPU only to threads of the same priority, so then sleep
++	// between checks, which lets a waker of lower priority on this CPU run.
++	for i := 0; mp.semWakers.Load() != 0; i++ {
++		if i < 4 {
++			osyield()
++		} else {
++			usleep(1)
++		}
++	}
+ 	if mp.seminit {
+ 		sem_destroy(&mp.sem)
+ 		mp.seminit = false

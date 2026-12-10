@@ -1,0 +1,717 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Wed, 9 Dec 2026 16:22:27 +0900
+Subject: [PATCH 21/22] net: on qnx, read the resolver configuration strings
+
+The resolver of QNX's socket library takes its configuration from the
+configuration strings _CS_RESOLVE and _CS_DOMAIN before it reads
+/etc/resolv.conf. The Go resolver read the file only. On a system whose
+name servers are set with setconf, C programs resolved names and a Go
+program asked the name server of the file, or 127.0.0.1 without a file.
+
+On qnx the configuration for /etc/resolv.conf is now made the way
+res_ninit makes it. When _CS_RESOLVE is set, its text takes the place of
+the file. The text is that of a resolv.conf with an underscore for every
+space and with one entry on each line. It goes through the parser of the
+file, which is now a function of its own, dnsParseConfig. The file is
+not read then, also when the string is empty, and its absence is not an
+error of the configuration. When _CS_DOMAIN is set, it is the search
+list, whatever the domain and search entries say. An empty _CS_DOMAIN
+leaves the search list to the host name. Without a string the
+configuration is that of the file, as before.
+
+The strings are read with confstr of package syscall, which package time
+already uses. A string that is set and empty is told from one that is
+not set by the length that confstr returns.
+
+resolverConfig.tryUpdate looks at the strings in its check every five
+seconds, next to the modification time of the file, and reads the
+configuration again when one of them has changed. The strings a
+configuration was read with are kept in dnsConfig.
+
+The environment variables LOCALDOMAIN and RES_OPTIONS, which res_ninit
+also reads, are handled as on the other Unix systems.
+
+The tests give the strings as values and set nothing on the system. A
+string set with setconf cannot be removed again.
+
+diff --git a/src/net/dnsclient_unix.go b/src/net/dnsclient_unix.go
+index 6e749882c2..912689b402 100644
+--- a/src/net/dnsclient_unix.go
++++ b/src/net/dnsclient_unix.go
+@@ -447,7 +447,7 @@ func (conf *resolverConfig) tryUpdate(name string) {
+ 		if fi, err := os.Stat(name); err == nil {
+ 			mtime = fi.ModTime()
+ 		}
+-		if mtime.Equal(conf.dnsConfig.Load().mtime) {
++		if dc := conf.dnsConfig.Load(); mtime.Equal(dc.mtime) && !dc.confStringsChanged(name) {
+ 			return
+ 		}
+ 	}
+diff --git a/src/net/dnsconfig.go b/src/net/dnsconfig.go
+index 647509b028..cbd3ae9639 100644
+--- a/src/net/dnsconfig.go
++++ b/src/net/dnsconfig.go
+@@ -49,6 +49,29 @@ type dnsConfig struct {
+ 	useTCP        bool          // force usage of TCP for DNS resolutions
+ 	trustAD       bool          // add AD flag to queries
+ 	noReload      bool          // do not check for config file updates
++	confStrings   string        // configuration strings that resolv.conf was read with (QNX)
++}
++
++// On QNX the C library takes its resolver configuration from the
++// configuration strings _CS_RESOLVE and _CS_DOMAIN before it reads
++// /etc/resolv.conf. The two variables below are set there
++// (dnsconfig_qnx.go) and are nil on other systems. They are used for
++// /etc/resolv.conf and for no other file.
++var (
++	// dnsConfStrings returns both strings in one string that can be
++	// compared. It returns "" when neither is set.
++	dnsConfStrings func() string
++
++	// dnsReadSystemConfig returns the configuration that the strings
++	// and /etc/resolv.conf make together.
++	dnsReadSystemConfig func() *dnsConfig
++)
++
++// confStringsChanged reports whether the configuration strings differ
++// from the ones that c was read with. name is the resolv.conf file that
++// c belongs to.
++func (c *dnsConfig) confStringsChanged(name string) bool {
++	return dnsConfStrings != nil && name == "/etc/resolv.conf" && dnsConfStrings() != c.confStrings
+ }
+ 
+ // serverOffset returns an offset that can be used to determine
+diff --git a/src/net/dnsconfig_qnx.go b/src/net/dnsconfig_qnx.go
+new file mode 100644
+index 0000000000..c48724e601
+--- /dev/null
++++ b/src/net/dnsconfig_qnx.go
+@@ -0,0 +1,140 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++// Read system DNS config from the QNX configuration strings
++
++package net
++
++import (
++	"internal/bytealg"
++	"os"
++	_ "unsafe" // for go:linkname
++)
++
++// The resolver of QNX's socket library (res_ninit in libsocket) takes its
++// configuration from two configuration strings before it reads
++// /etc/resolv.conf. setconf sets them.
++//
++// _CS_RESOLVE is the text of a resolv.conf in which every underscore
++// stands for a space, because a configuration string cannot hold a
++// space. Its entries are separated by newlines. When it is set, the
++// library does not read /etc/resolv.conf, also when the string is empty.
++//
++// _CS_DOMAIN is the local domain. When it is set, the library ignores the
++// domain and search entries of _CS_RESOLVE and of the file, also when the
++// string is empty.
++//
++// The names are from <confname.h> in the QNX SDP 8.0.
++const (
++	_CS_DOMAIN  = 201
++	_CS_RESOLVE = 202
++)
++
++// A confStrings holds the two configuration strings. A string that is
++// set and empty is not the same as one that is not set.
++type confStrings struct {
++	resolve    string // _CS_RESOLVE
++	hasResolve bool
++	domain     string // _CS_DOMAIN
++	hasDomain  bool
++}
++
++// getConfStrings reads the configuration strings of the system. It is a
++// variable for testing.
++var getConfStrings = func() confStrings {
++	var s confStrings
++	s.resolve, s.hasResolve = confString(_CS_RESOLVE)
++	s.domain, s.hasDomain = confString(_CS_DOMAIN)
++	return s
++}
++
++func init() {
++	dnsConfStrings = func() string {
++		return getConfStrings().key()
++	}
++	dnsReadSystemConfig = func() *dnsConfig {
++		return dnsReadConfigStrings("/etc/resolv.conf", getConfStrings())
++	}
++}
++
++// confString returns the configuration string name and whether it is set.
++// confstr returns the size of the string with its final NUL, and 0 for a
++// string that is not set.
++func confString(name int) (string, bool) {
++	b := make([]byte, 256)
++	for {
++		n := confstr(name, b)
++		if n == 0 {
++			return "", false
++		}
++		if n <= uintptr(len(b)) {
++			return string(b[:n-1]), true
++		}
++		b = make([]byte, n)
++	}
++}
++
++//go:linkname confstr syscall.confstr
++func confstr(name int, buf []byte) (n uintptr)
++
++// key returns s as one string. It is "" when neither string is set. A
++// configuration string holds no NUL, so the key tells any two different
++// values of s apart.
++func (s confStrings) key() string {
++	if !s.hasResolve && !s.hasDomain {
++		return ""
++	}
++	k := "\x00"
++	if s.hasResolve {
++		k = "r" + s.resolve + k
++	}
++	if s.hasDomain {
++		k += "d" + s.domain
++	}
++	return k
++}
++
++// dnsReadConfigStrings returns the configuration that the strings s and
++// the resolv.conf file filename make, as the C library reads them.
++// Without a string it is the configuration of the file.
++func dnsReadConfigStrings(filename string, s confStrings) *dnsConfig {
++	var conf *dnsConfig
++	if s.hasResolve {
++		conf = dnsNewConfig()
++		// The file is not read. Its time is kept for
++		// resolverConfig.tryUpdate, which compares it.
++		if fi, err := os.Stat(filename); err == nil {
++			conf.mtime = fi.ModTime()
++		}
++		text := []byte(s.resolve)
++		for i, c := range text {
++			if c == '_' {
++				text[i] = ' '
++			}
++		}
++		rest := string(text)
++		dnsParseConfig(conf, func() (line string, ok bool) {
++			if rest == "" {
++				return "", false
++			}
++			if i := bytealg.IndexByteString(rest, '\n'); i >= 0 {
++				line, rest = rest[:i], rest[i+1:]
++			} else {
++				line, rest = rest, ""
++			}
++			return line, true
++		})
++	} else {
++		conf = dnsReadConfigFile(filename)
++	}
++	if s.hasDomain {
++		if s.domain != "" {
++			conf.search = []string{ensureRooted(s.domain)}
++		} else {
++			conf.search = dnsDefaultSearch()
++		}
++	}
++	conf.confStrings = s.key()
++	return conf
++}
+diff --git a/src/net/dnsconfig_qnx_test.go b/src/net/dnsconfig_qnx_test.go
+new file mode 100644
+index 0000000000..7fcfa5c6d5
+--- /dev/null
++++ b/src/net/dnsconfig_qnx_test.go
+@@ -0,0 +1,411 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package net
++
++import (
++	"errors"
++	"io/fs"
++	"os"
++	"os/exec"
++	"path/filepath"
++	"slices"
++	"strings"
++	"testing"
++	"time"
++)
++
++// These tests give the configuration strings as values. They do not set
++// the strings of the system. A string that setconf sets cannot be removed
++// again, and an empty _CS_RESOLVE still takes the place of
++// /etc/resolv.conf for every program.
++
++var dnsReadConfigStringsTests = []struct {
++	name    string
++	strs    confStrings
++	file    string // contents of resolv.conf, "-" for no file
++	servers []string
++	search  []string
++	ndots   int
++	timeout time.Duration
++	tries   int
++	unknown bool
++	missing bool // conf.err is fs.ErrNotExist
++}{
++	{
++		name:    "no string, file",
++		file:    "nameserver 192.0.2.9\nsearch f.test\n",
++		servers: []string{"192.0.2.9:53"},
++		search:  []string{"f.test."},
++	},
++	{
++		name:    "no string, no file",
++		file:    "-",
++		servers: defaultNS,
++		missing: true,
++	},
++	{
++		name:    "one entry takes the place of the file",
++		strs:    confStrings{resolve: "nameserver_192.0.2.1", hasResolve: true},
++		file:    "nameserver 192.0.2.9\nsearch f.test\noptions ndots:5\n",
++		servers: []string{"192.0.2.1:53"},
++	},
++	{
++		name:    "entries on lines, fields after underscores",
++		strs:    confStrings{resolve: "nameserver_192.0.2.1\nnameserver_192.0.2.2\nsearch_a.test_b.test\noptions_ndots:3_timeout:2_attempts:1", hasResolve: true},
++		file:    "nameserver 192.0.2.9\n",
++		servers: []string{"192.0.2.1:53", "192.0.2.2:53"},
++		search:  []string{"a.test.", "b.test."},
++		ndots:   3,
++		timeout: 2 * time.Second,
++		tries:   1,
++	},
++	{
++		name:    "an underscore does not separate entries",
++		strs:    confStrings{resolve: "nameserver_192.0.2.1_nameserver_192.0.2.2", hasResolve: true},
++		file:    "nameserver 192.0.2.9\n",
++		servers: []string{"192.0.2.1:53"},
++	},
++	{
++		name:    "tabs",
++		strs:    confStrings{resolve: "nameserver\t192.0.2.1\nnameserver\t2001:db8::1", hasResolve: true},
++		file:    "-",
++		servers: []string{"192.0.2.1:53", "[2001:db8::1]:53"},
++	},
++	{
++		name:    "string, no file",
++		strs:    confStrings{resolve: "nameserver_192.0.2.1\n", hasResolve: true},
++		file:    "-",
++		servers: []string{"192.0.2.1:53"},
++	},
++	{
++		name:    "empty string takes the place of the file",
++		strs:    confStrings{hasResolve: true},
++		file:    "nameserver 192.0.2.9\nsearch f.test\n",
++		servers: defaultNS,
++	},
++	{
++		name:    "an entry the resolver does not know",
++		strs:    confStrings{resolve: "nameserver_192.0.2.1\nsortlist_192.0.2.0", hasResolve: true},
++		file:    "-",
++		servers: []string{"192.0.2.1:53"},
++		unknown: true,
++	},
++	{
++		name:    "domain string and file",
++		strs:    confStrings{domain: "b.dom.test", hasDomain: true},
++		file:    "nameserver 192.0.2.9\nsearch f.test\n",
++		servers: []string{"192.0.2.9:53"},
++		search:  []string{"b.dom.test."},
++	},
++	{
++		name:    "domain string, no file",
++		strs:    confStrings{domain: "dom.test", hasDomain: true},
++		file:    "-",
++		servers: defaultNS,
++		search:  []string{"dom.test."},
++		missing: true,
++	},
++	{
++		name:    "domain string before the search entry",
++		strs:    confStrings{resolve: "nameserver_192.0.2.1\nsearch_a.test", hasResolve: true, domain: "dom.test", hasDomain: true},
++		file:    "nameserver 192.0.2.9\nsearch f.test\n",
++		servers: []string{"192.0.2.1:53"},
++		search:  []string{"dom.test."},
++	},
++	{
++		name:    "domain string before the domain entry",
++		strs:    confStrings{resolve: "nameserver_192.0.2.1\ndomain_a.test", hasResolve: true, domain: "dom.test.", hasDomain: true},
++		file:    "-",
++		servers: []string{"192.0.2.1:53"},
++		search:  []string{"dom.test."},
++	},
++	{
++		name:    "domain entry without the domain string",
++		strs:    confStrings{resolve: "nameserver_192.0.2.1\ndomain_a.test", hasResolve: true},
++		file:    "-",
++		servers: []string{"192.0.2.1:53"},
++		search:  []string{"a.test."},
++	},
++	{
++		name:    "empty domain string",
++		strs:    confStrings{resolve: "nameserver_192.0.2.1\nsearch_a.test", hasResolve: true, hasDomain: true},
++		file:    "-",
++		servers: []string{"192.0.2.1:53"},
++	},
++	{
++		name:    "empty domain string and file",
++		strs:    confStrings{hasDomain: true},
++		file:    "nameserver 192.0.2.9\nsearch f.test\n",
++		servers: []string{"192.0.2.9:53"},
++	},
++}
++
++func TestDNSReadConfigStrings(t *testing.T) {
++	// The default search list comes from the host name. Take it away.
++	origGetHostname := getHostname
++	defer func() { getHostname = origGetHostname }()
++	getHostname = func() (string, error) { return "host", nil }
++
++	dir := t.TempDir()
++	for _, tt := range dnsReadConfigStringsTests {
++		t.Run(tt.name, func(t *testing.T) {
++			name := filepath.Join(dir, "resolv.conf")
++			os.Remove(name)
++			if tt.file != "-" {
++				if err := os.WriteFile(name, []byte(tt.file), 0o644); err != nil {
++					t.Fatal(err)
++				}
++			}
++			conf := dnsReadConfigStrings(name, tt.strs)
++			if !slices.Equal(conf.servers, tt.servers) {
++				t.Errorf("servers %q, want %q", conf.servers, tt.servers)
++			}
++			if !slices.Equal(conf.search, tt.search) {
++				t.Errorf("search %q, want %q", conf.search, tt.search)
++			}
++			want := dnsNewConfig()
++			if tt.ndots != 0 {
++				want.ndots = tt.ndots
++			}
++			if tt.timeout != 0 {
++				want.timeout = tt.timeout
++			}
++			if tt.tries != 0 {
++				want.attempts = tt.tries
++			}
++			if conf.ndots != want.ndots || conf.timeout != want.timeout || conf.attempts != want.attempts {
++				t.Errorf("ndots %d, timeout %v, attempts %d, want %d, %v, %d", conf.ndots, conf.timeout, conf.attempts, want.ndots, want.timeout, want.attempts)
++			}
++			if conf.unknownOpt != tt.unknown {
++				t.Errorf("unknownOpt %v, want %v", conf.unknownOpt, tt.unknown)
++			}
++			if tt.missing != errors.Is(conf.err, fs.ErrNotExist) || (!tt.missing && conf.err != nil) {
++				t.Errorf("err %v, want a missing file: %v", conf.err, tt.missing)
++			}
++			if tt.strs.hasResolve && tt.file != "-" && conf.mtime.IsZero() {
++				t.Errorf("the time of the file is not kept")
++			}
++			if conf.confStrings != tt.strs.key() {
++				t.Errorf("confStrings %q, want %q", conf.confStrings, tt.strs.key())
++			}
++		})
++	}
++}
++
++// TestDNSReadConfigStringsFile checks that without a string the result is
++// what dnsReadConfigFile returns, for each resolv.conf of testdata.
++func TestDNSReadConfigStringsFile(t *testing.T) {
++	for _, tt := range dnsReadConfigTests {
++		got := dnsReadConfigStrings(tt.name, confStrings{})
++		want := dnsReadConfigFile(tt.name)
++		if got.err != nil || want.err != nil {
++			t.Fatalf("%s: %v, %v", tt.name, got.err, want.err)
++		}
++		got.err, want.err = nil, nil
++		if !dnsConfigEqual(got, want) {
++			t.Errorf("%s:\ngot: %+v\nwant: %+v", tt.name, got, want)
++		}
++	}
++}
++
++func dnsConfigEqual(a, b *dnsConfig) bool {
++	return slices.Equal(a.servers, b.servers) && slices.Equal(a.search, b.search) && slices.Equal(a.lookup, b.lookup) &&
++		a.ndots == b.ndots && a.timeout == b.timeout && a.attempts == b.attempts && a.rotate == b.rotate &&
++		a.unknownOpt == b.unknownOpt && a.mtime.Equal(b.mtime) && a.singleRequest == b.singleRequest &&
++		a.useTCP == b.useTCP && a.trustAD == b.trustAD && a.noReload == b.noReload && a.confStrings == b.confStrings
++}
++
++func TestConfStringsKey(t *testing.T) {
++	all := []confStrings{
++		{},
++		{hasResolve: true},
++		{hasDomain: true},
++		{hasResolve: true, hasDomain: true},
++		{resolve: "d", hasResolve: true},
++		{domain: "d", hasDomain: true},
++		{resolve: "d", hasResolve: true, hasDomain: true},
++		{hasResolve: true, domain: "d", hasDomain: true},
++		{resolve: "r", hasResolve: true, domain: "d", hasDomain: true},
++		{resolve: "rd", hasResolve: true, hasDomain: true},
++		{hasResolve: true, domain: "rd", hasDomain: true},
++	}
++	seen := make(map[string]confStrings)
++	for _, s := range all {
++		k := s.key()
++		if o, ok := seen[k]; ok {
++			t.Errorf("%+v and %+v have the key %q", o, s, k)
++		}
++		seen[k] = s
++	}
++	if k := (confStrings{}).key(); k != "" {
++		t.Errorf("key without a string is %q", k)
++	}
++}
++
++// TestConfString checks confString against getconf. It reads the strings
++// of the system and changes nothing.
++func TestConfString(t *testing.T) {
++	const _CS_HOSTNAME = 2
++	host, ok := confString(_CS_HOSTNAME)
++	if want, err := os.Hostname(); err != nil || !ok || host != want {
++		t.Errorf("confString(_CS_HOSTNAME) = %q, %v, want %q (%v)", host, ok, want, err)
++	}
++	for _, c := range []struct {
++		name string
++		id   int
++	}{
++		{"_CS_RESOLVE", _CS_RESOLVE},
++		{"_CS_DOMAIN", _CS_DOMAIN},
++	} {
++		s, ok := confString(c.id)
++		t.Logf("confString(%s) = %q, %v", c.name, s, ok)
++		// getconf prints "undefined" for a string that is not set and
++		// exits with status 1.
++		out, err := exec.Command("getconf", c.name).Output()
++		if len(out) == 0 {
++			t.Logf("getconf %s: %v", c.name, err)
++			continue
++		}
++		want := strings.TrimSuffix(string(out), "\n")
++		if !ok {
++			s = "undefined"
++		}
++		if s != want {
++			t.Errorf("getconf %s prints %q, confString gives %q", c.name, want, s)
++		}
++	}
++	if got, want := dnsConfStrings(), getConfStrings().key(); got != want {
++		t.Errorf("dnsConfStrings() = %q, want %q", got, want)
++	}
++}
++
++// TestConfStringsReload checks that the resolver takes the configuration
++// strings for /etc/resolv.conf and notices when they change. The strings
++// are those that getConfStrings returns.
++func TestConfStringsReload(t *testing.T) {
++	origGetConfStrings := getConfStrings
++	defer func() { getConfStrings = origGetConfStrings }()
++	var strs confStrings
++	getConfStrings = func() confStrings { return strs }
++
++	conf, err := newResolvConfTest()
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer conf.teardown()
++	// teardown reads /etc/resolv.conf again. Give it the strings of the
++	// system by then.
++	defer func() { getConfStrings = origGetConfStrings }()
++
++	const name = "/etc/resolv.conf"
++	// expire makes the next lookup check the configuration again.
++	expire := func() {
++		t.Helper()
++		if !conf.forceUpdateConf(conf.dnsConfig.Load(), time.Now().Add(-time.Hour)) {
++			t.Fatal("failed to update resolv config")
++		}
++	}
++	fileServers := dnsReadConfigFile(name).servers
++
++	strs = confStrings{resolve: "nameserver_192.0.2.1", hasResolve: true}
++	if err := conf.forceUpdate(name, time.Now().Add(-time.Hour)); err != nil {
++		t.Fatal(err)
++	}
++	first := getSystemDNSConfig()
++	if want := []string{"192.0.2.1:53"}; !slices.Equal(first.servers, want) {
++		t.Fatalf("servers %q, want %q", first.servers, want)
++	}
++	if first.err != nil {
++		t.Errorf("err %v with _CS_RESOLVE set", first.err)
++	}
++
++	// The strings did not change. The configuration stays.
++	expire()
++	if c := getSystemDNSConfig(); c != first {
++		t.Errorf("configuration read again without a change: %+v", c)
++	}
++
++	// A changed _CS_RESOLVE.
++	strs = confStrings{resolve: "nameserver_192.0.2.2\nsearch_a.test", hasResolve: true}
++	expire()
++	second := getSystemDNSConfig()
++	if want := []string{"192.0.2.2:53"}; !slices.Equal(second.servers, want) {
++		t.Errorf("servers %q after a change of _CS_RESOLVE, want %q", second.servers, want)
++	}
++	if want := []string{"a.test."}; !slices.Equal(second.search, want) {
++		t.Errorf("search %q after a change of _CS_RESOLVE, want %q", second.search, want)
++	}
++
++	// Within 5 seconds of a check the strings are not read again.
++	strs = confStrings{resolve: "nameserver_192.0.2.3", hasResolve: true}
++	if c := getSystemDNSConfig(); c != second {
++		t.Errorf("configuration read again right after a check: %+v", c)
++	}
++
++	// _CS_DOMAIN set as well.
++	strs = confStrings{resolve: "nameserver_192.0.2.2\nsearch_a.test", hasResolve: true, domain: "dom.test", hasDomain: true}
++	expire()
++	if c, want := getSystemDNSConfig(), []string{"dom.test."}; !slices.Equal(c.search, want) || !slices.Equal(c.servers, second.servers) {
++		t.Errorf("servers %q, search %q after a change of _CS_DOMAIN, want %q, %q", c.servers, c.search, second.servers, want)
++	}
++
++	// Only _CS_DOMAIN. The name servers are those of the file.
++	strs = confStrings{domain: "dom.test", hasDomain: true}
++	expire()
++	if c, want := getSystemDNSConfig(), []string{"dom.test."}; !slices.Equal(c.search, want) || !slices.Equal(c.servers, fileServers) {
++		t.Errorf("servers %q, search %q with _CS_DOMAIN only, want %q, %q", c.servers, c.search, fileServers, want)
++	}
++
++	// No string. The configuration is that of the file again.
++	strs = confStrings{}
++	expire()
++	if c, want := getSystemDNSConfig(), dnsReadConfigFile(name); !dnsConfigEqual(c, want) {
++		t.Errorf("without a string:\ngot: %+v\nwant: %+v", c, want)
++	}
++}
++
++// TestConfStringsOrder checks that a configuration from _CS_RESOLVE
++// counts as a configuration when there is no /etc/resolv.conf. The order
++// of the sources is then the one of a system with the file. An entry in
++// the string that the Go resolver does not know sends the lookup to the C
++// library, as such an entry in the file does.
++func TestConfStringsOrder(t *testing.T) {
++	dir := t.TempDir()
++	missing := filepath.Join(dir, "resolv.conf")
++	nss := nssStr(t, "hosts: files dns")
++	for _, tt := range []struct {
++		name string
++		strs confStrings
++		cgo  bool // the case needs the cgo resolver
++		want hostLookupOrder
++	}{
++		{"string and no file", confStrings{resolve: "nameserver_192.0.2.1", hasResolve: true}, false, hostLookupFilesDNS},
++		{"unknown entry in the string", confStrings{resolve: "nameserver_192.0.2.1\nsortlist_192.0.2.0", hasResolve: true}, true, hostLookupCgo},
++	} {
++		t.Run(tt.name, func(t *testing.T) {
++			if tt.cgo && (netGoBuildTag || !cgoAvailable) {
++				t.Skip("cgo resolver not available")
++			}
++			dnsConf := dnsReadConfigStrings(missing, tt.strs)
++			if dnsConf.err != nil {
++				t.Fatalf("err %v", dnsConf.err)
++			}
++			c := &conf{goos: "qnx"}
++			conf, err := newResolvConfTest()
++			if err != nil {
++				t.Fatal(err)
++			}
++			defer conf.teardown()
++			if !conf.forceUpdateConf(dnsConf, time.Now().Add(time.Hour)) {
++				t.Fatal("failed to change resolv config")
++			}
++			defer setSystemNSS(getSystemNSS(), 0)
++			setSystemNSS(nss, time.Hour)
++			if order, _ := c.hostLookupOrder(nil, "x.test"); order != tt.want {
++				t.Errorf("hostLookupOrder = %v, want %v", order, tt.want)
++			}
++		})
++	}
++}
+diff --git a/src/net/dnsconfig_unix.go b/src/net/dnsconfig_unix.go
+index 0fcf2c6cc3..ef50d80d2b 100644
+--- a/src/net/dnsconfig_unix.go
++++ b/src/net/dnsconfig_unix.go
+@@ -17,11 +17,25 @@ import (
+ 
+ // See resolv.conf(5) on a Linux machine.
+ func dnsReadConfig(filename string) *dnsConfig {
+-	conf := &dnsConfig{
++	if dnsReadSystemConfig != nil && filename == "/etc/resolv.conf" {
++		return dnsReadSystemConfig()
++	}
++	return dnsReadConfigFile(filename)
++}
++
++// dnsNewConfig returns a configuration with the default options and
++// nothing else.
++func dnsNewConfig() *dnsConfig {
++	return &dnsConfig{
+ 		ndots:    1,
+ 		timeout:  5 * time.Second,
+ 		attempts: 2,
+ 	}
++}
++
++// dnsReadConfigFile reads the resolv.conf file filename.
++func dnsReadConfigFile(filename string) *dnsConfig {
++	conf := dnsNewConfig()
+ 	file, err := open(filename)
+ 	if err != nil {
+ 		conf.servers = defaultNS
+@@ -38,7 +52,15 @@ func dnsReadConfig(filename string) *dnsConfig {
+ 		conf.err = err
+ 		return conf
+ 	}
+-	for line, ok := file.readLine(); ok; line, ok = file.readLine() {
++	dnsParseConfig(conf, file.readLine)
++	return conf
++}
++
++// dnsParseConfig adds to conf the lines of a resolv.conf, which readLine
++// returns one at a time. It then fills in the default name servers and
++// search list if the lines gave none.
++func dnsParseConfig(conf *dnsConfig, readLine func() (string, bool)) {
++	for line, ok := readLine(); ok; line, ok = readLine() {
+ 		if len(line) > 0 && (line[0] == ';' || line[0] == '#') {
+ 			// comment.
+ 			continue
+@@ -141,7 +163,6 @@ func dnsReadConfig(filename string) *dnsConfig {
+ 	if len(conf.search) == 0 {
+ 		conf.search = dnsDefaultSearch()
+ 	}
+-	return conf
+ }
+ 
+ func dnsDefaultSearch() []string {
+diff --git a/src/net/net.go b/src/net/net.go
+index d934a375bb..e97fc51364 100644
+--- a/src/net/net.go
++++ b/src/net/net.go
+@@ -91,6 +91,9 @@ requires passing -lresolv when linking the C code.
+ 
+ On Plan 9, the resolver always accesses /net/cs and /net/dns.
+ 
++On QNX, the pure Go resolver reads the configuration strings _CS_RESOLVE
++and _CS_DOMAIN before /etc/resolv.conf, as the C library does.
++
+ On Windows, in Go 1.18.x and earlier, the resolver always used C
+ library functions, such as GetAddrInfo and DnsQuery.
+ */

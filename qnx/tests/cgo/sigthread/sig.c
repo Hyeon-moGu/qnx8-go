@@ -1,4 +1,6 @@
+#include <devctl.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <pthread.h>
 #include <semaphore.h>
 #include <signal.h>
@@ -6,7 +8,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/procfs.h>
 #include <sys/resource.h>
+#include <sys/states.h>
 #include <unistd.h>
 
 #include "_cgo_export.h"
@@ -20,8 +24,8 @@ volatile unsigned usr2_tid;
 volatile int segv_count;
 volatile unsigned segv_tid;
 
-// trap is one page that touch_trap makes PROT_NONE and then writes to;
-// a SIGSEGV handler that recognizes the address makes it writable again,
+// trap is one page that touch_trap makes PROT_NONE and then writes to. A
+// SIGSEGV handler that recognizes the address makes it writable again,
 // and the write is restarted.
 static char *trap;
 static long pagesz;
@@ -45,16 +49,16 @@ static void ctor_segv(int sig, siginfo_t *info, void *ctx) {
 		segv_tid = (unsigned)pthread_self();
 		return;
 	}
-	// Not the trap page: let the fault happen again with the default
+	// Not the trap page. Let the fault happen again with the default
 	// action.
 	signal(SIGSEGV, SIG_DFL);
 }
 
-// setup runs before the Go runtime starts (crt1.o runs the constructors
-// before main). With SIGTHREAD_HANDLERS set it installs C handlers for
-// SIGUSR2 and SIGSEGV, which Go then replaces with its own and keeps for
-// forwarding, and blocks SIGWINCH, so that every thread the runtime
-// starts blocks it too.
+// setup runs before the Go runtime starts, because crt1.o runs the
+// constructors before main. With SIGTHREAD_HANDLERS set, it installs C
+// handlers for SIGUSR2 and SIGSEGV. Go then replaces them with its own
+// handlers and keeps them for forwarding. setup also blocks SIGWINCH, so
+// that every thread the runtime starts blocks it too.
 __attribute__((constructor)) static void setup(void) {
 	struct sigaction sa;
 	sigset_t s;
@@ -95,9 +99,9 @@ volatile int later_count, later_onstack, later_chained;
 volatile unsigned later_tid;
 static struct sigaction go_segv;
 
-// later_segv handles faults on the trap page and passes every other
-// SIGSEGV to the handler it replaced (Go's), as a C library must for
-// faults in Go code.
+// later_segv handles faults on the trap page. It passes every other
+// SIGSEGV to the handler it replaced, which is Go's, as a C library must
+// do for faults in Go code.
 static void later_segv(int sig, siginfo_t *info, void *ctx) {
 	stack_t cur;
 
@@ -188,8 +192,32 @@ struct cthr {
 	void *ss;
 	sem_t cmd, ack;
 	volatile int op, arg, result, eintr, release;
+	volatile int posts, taken, other, last_r, last_errno, kill_state;
 	struct altinfo alt;
 };
+
+// thread_state returns the state of thread tid of this process, as a
+// STATE_* value of <sys/states.h>. It asks the process manager
+// (DCMD_PROC_TIDSTATUS). On failure it returns -1 with errno set.
+int thread_state(unsigned tid) {
+	static int fd = -1;
+	procfs_status st;
+	int e;
+
+	if (fd < 0 && (fd = open("/proc/self/ctl", O_RDONLY)) < 0)
+		return -1;
+	memset(&st, 0, sizeof st);
+	st.tid = tid;
+	if ((e = devctl(fd, DCMD_PROC_TIDSTATUS, &st, sizeof st, NULL)) != EOK) {
+		errno = e;
+		return -1;
+	}
+	if ((unsigned)st.tid != tid) { // no such thread, this is the next one's status
+		errno = ESRCH;
+		return -1;
+	}
+	return st.state;
+}
 
 static struct cthr thr[NTHR];
 static int nthr;
@@ -200,7 +228,7 @@ static void *cthr_main(void *v) {
 	stack_t ss;
 
 	c->tid = (unsigned)pthread_self();
-	// The thread is created from a thread of the Go runtime: take no
+	// The thread is created from a thread of the Go runtime. Take no
 	// part of its signal mask.
 	sigemptyset(&none);
 	pthread_sigmask(SIG_SETMASK, &none, NULL);
@@ -213,9 +241,17 @@ static void *cthr_main(void *v) {
 	}
 	sem_post(&c->ack);
 	for (;;) {
-		while (sem_wait(&c->cmd) != 0)
-			if (errno == EINTR)
+		int r;
+		while ((r = sem_wait(&c->cmd)) != 0) {
+			int e = errno;
+			c->last_r = r;
+			c->last_errno = e;
+			if (e == EINTR)
 				c->eintr++;
+			else
+				c->other++;
+		}
+		c->taken++;
 		switch (c->op) {
 		case OP_GO:
 			goCallback(c - thr, c->arg);
@@ -255,8 +291,8 @@ static int semwait(sem_t *s) {
 	return 0;
 }
 
-// cthr_new starts a C thread, with an alternate signal stack of its own
-// if ownstack, and returns its index or -1.
+// cthr_new starts a C thread and returns its index or -1. If ownstack is
+// set, the thread allocates and sets an alternate signal stack.
 int cthr_new(int ownstack) {
 	struct cthr *c;
 
@@ -276,6 +312,7 @@ int cthr_new(int ownstack) {
 int cthr_post(int id, int op, int arg) {
 	thr[id].op = op;
 	thr[id].arg = arg;
+	thr[id].posts++;
 	return sem_post(&thr[id].cmd);
 }
 
@@ -291,13 +328,39 @@ int cthr_eintr(int id) { return thr[id].eintr; }
 int cthr_result(int id) { return thr[id].result; }
 struct altinfo cthr_alt(int id) { return thr[id].alt; }
 uintptr_t cthr_ownstack(int id) { return (uintptr_t)thr[id].ss; }
-int cthr_kill(int id, int sig) { return pthread_kill(thr[id].t, sig); }
+
+// cthr_blocked reports whether the thread is blocked on a semaphore. Once
+// cthr_new or cthr_do has returned, that is the sem_wait for its next
+// command.
+int cthr_blocked(int id) { return thread_state(thr[id].tid) == STATE_SEM; }
+
+// cthr_note records the thread's state as the one at the next signal
+// (struct waitinfo's kill_state).
+void cthr_note(int id) { thr[id].kill_state = thread_state(thr[id].tid); }
+
+int cthr_kill(int id, int sig) {
+	cthr_note(id);
+	return pthread_kill(thr[id].t, sig);
+}
+
+void cthr_waitinfo(int id, struct waitinfo *w) {
+	struct cthr *c = &thr[id];
+
+	w->posts = c->posts;
+	w->taken = c->taken;
+	w->eintr = c->eintr;
+	w->other = c->other;
+	w->last_r = c->last_r;
+	w->last_errno = c->last_errno;
+	w->kill_state = c->kill_state;
+	w->state = thread_state(c->tid);
+}
 
 void cthr_release(int id) { thr[id].release = 1; }
 
-// cthr_mark fills the thread's own alternate stack with a pattern;
-// cthr_marked reports whether the pattern is intact, that is whether no
-// signal handler has run on that stack since.
+// cthr_mark fills the alternate stack that the thread allocated with a
+// pattern. cthr_marked reports whether the pattern is intact, that is,
+// whether no signal handler has run on that stack since.
 void cthr_mark(int id) { memset(thr[id].ss, 0xa5, ALTSZ); }
 
 int cthr_marked(int id) {

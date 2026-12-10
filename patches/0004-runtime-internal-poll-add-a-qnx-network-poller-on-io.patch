@@ -1,0 +1,1421 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Tue, 1 Dec 2026 12:04:00 +0000
+Subject: [PATCH 04/22] runtime, internal/poll: add a qnx network poller on
+ ionotify and pulses
+
+QNX has no epoll or kqueue. poll() works, but it asks the server of
+every descriptor on every call. The poller uses QNX's own I/O
+notification instead. netpollarm sends ionotify(_NOTIFY_ACTION_POLLARM)
+for the condition a goroutine waits for. The descriptor's server
+delivers one pulse when the condition becomes true, and netpoll receives
+the pulses with MsgReceivePulse on a private channel. An arm is one
+message to one server, whatever the number of other armed descriptors.
+An arm is one-shot, so poll_runtime_pollWait calls netpollarm before
+each wait on qnx.
+
+The runtime gets libc trampolines for ionotify, ChannelCreate,
+ConnectAttach, MsgRegisterEvent, MsgSendPulse, MsgReceivePulse and
+TimerTimeout, for amd64 and arm64. The constants and the layouts of
+struct sigevent and struct _pulse come from cgo -godefs against the SDP
+8.0 headers, with compile-time checks of sizes and offsets.
+
+The design rests on these properties of QNX 8.0. The step numbers refer
+to qnx/tests/facts/ionotify.c of qnx8-go, which checks each of them on
+x86_64 and aarch64le.
+
+  - Pipes, FIFOs, Unix and TCP sockets, TCP listeners, UDP sockets and
+    ptys accept ionotify and deliver the pulse (1). /dev/null and
+    directories refuse it with ENOSYS. netpollopen asks with
+    _NOTIFY_ACTION_POLL and returns the error, so package os uses
+    blocking I/O for them, as it does when epoll refuses a file.
+
+  - POLLARM returns a condition that is already met and arms nothing
+    (2.1). Otherwise it delivers exactly one pulse (2.2). When POLLARM
+    reports the condition met, netpollarm marks the descriptor ready
+    itself. Input that arrives between a read that fails with EAGAIN and
+    the arm is either seen by POLLARM or triggers the arm (2.12).
+
+  - A thread that arms a condition again replaces its earlier arm (2.3).
+    Arms made by different threads stand side by side, and each sends
+    its pulse (qnx/tests/facts/ionotify2.c of qnx8-go, step 3). The
+    input and output arms of a descriptor are independent (2.4). Arms
+    belong to the descriptor (2.10), so a descriptor gets one pollDesc,
+    and its table entry is claimed with CompareAndSwap.
+
+  - A server drops a pulse for an unregistered event without an error
+    (3.1), and a process can register at most 255 events (3.7).
+    netpollinit registers a single event with SIGEV_FLAG_UPDATEABLE, so
+    that each arm carries its own value (3.6). The event is never
+    unregistered.
+
+  - The value of a pulse holds the mode, the descriptor and a sequence
+    number per descriptor that netpollclose changes. netpoll finds the
+    pollDesc in a table indexed by descriptor. A pulse armed before a
+    close does not match the next pollDesc of that number, and a value
+    that a server changed is ignored.
+
+  - MsgReceivePulse after TimerTimeout(0) returns immediately (5.1). A
+    signal during the receive interrupts it with EINTR (5.3). The
+    channel has _NTO_CHF_FIXED_PRIORITY, so a received pulse does not
+    change the thread's priority (5.5).
+
+netpollBreak sends a pulse through a connection to the channel.
+Receiving a pulse consumes it, so a non-blocking netpoll that takes the
+break pulse sends it on when it is done, as the Windows poller does with
+its completion packet.
+
+A refused arm
+
+A server can answer netpollopen and later refuse an arm, with EAGAIN
+when it has no room for another notification or with ENOSYS. Marking the
+descriptor ready would then make the goroutine spin. netpollarm records
+the refusal in pd.armerr, and poll_runtime_pollWait reports it as
+pollErrNotPollable. The I/O call fails with ErrNotPollable, and the next
+call tries again. armerr takes a byte of padding and is set only on qnx.
+
+ionotify as a system call
+
+ionotify is a message to the server of the descriptor and waits for the
+answer. That server can be a goroutine of the same process, which needs
+a P to answer. ionotifySyscall therefore makes the call the way package
+syscall makes its calls, between entersyscall and exitsyscall. Both
+callers run on the goroutine's stack and hold no runtime lock.
+
+An M in the poller while a goroutine runs
+
+On QNX an I/O call is a message to the server of the descriptor. When
+the non-blocking netpoll in findRunnable hands an M a goroutine, no
+other M waits in the poller, and a descriptor that becomes ready in the
+meantime waits until this M schedules again. So when the non-blocking
+netpoll returns a goroutine while others still wait on the poller and a
+P is idle, findRunnable calls wakep. GOMAXPROCS=1 is not affected.
+
+Arming before the first read
+
+A Read that finds no input sends two messages before the goroutine
+parks, the read that fails with EAGAIN and the arm. ionotify(POLLARM)
+also reports input that is already there. While every P is busy, a Read
+whose last arm found no input therefore arms first (waitReadFirst in
+internal/poll). With an idle P the read goes first as before. On other
+systems waitReadFirst is false.
+
+The death of a server
+
+When the server process behind a descriptor dies, its arms go with it
+and no pulse comes. The poller's channel therefore has
+_NTO_CHF_COID_DISCONNECT. The kernel queues one _PULSE_CODE_COIDDEATH
+pulse per connection to the dead server, and netpoll makes the
+descriptor it names ready for reading and writing. The waiting call is
+made again and returns EBADF (qnx/tests/serverdeath of qnx8-go).
+
+diff --git a/src/internal/poll/fd_poll_nonqnx.go b/src/internal/poll/fd_poll_nonqnx.go
+new file mode 100644
+index 0000000000..54e0347b61
+--- /dev/null
++++ b/src/internal/poll/fd_poll_nonqnx.go
+@@ -0,0 +1,13 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++//go:build (unix && !qnx) || (js && wasm) || wasip1
++
++package poll
++
++// waitReadFirst reports whether Read should wait for input before its
++// first read. Only qnx does (see fd_poll_qnx.go).
++func (pd *pollDesc) waitReadFirst() bool {
++	return false
++}
+diff --git a/src/internal/poll/fd_poll_qnx.go b/src/internal/poll/fd_poll_qnx.go
+new file mode 100644
+index 0000000000..a1110d8f9a
+--- /dev/null
++++ b/src/internal/poll/fd_poll_qnx.go
+@@ -0,0 +1,17 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package poll
++
++func runtime_pollWaitFirst(ctx uintptr) bool
++
++// waitReadFirst reports whether Read should wait for input before its
++// first read. On QNX a read that fails with EAGAIN is a message to the
++// server of the descriptor. So is the ionotify that arms the descriptor
++// for the wait that follows. The runtime says when the input is
++// likely to be absent, so that the wait comes first. The wait reports
++// input that is already there without waiting (see netpoll_qnx.go).
++func (pd *pollDesc) waitReadFirst() bool {
++	return pd.runtimeCtx != 0 && runtime_pollWaitFirst(pd.runtimeCtx)
++}
+diff --git a/src/internal/poll/fd_unix.go b/src/internal/poll/fd_unix.go
+index bebf01a863..9c02258a6a 100644
+--- a/src/internal/poll/fd_unix.go
++++ b/src/internal/poll/fd_unix.go
+@@ -162,6 +162,11 @@ func (fd *FD) Read(p []byte) (int, error) {
+ 	if fd.IsStream && len(p) > maxRW {
+ 		p = p[:maxRW]
+ 	}
++	if fd.pd.waitReadFirst() {
++		if err := fd.pd.waitRead(fd.isFile); err != nil {
++			return 0, err
++		}
++	}
+ 	for {
+ 		n, err := ignoringEINTRIO(syscall.Read, fd.Sysfd, p)
+ 		if err != nil {
+diff --git a/src/runtime/defs_qnx.go b/src/runtime/defs_qnx.go
+index 86140eae4f..9a82f1547d 100644
+--- a/src/runtime/defs_qnx.go
++++ b/src/runtime/defs_qnx.go
+@@ -34,6 +34,7 @@ package runtime
+ #include <sys/mman.h>
+ #include <sys/time.h>
+ #include <sys/neutrino.h>
++#include <sys/iomgr.h>
+ #include <sys/auxv.h>
+ #include <sys/syspage.h>
+ #include <dlfcn.h>
+@@ -60,6 +61,15 @@ enum {
+ 	sigev_notify_off = offsetof(struct sigevent, sigev_notify),
+ 	sigev_signo_off  = offsetof(struct sigevent, sigev_signo),
+ 	sizeof_pthread_attr = sizeof(pthread_attr_t),
++
++	// The members of struct sigevent and struct _pulse that the network
++	// poller uses (netpoll_qnx.go). The first two are in unions.
++	sigev_coid_off     = offsetof(struct sigevent, sigev_coid),
++	sigev_value_off    = offsetof(struct sigevent, sigev_value),
++	sigev_code_off     = offsetof(struct sigevent, sigev_code),
++	sigev_priority_off = offsetof(struct sigevent, sigev_priority),
++	pulse_code_off     = offsetof(struct _pulse, code),
++	pulse_value_off    = offsetof(struct _pulse, value),
+ };
+ 
+ // The runtime never looks inside a pthread_attr_t. It only needs storage
+@@ -85,7 +95,10 @@ const (
+ 	EAGAIN    = C.EAGAIN
+ 	ETIMEDOUT = C.ETIMEDOUT
+ 	ESRCH     = C.ESRCH
++	EBADF     = C.EBADF
+ 	ENOTSUP   = C.ENOTSUP
++	EMFILE    = C.EMFILE
++	EEXIST    = C.EEXIST
+ 
+ 	O_WRONLY   = C.O_WRONLY
+ 	O_NONBLOCK = C.O_NONBLOCK
+@@ -196,6 +209,35 @@ const (
+ 	SigevSignoOff           = C.sigev_signo_off
+ 	SizeofSigevent          = C.sizeof_struct_sigevent
+ 
++	// Network poller (netpoll_qnx.go). Readiness notification with
++	// ionotify() is declared in <sys/iomgr.h>. Its delivery as a pulse to
++	// a channel is declared in <sys/neutrino.h> and <sys/siginfo.h>.
++	NOTIFY_ACTION_POLL            = C._NOTIFY_ACTION_POLL
++	NOTIFY_ACTION_POLLARM         = C._NOTIFY_ACTION_POLLARM
++	NOTIFY_COND_INPUT             = C._NOTIFY_COND_INPUT
++	NOTIFY_COND_OUTPUT            = C._NOTIFY_COND_OUTPUT
++	NTO_CHF_FIXED_PRIORITY        = C._NTO_CHF_FIXED_PRIORITY
++	NTO_CHF_PRIVATE               = C._NTO_CHF_PRIVATE
++	NTO_CHF_COID_DISCONNECT       = C._NTO_CHF_COID_DISCONNECT
++	NTO_SIDE_CHANNEL              = C._NTO_SIDE_CHANNEL
++	NTO_COF_CLOEXEC               = C._NTO_COF_CLOEXEC
++	NTO_TIMEOUT_RECEIVE           = C._NTO_TIMEOUT_RECEIVE
++	NTO_REGEVENT_ALLOW_ANY_SERVER = C._NTO_REGEVENT_ALLOW_ANY_SERVER
++	ND_LOCAL_NODE                 = C.ND_LOCAL_NODE
++	PULSE_CODE_MINAVAIL           = C._PULSE_CODE_MINAVAIL
++	PULSE_CODE_MAXAVAIL           = C._PULSE_CODE_MAXAVAIL
++	PULSE_CODE_COIDDEATH          = C._PULSE_CODE_COIDDEATH
++	SIGEV_PULSE                   = C.SIGEV_PULSE
++	SIGEV_PULSE_PRIO_INHERIT      = C.SIGEV_PULSE_PRIO_INHERIT
++	SIGEV_FLAG_UPDATEABLE         = C.SIGEV_FLAG_UPDATEABLE
++	SigevCoidOff                  = C.sigev_coid_off
++	SigevValueOff                 = C.sigev_value_off
++	SigevCodeOff                  = C.sigev_code_off
++	SigevPriorityOff              = C.sigev_priority_off
++	SizeofPulse                   = C.sizeof_struct__pulse
++	PulseCodeOff                  = C.pulse_code_off
++	PulseValueOff                 = C.pulse_value_off
++
+ 	AT_NULL = C.AT_NULL
+ 
+ 	RTLD_DEFAULT = C.rtld_default
+@@ -225,6 +267,8 @@ type Ucontext C.ucontext_t
+ type Mcontext C.mcontext_t
+ type CpuRegisters C.go_cpu_registers
+ 
++type Pulse C.struct__pulse
++
+ type Pthread C.pthread_t
+ type PthreadAttr C.go_pthread_attr
+ type Sem C.sem_t
+diff --git a/src/runtime/defs_qnx_amd64.go b/src/runtime/defs_qnx_amd64.go
+index 9c75e1f622..aa7b67f410 100644
+--- a/src/runtime/defs_qnx_amd64.go
++++ b/src/runtime/defs_qnx_amd64.go
+@@ -17,7 +17,10 @@ const (
+ 	_EAGAIN    = 0xb
+ 	_ETIMEDOUT = 0x104 // QNX-specific value (260)
+ 	_ESRCH     = 0x3
++	_EBADF     = 0x9
+ 	_ENOTSUP   = 0x30
++	_EMFILE    = 0x18
++	_EEXIST    = 0x11
+ 
+ 	_O_WRONLY   = 0x1
+ 	_O_NONBLOCK = 0x80
+@@ -121,6 +124,26 @@ const (
+ 	_ITIMER_VIRTUAL = 0x1
+ 	_ITIMER_PROF    = 0x2
+ 
++	// Network poller (netpoll_qnx.go).
++	_NOTIFY_ACTION_POLL            = 0x2
++	_NOTIFY_ACTION_POLLARM         = 0x3
++	_NOTIFY_COND_INPUT             = 0x10000000
++	_NOTIFY_COND_OUTPUT            = 0x20000000
++	_NTO_CHF_FIXED_PRIORITY        = 0x1
++	_NTO_CHF_PRIVATE               = 0x1000
++	_NTO_CHF_COID_DISCONNECT       = 0x40
++	_NTO_SIDE_CHANNEL              = 0x40000000
++	_NTO_COF_CLOEXEC               = 0x1
++	_NTO_TIMEOUT_RECEIVE           = 0x20
++	_NTO_REGEVENT_ALLOW_ANY_SERVER = -0x1
++	_ND_LOCAL_NODE                 = 0x0
++	_PULSE_CODE_MINAVAIL           = 0x0
++	_PULSE_CODE_MAXAVAIL           = 0x7f
++	_PULSE_CODE_COIDDEATH          = -0x23
++	_SIGEV_PULSE                   = 0x4
++	_SIGEV_PULSE_PRIO_INHERIT      = -0x1
++	_SIGEV_FLAG_UPDATEABLE         = 0x400
++
+ 	_AT_NULL = 0x0
+ 
+ 	_RTLD_DEFAULT = -0x2 // ((void *) -2)
+@@ -195,14 +218,33 @@ type itimerspec struct {
+ 	it_interval timespec
+ }
+ 
+-// sigevent mirrors struct sigevent (32 bytes). sigev_notify is at offset
+-// 0 and sigev_signo, which is in a union, at offset 8. Only
+-// SIGEV_SIGNAL_THREAD is used, with the value and code members left zero.
++// sigevent mirrors struct sigevent (32 bytes). The members in unions are
++// at the offsets that defs_qnx.go exports. sigev_signo is at 8. It is also
++// sigev_coid, and it holds the handle that MsgRegisterEvent puts there.
++// sigev_value is at 16, sigev_code at 24 and sigev_priority at 26. The CPU
++// profiler uses SIGEV_SIGNAL_THREAD with only the signal number set. The
++// network poller uses a registered SIGEV_PULSE event.
+ type sigevent struct {
+-	sigev_notify int32
+-	_            [4]byte
+-	sigev_signo  int32
+-	_            [20]byte
++	sigev_notify   int32
++	_              [4]byte
++	sigev_signo    int32 // sigev_coid for SIGEV_PULSE
++	_              [4]byte
++	sigev_value    uint64
++	sigev_code     int16
++	sigev_priority int16
++	_              [4]byte
++}
++
++// pulse mirrors struct _pulse (<sys/neutrino.h>, 24 bytes). The 8-bit
++// code is at 4 and the value is at 8. The value is a union sigval.
++type pulse struct {
++	_type   uint16
++	subtype uint16
++	code    int8
++	zero    [3]uint8
++	value   uint64
++	scoid   int32
++	_       [4]byte
+ }
+ 
+ // timert is timer_t.
+@@ -273,5 +315,12 @@ const (
+ 	_ = -(unsafe.Sizeof(pthreadattr{}) - 104)
+ 	_ = -(unsafe.Sizeof(semt{}) - 8)
+ 	_ = -(unsafe.Sizeof(sigevent{}) - 32)
++	_ = -(unsafe.Offsetof(sigevent{}.sigev_signo) - 8)
++	_ = -(unsafe.Offsetof(sigevent{}.sigev_value) - 16)
++	_ = -(unsafe.Offsetof(sigevent{}.sigev_code) - 24)
++	_ = -(unsafe.Offsetof(sigevent{}.sigev_priority) - 26)
++	_ = -(unsafe.Sizeof(pulse{}) - 24)
++	_ = -(unsafe.Offsetof(pulse{}.code) - 4)
++	_ = -(unsafe.Offsetof(pulse{}.value) - 8)
+ 	_ = -(unsafe.Sizeof(itimerspec{}) - 32)
+ )
+diff --git a/src/runtime/defs_qnx_arm64.go b/src/runtime/defs_qnx_arm64.go
+index 49379b4821..f4c2c20466 100644
+--- a/src/runtime/defs_qnx_arm64.go
++++ b/src/runtime/defs_qnx_arm64.go
+@@ -17,7 +17,10 @@ const (
+ 	_EAGAIN    = 0xb
+ 	_ETIMEDOUT = 0x104 // QNX-specific value (260)
+ 	_ESRCH     = 0x3
++	_EBADF     = 0x9
+ 	_ENOTSUP   = 0x30
++	_EMFILE    = 0x18
++	_EEXIST    = 0x11
+ 
+ 	_O_WRONLY   = 0x1
+ 	_O_NONBLOCK = 0x80
+@@ -121,6 +124,26 @@ const (
+ 	_ITIMER_VIRTUAL = 0x1
+ 	_ITIMER_PROF    = 0x2
+ 
++	// Network poller (netpoll_qnx.go).
++	_NOTIFY_ACTION_POLL            = 0x2
++	_NOTIFY_ACTION_POLLARM         = 0x3
++	_NOTIFY_COND_INPUT             = 0x10000000
++	_NOTIFY_COND_OUTPUT            = 0x20000000
++	_NTO_CHF_FIXED_PRIORITY        = 0x1
++	_NTO_CHF_PRIVATE               = 0x1000
++	_NTO_CHF_COID_DISCONNECT       = 0x40
++	_NTO_SIDE_CHANNEL              = 0x40000000
++	_NTO_COF_CLOEXEC               = 0x1
++	_NTO_TIMEOUT_RECEIVE           = 0x20
++	_NTO_REGEVENT_ALLOW_ANY_SERVER = -0x1
++	_ND_LOCAL_NODE                 = 0x0
++	_PULSE_CODE_MINAVAIL           = 0x0
++	_PULSE_CODE_MAXAVAIL           = 0x7f
++	_PULSE_CODE_COIDDEATH          = -0x23
++	_SIGEV_PULSE                   = 0x4
++	_SIGEV_PULSE_PRIO_INHERIT      = -0x1
++	_SIGEV_FLAG_UPDATEABLE         = 0x400
++
+ 	_AT_NULL = 0x0
+ 
+ 	_RTLD_DEFAULT = -0x2 // ((void *) -2)
+@@ -204,14 +227,33 @@ type itimerspec struct {
+ 	it_interval timespec
+ }
+ 
+-// sigevent mirrors struct sigevent (32 bytes). sigev_notify is at offset
+-// 0 and sigev_signo, which is in a union, at offset 8. Only
+-// SIGEV_SIGNAL_THREAD is used, with the value and code members left zero.
++// sigevent mirrors struct sigevent (32 bytes). The members in unions are
++// at the offsets that defs_qnx.go exports. sigev_signo is at 8. It is also
++// sigev_coid, and it holds the handle that MsgRegisterEvent puts there.
++// sigev_value is at 16, sigev_code at 24 and sigev_priority at 26. The CPU
++// profiler uses SIGEV_SIGNAL_THREAD with only the signal number set. The
++// network poller uses a registered SIGEV_PULSE event.
+ type sigevent struct {
+-	sigev_notify int32
+-	_            [4]byte
+-	sigev_signo  int32
+-	_            [20]byte
++	sigev_notify   int32
++	_              [4]byte
++	sigev_signo    int32 // sigev_coid for SIGEV_PULSE
++	_              [4]byte
++	sigev_value    uint64
++	sigev_code     int16
++	sigev_priority int16
++	_              [4]byte
++}
++
++// pulse mirrors struct _pulse (<sys/neutrino.h>, 24 bytes). The 8-bit
++// code is at 4 and the value is at 8. The value is a union sigval.
++type pulse struct {
++	_type   uint16
++	subtype uint16
++	code    int8
++	zero    [3]uint8
++	value   uint64
++	scoid   int32
++	_       [4]byte
+ }
+ 
+ // timert is timer_t.
+@@ -274,5 +316,12 @@ const (
+ 	_ = -(unsafe.Sizeof(pthreadattr{}) - 104)
+ 	_ = -(unsafe.Sizeof(semt{}) - 8)
+ 	_ = -(unsafe.Sizeof(sigevent{}) - 32)
++	_ = -(unsafe.Offsetof(sigevent{}.sigev_signo) - 8)
++	_ = -(unsafe.Offsetof(sigevent{}.sigev_value) - 16)
++	_ = -(unsafe.Offsetof(sigevent{}.sigev_code) - 24)
++	_ = -(unsafe.Offsetof(sigevent{}.sigev_priority) - 26)
++	_ = -(unsafe.Sizeof(pulse{}) - 24)
++	_ = -(unsafe.Offsetof(pulse{}.code) - 4)
++	_ = -(unsafe.Offsetof(pulse{}.value) - 8)
+ 	_ = -(unsafe.Sizeof(itimerspec{}) - 32)
+ )
+diff --git a/src/runtime/netpoll.go b/src/runtime/netpoll.go
+index fab921e2d3..1f62e434fc 100644
+--- a/src/runtime/netpoll.go
++++ b/src/runtime/netpoll.go
+@@ -104,6 +104,7 @@ type pollDesc struct {
+ 	closing bool
+ 	rrun    bool      // whether rt is running
+ 	wrun    bool      // whether wt is running
++	armerr  uint8     // qnx: modes whose arm the server refused (see poll_runtime_pollWait)
+ 	user    uint32    // user settable cookie
+ 	rseq    uintptr   // protects from stale read timers
+ 	rt      timer     // read deadline timer
+@@ -345,9 +346,25 @@ func poll_runtime_pollWait(pd *pollDesc, mode int) int {
+ 		return errcode
+ 	}
+ 	// As for now only Solaris, illumos, AIX and wasip1 use level-triggered IO.
+-	if GOOS == "solaris" || GOOS == "illumos" || GOOS == "aix" || GOOS == "wasip1" {
++	// QNX arms a one-shot notification before each wait (netpoll_qnx.go).
++	if GOOS == "solaris" || GOOS == "illumos" || GOOS == "aix" || GOOS == "qnx" || GOOS == "wasip1" {
+ 		netpollarm(pd, mode)
+ 	}
++	if GOOS == "qnx" {
++		// netpollarm in netpoll_qnx.go sets a bit of pd.armerr when the
++		// server refuses to arm the descriptor, because no notification
++		// would end the wait. It sets bit 1 for 'r' and bit 2 for 'w'.
++		// Only the goroutine waiting in mode sets and clears that mode's
++		// bit.
++		bit := uint8(1)
++		if mode == 'w' {
++			bit = 2
++		}
++		if atomic.Load8(&pd.armerr)&bit != 0 {
++			atomic.And8(&pd.armerr, ^bit)
++			return pollErrNotPollable
++		}
++	}
+ 	for !netpollblock(pd, int32(mode), false) {
+ 		errcode = netpollcheckerr(pd, int32(mode))
+ 		if errcode != pollNoError {
+diff --git a/src/runtime/netpoll_qnx.go b/src/runtime/netpoll_qnx.go
+new file mode 100644
+index 0000000000..38c955c27e
+--- /dev/null
++++ b/src/runtime/netpoll_qnx.go
+@@ -0,0 +1,565 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package runtime
++
++import (
++	"internal/abi"
++	"internal/runtime/atomic"
++	"unsafe"
++)
++
++// Network poller for QNX OS 8.0, built on the native I/O notification of
++// QNX. A goroutine about to wait arms a one-shot notification with the
++// server of the descriptor (ionotify). The server delivers it as a pulse to
++// a channel of this process, and netpoll receives the pulses. The qnx8-go
++// reproducer qnx/tests/facts/ionotify.c checks the QNX behaviour relied on
++// below, on QNX 8.0 for x86_64 and aarch64le. The numbers in parentheses
++// are the steps of its output.
++//
++// Arming. poll_runtime_pollWait calls netpollarm before the goroutine
++// parks. netpollarm sends ionotify(_NOTIFY_ACTION_POLLARM) for the one
++// condition that the goroutine waits for. The server checks the condition
++// and arms in the same request. If the condition is already met, it
++// returns it and arms nothing (2.1). Otherwise it delivers exactly one
++// pulse when the condition becomes true (2.2). That closes the window
++// between the read or write that failed with EAGAIN and the arm. Input
++// that arrived in between is reported by the result of POLLARM, and
++// netpollarm then marks the descriptor ready itself. No wake-up is lost
++// against a concurrent writer, for pipes, Unix sockets and TCP sockets
++// (2.12). The input and output arms of a descriptor are independent of
++// each other (2.4). A thread that arms a condition again replaces its
++// earlier arm (2.3). Arms made by different threads stand side by side,
++// and each sends its pulse (qnx/tests/facts/ionotify2.c, step 3). A
++// server therefore holds at most one arm of a condition for each thread.
++// A second pulse for a wait that is over finds the descriptor not ready,
++// and the goroutine that it wakes arms again. netpollopen arms nothing.
++//
++// Waiting for the server. ionotify is a message to the server of the
++// descriptor, and it waits for the answer. The answer may take as long as
++// the server takes, and the server may be a goroutine of this process,
++// such as a resource manager written in Go. netpollopen and netpollarm
++// therefore send the message as a system call (ionotifySyscall). The P
++// can then run other goroutines meanwhile, and a stop-the-world does not
++// wait for the server.
++//
++// Arming before reading. A read that fails with EAGAIN is itself a message
++// to the server, and so is the arm that follows. netpollarm records
++// whether its last input arm found the input absent. If it did and every P
++// is busy, package internal/poll waits before the first read of the next
++// Read (poll_runtime_pollWaitFirst). If the input has arrived, POLLARM
++// says so and the read follows immediately. If not, the read that would
++// have failed is saved.
++//
++// Descriptors without notification. procnto fails ionotify with ENOSYS for
++// /dev/null and directories (1.). netpollopen asks the server with
++// _NOTIFY_ACTION_POLL and returns its error, so that package os treats
++// such a file as not pollable and uses blocking I/O. A regular file on the
++// qnx6 file system always reports input and output (1.) and never blocks.
++//
++// The event. QNX 8.0 drops a pulse from a server for an event that the
++// process has not registered with MsgRegisterEvent, and neither side gets
++// an error (3.1). A process can register at most 255 events (3.7).
++// netpollinit therefore registers a single pulse event for any server
++// (_NTO_REGEVENT_ALLOW_ANY_SERVER, 3.4). The event has
++// SIGEV_FLAG_UPDATEABLE, so the server delivers the value that each
++// ionotify call carries instead of the registered one (3.6). All 64 bits
++// of the value arrive (4.2, 4.3). The event stays registered. A
++// registration given up and made again reuses the handle, and an arm left
++// in a server then delivers the new event (3.8).
++//
++// Finding the descriptor. An updateable value is set by this process but
++// could be changed by a server, so it never holds a pointer. It holds the
++// mode, the descriptor and the sequence number of the descriptor. netpoll
++// looks the pollDesc up in netpollFds and ignores values that do not name
++// an open descriptor. A descriptor has at most one pollDesc, as with
++// epoll, because its input and output arms are per descriptor and a
++// second pollDesc would replace them. netpollclose changes the sequence
++// number, so pulses armed before a close no longer match once the
++// descriptor number is reused. One such pulse is the one that io-sock
++// delivers when a socket with an armed notification is closed (2.10).
++//
++// Waiting. netpoll receives with MsgReceivePulse on a private channel,
++// with a timeout from TimerTimeout. A signal interrupts the receive with
++// EINTR and consumes the timeout (5.3). The channel has
++// _NTO_CHF_FIXED_PRIORITY. Without it, receiving a pulse would give the
++// thread the priority of the pulse (5.5). netpollBreak sends a pulse to
++// the same channel with MsgSendPulse through a side-channel connection
++// (5.6).
++//
++// A server's death. When the server process behind a descriptor dies, the
++// arms it held go with it and no pulse comes. A goroutine waiting for the
++// descriptor without a deadline would then wait for good (qnx8-go
++// reproducer qnx/tests/serverdeath). The channel therefore also has
++// _NTO_CHF_COID_DISCONNECT. For each connection of the process whose
++// server has gone, the kernel then promptly queues one pulse on the
++// channel. The pulse has code _PULSE_CODE_COIDDEATH and the connection ID
++// as its value. The connection ID of a descriptor is its number.
++// Side-channel connections, whose IDs have _NTO_SIDE_CHANNEL set, are
++// reported too and fall outside netpollFds. On QNX 8.0 the flag is not
++// exclusive. Another channel of the process with the flag, such as one
++// that a program makes with package neutrino, also gets these pulses.
++// netpoll makes a descriptor reported this way ready for reading and
++// writing. The goroutines waiting for it make their call again. Every
++// message on a dead connection fails with EBADF, which they return. The
++// dead descriptor stays open until it is closed. The close fails with
++// EBADF but frees the number.
++//
++// The death pulse names a connection, not an arm, and carries no sequence
++// number. So netpoll applies it to the pollDesc that is registered for the
++// number when it receives the pulse. That is the pollDesc of the dead
++// descriptor, unless the descriptor has been closed since and a newer one
++// reuses the number. The newer descriptor is then reported ready once
++// although it is not. A goroutine waiting for it makes its non-blocking
++// call, which fails with EAGAIN. The goroutine then arms again and waits.
++// A readiness that finds
++// no goroutine waiting is cleared at the start of the next Read or Write
++// (poll_runtime_pollReset), or the next wait consumes it after its arm.
++// The pulse changes no sequence number and no arm, so the pulses armed for
++// the newer descriptor still match it.
++//
++// An arm on a dead connection fails with EBADF. An arm in progress when
++// the server dies fails with ESRCH. A read fails in the same way. This
++// happens when the server dies after the call that failed with EAGAIN and
++// before the arm, or before a Read that arms first. It happens whether or
++// not the death pulse has been received. netpollarm then reports the
++// descriptor ready, so that the call is made again and returns the error
++// from the system. A refused arm gives ErrNotPollable instead. netpollarm
++// reports a dead server only once in a row for a mode. Otherwise a server
++// that answered EBADF to arms and EAGAIN to calls could make a goroutine
++// spin.
++
++const (
++	netpollCodeIO    = _PULSE_CODE_MINAVAIL     // pulses from servers
++	netpollCodeBreak = _PULSE_CODE_MINAVAIL + 1 // pulses from netpollBreak
++
++	// The value of a pulse from a server holds the mode in bits 0-1,
++	// the descriptor in bits 2-25 and its sequence number in bits 32-63.
++	netpollModeRead  = 1
++	netpollModeWrite = 2
++	netpollModeBits  = 2
++	netpollFdBits    = 24
++	netpollSeqShift  = 32
++
++	// netpollFds is a two-level table indexed by descriptor number.
++	netpollChunkBits = 12
++	netpollChunkLen  = 1 << netpollChunkBits
++	netpollMaxFd     = 1 << netpollFdBits
++)
++
++// netpollFd records the pollDesc registered for one descriptor.
++type netpollFd struct {
++	// seq is the sequence number that pulses for the descriptor's
++	// current pollDesc carry. netpollclose increments it.
++	seq atomic.Uint32
++	// readArmed is 1 if the last input arm for the descriptor found no
++	// input and armed, else 0.
++	readArmed atomic.Uint8
++	// gone holds the modes whose last arm failed because the server of
++	// the descriptor had gone. netpollarm reported those modes as ready.
++	// The bits are netpollModeRead and netpollModeWrite.
++	gone atomic.Uint8
++	// pd is the *pollDesc while the descriptor is open, else 0.
++	// pollDescs are never freed (pollcache), so a stale pointer read
++	// here still points to a pollDesc.
++	pd atomic.Uintptr
++}
++
++type netpollFdChunk [netpollChunkLen]netpollFd
++
++var (
++	netpollChid    int32    = -1 // channel that receives the pulses
++	netpollCoid    int32    = -1 // side-channel connection to netpollChid
++	netpollEvent   sigevent      // the registered event
++	netpollWakeSig atomic.Uint32
++
++	// netpollFds holds pointers to the chunks of the descriptor table,
++	// allocated by netpollopen when first needed, and never freed.
++	netpollFds [netpollMaxFd / netpollChunkLen]atomic.Uintptr
++)
++
++func netpollinit() {
++	const flags = _NTO_CHF_PRIVATE | _NTO_CHF_FIXED_PRIORITY
++	// _NTO_CHF_COID_DISCONNECT asks for the death pulses described
++	// above. If the kernel refuses the flag, the poller works without
++	// them. A goroutine waiting for a descriptor whose server dies then
++	// waits for its deadline.
++	chid := channelCreate(flags | _NTO_CHF_COID_DISCONNECT)
++	if chid < 0 {
++		chid = channelCreate(flags)
++	}
++	if chid < 0 {
++		println("runtime: ChannelCreate failed with", -chid)
++		throw("runtime: netpollinit failed")
++	}
++	coid := connectAttach(_ND_LOCAL_NODE, 0, chid, _NTO_SIDE_CHANNEL, _NTO_COF_CLOEXEC)
++	if coid < 0 {
++		println("runtime: ConnectAttach failed with", -coid)
++		throw("runtime: netpollinit failed")
++	}
++	ev := sigevent{
++		sigev_notify:   _SIGEV_PULSE | _SIGEV_FLAG_UPDATEABLE,
++		sigev_signo:    coid, // sigev_coid
++		sigev_code:     netpollCodeIO,
++		sigev_priority: _SIGEV_PULSE_PRIO_INHERIT,
++	}
++	if r := msgRegisterEvent(&ev, _NTO_REGEVENT_ALLOW_ANY_SERVER); r < 0 {
++		println("runtime: MsgRegisterEvent failed with", -r)
++		throw("runtime: netpollinit failed")
++	}
++	netpollEvent = ev
++	netpollCoid = coid
++	netpollChid = chid
++}
++
++// netpollIsPollDescriptor reports whether fd is the poller's. On qnx the
++// poller owns no file descriptor. It receives on a channel, whose ID is
++// not a descriptor. netpollBreak sends to that channel through a
++// side-channel connection. The ID of that connection has
++// _NTO_SIDE_CHANNEL set. Descriptors are connection IDs without that bit,
++// so the ID is never a descriptor number. No descriptor is the poller's.
++func netpollIsPollDescriptor(fd uintptr) bool {
++	return false
++}
++
++// netpollFdLookup returns the table entry of fd, or nil if there is none.
++func netpollFdLookup(fd uintptr) *netpollFd {
++	if fd >= netpollMaxFd {
++		return nil
++	}
++	c := netpollFds[fd/netpollChunkLen].Load()
++	if c == 0 {
++		return nil
++	}
++	return &(*netpollFdChunk)(unsafe.Pointer(c))[fd%netpollChunkLen]
++}
++
++// netpollFdEntry is netpollFdLookup that allocates the chunk if needed.
++func netpollFdEntry(fd uintptr) *netpollFd {
++	if fd >= netpollMaxFd {
++		return nil
++	}
++	dir := &netpollFds[fd/netpollChunkLen]
++	if dir.Load() == 0 {
++		const size = unsafe.Sizeof(netpollFdChunk{})
++		c := sysAlloc(size, &memstats.other_sys, "netpoll descriptors")
++		if c == nil {
++			return nil
++		}
++		if !dir.CompareAndSwap(0, uintptr(c)) {
++			sysFree(c, size, &memstats.other_sys)
++		}
++	}
++	return netpollFdLookup(fd)
++}
++
++func netpollopen(fd uintptr, pd *pollDesc) int32 {
++	if fd >= netpollMaxFd {
++		return _EMFILE
++	}
++	e := netpollFdEntry(fd)
++	if e == nil {
++		return _ENOMEM
++	}
++	if e.pd.Load() != 0 {
++		// The descriptor has a pollDesc already, for example because
++		// os.NewFile was called twice for it. Refuse, as epoll does.
++		// The arms of one descriptor are shared, so a second pollDesc
++		// could disarm those of the first (2.3, 2.9).
++		return _EEXIST
++	}
++	// Ask whether the server supports I/O notification. POLL arms
++	// nothing.
++	for {
++		r := ionotifySyscall(int32(fd), _NOTIFY_ACTION_POLL, _NOTIFY_COND_INPUT|_NOTIFY_COND_OUTPUT, nil)
++		if r >= 0 {
++			break
++		}
++		if r != -_EINTR {
++			return -r
++		}
++	}
++	// Claim the entry. The check above only saves the message when the
++	// descriptor is known to be registered. Two registrations of one
++	// descriptor that race past it are settled here, and the second
++	// gets EEXIST too. pd is not yet visible to anyone else.
++	pd.user = e.seq.Load()
++	if !e.pd.CompareAndSwap(0, uintptr(unsafe.Pointer(pd))) {
++		return _EEXIST
++	}
++	e.readArmed.Store(0)
++	e.gone.Store(0)
++	return 0
++}
++
++// netpollclose sends no message. The arms the server holds go away with
++// the close of the descriptor that follows (2.10), and pulses armed
++// before it carry the old sequence number.
++func netpollclose(fd uintptr) int32 {
++	if e := netpollFdLookup(fd); e != nil {
++		e.seq.Add(1)
++		e.pd.Store(0)
++	}
++	return 0
++}
++
++// netpollarm asks the server of pd's descriptor for one pulse when the
++// descriptor becomes ready in mode, or marks it ready now if it already is.
++func netpollarm(pd *pollDesc, mode int) {
++	var cond int32
++	var m uint64
++	switch mode {
++	case 'r':
++		cond, m = _NOTIFY_COND_INPUT, netpollModeRead
++	case 'w':
++		cond, m = _NOTIFY_COND_OUTPUT, netpollModeWrite
++	default:
++		throw("runtime: bad mode")
++	}
++	ev := netpollEvent
++	ev.sigev_value = uint64(pd.user)<<netpollSeqShift | uint64(pd.fd)<<netpollModeBits | m
++	r := ionotifySyscall(int32(pd.fd), _NOTIFY_ACTION_POLLARM, cond, &ev)
++	for r == -_EINTR {
++		r = ionotifySyscall(int32(pd.fd), _NOTIFY_ACTION_POLLARM, cond, &ev)
++	}
++	// The caller holds the descriptor open, so its entry belongs to pd.
++	e := netpollFdLookup(pd.fd)
++	if r >= 0 && e != nil && e.gone.Load()&uint8(m) != 0 {
++		e.gone.And(^uint8(m))
++	}
++	if r >= 0 && r&cond == 0 {
++		if mode == 'r' {
++			netpollSetReadArmed(e, 1)
++		}
++		return // armed
++	}
++	if mode == 'r' {
++		netpollSetReadArmed(e, 0)
++	}
++	if (r == -_EBADF || r == -_ESRCH) && e != nil && e.gone.Load()&uint8(m) == 0 {
++		// The descriptor's server has gone, so no pulse will come.
++		// Report the descriptor ready below, so that the I/O call is
++		// made again. It then fails with the error that the system
++		// reports for the descriptor (see "A server's death" above).
++		// The bit makes a second failure in a row a refusal.
++		e.gone.Or(uint8(m))
++	} else if r < 0 {
++		// The server refused to arm the descriptor although it
++		// answered netpollopen's _NOTIFY_ACTION_POLL. A server refuses
++		// with EAGAIN, for example, when it has no room for another
++		// notification. No pulse will come. Marking the descriptor
++		// ready would make the I/O call fail with EAGAIN and arm
++		// again, which is a busy loop for as long as the server
++		// refuses. poll_runtime_pollWait reports the refusal instead,
++		// and the I/O call fails with ErrNotPollable. The next call
++		// tries again.
++		if mode == 'r' {
++			atomic.Or8(&pd.armerr, 1)
++		} else {
++			atomic.Or8(&pd.armerr, 2)
++		}
++		return
++	}
++	// The condition is met and nothing was armed, or the server has
++	// gone. Report the descriptor ready.
++	delta := int32(0)
++	if gp := netpollunblock(pd, int32(mode), true, &delta); gp != nil {
++		netpollgoready(gp, 0)
++	}
++	netpollAdjustWaiters(delta)
++}
++
++// ionotifySyscall is ionotify made as a system call, like the calls of
++// package syscall. The P is released for the time of the message, and
++// sysmon may hand it to another M if the call lasts. syscallEnter records
++// the start time, so sysmon can do that from its first look on (see
++// syscallRetakeNow).
++//
++// It must run on the stack of the goroutine for which the message is
++// sent, not on g0 and not on a signal stack. It must run with no runtime
++// lock held, and it must not split the stack between entersyscall and
++// exitsyscall. It has two callers. poll_runtime_pollOpen calls netpollopen
++// after it has unlocked pd.lock. poll_runtime_pollWait, which holds no
++// lock, calls netpollarm. Both run on the goroutine that opens or waits
++// for the descriptor.
++//
++//go:nosplit
++//go:cgo_unsafe_args
++func ionotifySyscall(fd, action, flags int32, ev *sigevent) int32 {
++	syscallEnter()
++	entersyscall()
++	ret := libcCall(unsafe.Pointer(abi.FuncPCABI0(ionotify_trampoline)), unsafe.Pointer(&fd))
++	syscallLeave()
++	exitsyscall()
++	KeepAlive(ev)
++	return ret
++}
++
++// netpollSetReadArmed records in e, the entry of a descriptor, whether its
++// last input arm armed. v is 1 if it did and 0 if it did not.
++func netpollSetReadArmed(e *netpollFd, v uint8) {
++	if e != nil && e.readArmed.Load() != v {
++		e.readArmed.Store(v)
++	}
++}
++
++// poll_runtime_pollWaitFirst, which is internal/poll.runtime_pollWaitFirst,
++// reports whether a Read of pd's descriptor should wait for input before
++// it reads. It should when every P is busy and the last input arm of the
++// descriptor found no input. The caller holds the descriptor open, so its
++// entry belongs to pd.
++//
++// With every P busy, the M that parks the reader usually has other
++// goroutines to run, and the read that is saved is pure cost. With a P
++// idle, the read that fails gives the peer time to answer. The peer is
++// often a goroutine of this process running on another M. An arm that
++// then finds the answer spares the reader a park and a thread wake-up.
++// Arming first in that case would make such an exchange of messages
++// slower.
++//
++//go:linkname poll_runtime_pollWaitFirst internal/poll.runtime_pollWaitFirst
++func poll_runtime_pollWaitFirst(pd *pollDesc) bool {
++	if sched.npidle.Load() != 0 {
++		return false
++	}
++	e := netpollFdLookup(pd.fd)
++	return e != nil && e.readArmed.Load() != 0
++}
++
++// netpollBreak interrupts a MsgReceivePulse in netpoll.
++func netpollBreak() {
++	// Failing to cas indicates there is an in-flight wakeup, so we're done here.
++	if !netpollWakeSig.CompareAndSwap(0, 1) {
++		return
++	}
++	for {
++		// Priority -1 is the priority of the calling thread (5.5).
++		r := msgSendPulse(netpollCoid, -1, netpollCodeBreak, 0)
++		if r == 0 {
++			return
++		}
++		if r != -_EINTR {
++			println("runtime: MsgSendPulse failed with", -r)
++			throw("runtime: netpollBreak failed")
++		}
++	}
++}
++
++// netpollReceive receives one pulse into *p, waiting at most ns
++// nanoseconds, or for good if ns < 0. It returns 0 or an errno.
++func netpollReceive(p *pulse, ns int64) int32 {
++	if ns >= 0 {
++		t := uint64(ns)
++		if r := timerTimeout(_CLOCK_MONOTONIC, _NTO_TIMEOUT_RECEIVE, &t); r < 0 {
++			return -r
++		}
++	}
++	if r := msgReceivePulse(netpollChid, p, unsafe.Sizeof(*p)); r < 0 {
++		return -r
++	}
++	return 0
++}
++
++// netpoll checks for ready network connections.
++// Returns a list of goroutines that become runnable,
++// and a delta to add to netpollWaiters.
++// This must never return an empty list with a non-zero delta.
++//
++// delay < 0: blocks indefinitely
++// delay == 0: does not block, just polls
++// delay > 0: block for up to that many nanoseconds
++//
++//go:nowritebarrierrec
++func netpoll(delay int64) (gList, int32) {
++	if netpollChid < 0 {
++		return gList{}, 0
++	}
++	if delay > 1e15 {
++		// An arbitrary cap on how long to wait for a timer.
++		// 1e15 ns == ~11.5 days.
++		delay = 1e15
++	}
++	var toRun gList
++	delta := int32(0)
++	var p pulse
++	wait := delay
++	forward := false
++	// Take what is queued, up to 128 pulses, waiting only for the first.
++	for i := 0; i < 128; i++ {
++		if errno := netpollReceive(&p, wait); errno != 0 {
++			if errno == _EINTR && wait < 0 {
++				continue
++			}
++			if errno == _EINTR || errno == _ETIMEDOUT {
++				// If a timed sleep was interrupted, just return to
++				// recalculate how long we should sleep now.
++				break
++			}
++			println("runtime: MsgReceivePulse failed with", errno)
++			throw("runtime: netpoll failed")
++		}
++		wait = 0
++		switch p.code {
++		case netpollCodeBreak:
++			if delay == 0 {
++				// A non-blocking poll took the pulse meant to wake
++				// a blocking one. Send it on after the loop.
++				// netpollWakeSig stays set until then, so no other
++				// break pulse is sent in the meantime.
++				forward = true
++			} else {
++				netpollWakeSig.Store(0)
++			}
++		case netpollCodeIO:
++			var mode int32
++			switch p.value & (1<<netpollModeBits - 1) {
++			case netpollModeRead:
++				mode = 'r'
++			case netpollModeWrite:
++				mode = 'w'
++			default:
++				continue
++			}
++			fd := uintptr(p.value>>netpollModeBits) & (netpollMaxFd - 1)
++			seq := uint32(p.value >> netpollSeqShift)
++			if pd := netpollPollDesc(fd, seq); pd != nil {
++				delta += netpollready(&toRun, pd, mode)
++			}
++		case _PULSE_CODE_COIDDEATH:
++			// The server of connection sival_int has gone (see "A
++			// server's death" above). A side-channel connection's ID
++			// is beyond netpollMaxFd, and a number not registered
++			// has no entry or no pollDesc. Both are ignored.
++			fd := uintptr(uint32(p.value))
++			if e := netpollFdLookup(fd); e != nil {
++				if pd := netpollPollDesc(fd, e.seq.Load()); pd != nil {
++					delta += netpollready(&toRun, pd, 'r'+'w')
++				}
++			}
++		}
++	}
++	if forward {
++		netpollWakeSig.Store(0)
++		netpollBreak()
++	}
++	return toRun, delta
++}
++
++// netpollPollDesc returns the pollDesc for which pulses for descriptor fd
++// with sequence number seq were armed. It returns nil if the descriptor
++// has been closed since or if the pulse is not one netpollarm asked for.
++func netpollPollDesc(fd uintptr, seq uint32) *pollDesc {
++	e := netpollFdLookup(fd)
++	if e == nil || e.seq.Load() != seq {
++		return nil
++	}
++	pd := e.pd.Load()
++	// netpollclose increments seq before it clears pd, and netpollopen
++	// stores a new pd only after that. So an unchanged seq means that pd
++	// belongs to it.
++	if pd == 0 || e.seq.Load() != seq {
++		return nil
++	}
++	return (*pollDesc)(unsafe.Pointer(pd))
++}
+diff --git a/src/runtime/proc.go b/src/runtime/proc.go
+index fb3e814ce8..030147bce5 100644
+--- a/src/runtime/proc.go
++++ b/src/runtime/proc.go
+@@ -3520,6 +3520,19 @@ top:
+ 				trace.GoUnpark(gp, 0)
+ 				traceRelease(trace)
+ 			}
++			if GOOS == "qnx" && netpollAnyWaiters() && sched.npidle.Load() > 0 {
++				// On QNX an I/O call is a message to the server of the
++				// descriptor, which makes it slow. This M is about to
++				// run gp while other goroutines still wait on the
++				// poller and no M is blocked in it. Their descriptors
++				// tend to become ready while gp makes its calls. They
++				// then wait until this M schedules again, so the calls
++				// of all of them are made one after the other on this
++				// thread. Start an M with an idle P. Finding no work,
++				// it blocks in netpoll and runs the next goroutine that
++				// becomes ready while this one is still busy.
++				wakep()
++			}
+ 			return gp, false, false
+ 		}
+ 	}
+diff --git a/src/runtime/sys_qnx.go b/src/runtime/sys_qnx.go
+index ad39031469..d10e203368 100644
+--- a/src/runtime/sys_qnx.go
++++ b/src/runtime/sys_qnx.go
+@@ -19,9 +19,9 @@
+ //   - Error results differ by function, following what the callers need.
+ //
+ // Error results:
+-//   - read, write1, sem_*, timer_create and timer_settime return a
+-//     negative errno. The trampoline reads errno through
+-//     __get_errno_ptr().
++//   - read, write1, sem_*, timer_create, timer_settime and the channel,
++//     pulse and ionotify calls return a negative errno. The trampoline
++//     reads errno through __get_errno_ptr().
+ //   - mmap, pipe2 and fcntl return errno as a separate result.
+ //   - pthread_* return libc's result, 0 or a positive error number.
+ //   - open and closefd return -1 without errno. Their caller only tests
+@@ -334,6 +334,89 @@ func fcntl(fd, cmd, arg int32) (ret int32, errno int32) {
+ }
+ func fcntl_trampoline()
+ 
++// ---- Channels, pulses and I/O notification (network poller) ---------------
++//
++// These libc functions return -1 and set errno on failure, like read and
++// write. Their trampolines return the negative errno instead.
++
++// ionotify arms, polls or disarms I/O notification for fd (<unistd.h>).
++// The actions and conditions are defined in <sys/iomgr.h>. It returns the
++// conditions that are met, or a negative errno.
++//
++//go:nosplit
++//go:cgo_unsafe_args
++func ionotify(fd, action, flags int32, ev *sigevent) int32 {
++	ret := libcCall(unsafe.Pointer(abi.FuncPCABI0(ionotify_trampoline)), unsafe.Pointer(&fd))
++	KeepAlive(ev)
++	return ret
++}
++func ionotify_trampoline()
++
++// channelCreate returns a new channel ID or a negative errno.
++//
++//go:nosplit
++//go:cgo_unsafe_args
++func channelCreate(flags uint32) int32 {
++	return libcCall(unsafe.Pointer(abi.FuncPCABI0(channelCreate_trampoline)), unsafe.Pointer(&flags))
++}
++func channelCreate_trampoline()
++
++// connectAttach returns a connection ID or a negative errno.
++//
++//go:nosplit
++//go:cgo_unsafe_args
++func connectAttach(nd uint32, pid, chid int32, index uint32, flags int32) int32 {
++	return libcCall(unsafe.Pointer(abi.FuncPCABI0(connectAttach_trampoline)), unsafe.Pointer(&nd))
++}
++func connectAttach_trampoline()
++
++// msgRegisterEvent registers *ev for delivery by the server behind coid,
++// or by the servers a _NTO_REGEVENT_* value names. It puts a handle in
++// place of the connection ID in *ev. It returns 0 or a negative errno.
++//
++//go:nosplit
++//go:cgo_unsafe_args
++func msgRegisterEvent(ev *sigevent, coid int32) int32 {
++	ret := libcCall(unsafe.Pointer(abi.FuncPCABI0(msgRegisterEvent_trampoline)), unsafe.Pointer(&ev))
++	KeepAlive(ev)
++	return ret
++}
++func msgRegisterEvent_trampoline()
++
++// msgSendPulse returns 0 or a negative errno.
++//
++//go:nosplit
++//go:cgo_unsafe_args
++func msgSendPulse(coid, priority, code int32, value int64) int32 {
++	return libcCall(unsafe.Pointer(abi.FuncPCABI0(msgSendPulse_trampoline)), unsafe.Pointer(&coid))
++}
++func msgSendPulse_trampoline()
++
++// msgReceivePulse receives one pulse into *p, which is n bytes long. It
++// returns 0 or a negative errno.
++//
++//go:nosplit
++//go:cgo_unsafe_args
++func msgReceivePulse(chid int32, p *pulse, n uintptr) int32 {
++	ret := libcCall(unsafe.Pointer(abi.FuncPCABI0(msgReceivePulse_trampoline)), unsafe.Pointer(&chid))
++	KeepAlive(p)
++	return ret
++}
++func msgReceivePulse_trampoline()
++
++// timerTimeout sets a timeout of *ns nanoseconds on clock for the calling
++// thread's next kernel call that blocks in one of the states in flags. It
++// returns 0 or a negative errno.
++//
++//go:nosplit
++//go:cgo_unsafe_args
++func timerTimeout(clock int32, flags uint32, ns *uint64) int32 {
++	ret := libcCall(unsafe.Pointer(abi.FuncPCABI0(timerTimeout_trampoline)), unsafe.Pointer(&clock))
++	KeepAlive(ns)
++	return ret
++}
++func timerTimeout_trampoline()
++
+ // ---- Time ------------------------------------------------------------------
+ 
+ //go:nosplit
+@@ -655,6 +738,14 @@ func syscall_rawSyscall10X(fn, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10 uintptr)
+ //go:cgo_import_dynamic libc_pipe2 pipe2 "libc.so.6"
+ //go:cgo_import_dynamic libc_fcntl fcntl "libc.so.6"
+ 
++//go:cgo_import_dynamic libc_ionotify ionotify "libc.so.6"
++//go:cgo_import_dynamic libc_ChannelCreate ChannelCreate "libc.so.6"
++//go:cgo_import_dynamic libc_ConnectAttach ConnectAttach "libc.so.6"
++//go:cgo_import_dynamic libc_MsgRegisterEvent MsgRegisterEvent "libc.so.6"
++//go:cgo_import_dynamic libc_MsgSendPulse MsgSendPulse "libc.so.6"
++//go:cgo_import_dynamic libc_MsgReceivePulse MsgReceivePulse "libc.so.6"
++//go:cgo_import_dynamic libc_TimerTimeout TimerTimeout "libc.so.6"
++
+ //go:cgo_import_dynamic libc_clock_gettime clock_gettime "libc.so.6"
+ //go:cgo_import_dynamic libc_setitimer setitimer "libc.so.6"
+ //go:cgo_import_dynamic libc_timer_create timer_create "libc.so.6"
+diff --git a/src/runtime/sys_qnx_amd64.s b/src/runtime/sys_qnx_amd64.s
+index 76ab1fe7cf..ed8ee19391 100644
+--- a/src/runtime/sys_qnx_amd64.s
++++ b/src/runtime/sys_qnx_amd64.s
+@@ -354,6 +354,105 @@ noerr:
+ 	MOVL	DX, 16(BX)
+ 	RET
+ 
++// ---- Channels, pulses and I/O notification (network poller) -------------------
++// Each function returns -1 and sets errno on failure. The trampolines turn
++// that into a negative errno.
++
++TEXT runtime·ionotify_trampoline(SB),NOSPLIT,$0
++	MOVQ	16(DI), CX		// arg 4 - event
++	MOVL	8(DI), DX		// arg 3 - flags
++	MOVL	4(DI), SI		// arg 2 - action
++	MOVL	0(DI), DI		// arg 1 - fd
++	CALL	libc_ionotify(SB)
++	CMPL	AX, $-1
++	JNE	ok
++	CALL	libc_errno(SB)
++	MOVL	(AX), AX		// errno
++	NEGL	AX			// caller expects negative errno value
++ok:
++	RET
++
++TEXT runtime·channelCreate_trampoline(SB),NOSPLIT,$0
++	MOVL	0(DI), DI		// arg 1 - flags
++	CALL	libc_ChannelCreate(SB)
++	CMPL	AX, $-1
++	JNE	ok
++	CALL	libc_errno(SB)
++	MOVL	(AX), AX		// errno
++	NEGL	AX			// caller expects negative errno value
++ok:
++	RET
++
++TEXT runtime·connectAttach_trampoline(SB),NOSPLIT,$0
++	MOVL	16(DI), R8		// arg 5 - flags
++	MOVL	12(DI), CX		// arg 4 - index
++	MOVL	8(DI), DX		// arg 3 - chid
++	MOVL	4(DI), SI		// arg 2 - pid
++	MOVL	0(DI), DI		// arg 1 - nd
++	CALL	libc_ConnectAttach(SB)
++	CMPL	AX, $-1
++	JNE	ok
++	CALL	libc_errno(SB)
++	MOVL	(AX), AX		// errno
++	NEGL	AX			// caller expects negative errno value
++ok:
++	RET
++
++TEXT runtime·msgRegisterEvent_trampoline(SB),NOSPLIT,$0
++	MOVL	8(DI), SI		// arg 2 - coid
++	MOVQ	0(DI), DI		// arg 1 - event
++	CALL	libc_MsgRegisterEvent(SB)
++	CMPL	AX, $-1
++	JNE	ok
++	CALL	libc_errno(SB)
++	MOVL	(AX), AX		// errno
++	NEGL	AX			// caller expects negative errno value
++ok:
++	RET
++
++TEXT runtime·msgSendPulse_trampoline(SB),NOSPLIT,$0
++	MOVQ	16(DI), CX		// arg 4 - value
++	MOVL	8(DI), DX		// arg 3 - code
++	MOVL	4(DI), SI		// arg 2 - priority
++	MOVL	0(DI), DI		// arg 1 - coid
++	CALL	libc_MsgSendPulse(SB)
++	CMPL	AX, $-1
++	JNE	ok
++	CALL	libc_errno(SB)
++	MOVL	(AX), AX		// errno
++	NEGL	AX			// caller expects negative errno value
++ok:
++	RET
++
++TEXT runtime·msgReceivePulse_trampoline(SB),NOSPLIT,$0
++	MOVQ	16(DI), DX		// arg 3 - bytes
++	MOVQ	8(DI), SI		// arg 2 - pulse
++	MOVL	0(DI), DI		// arg 1 - chid
++	XORL	CX, CX			// arg 4 - info (NULL)
++	CALL	libc_MsgReceivePulse(SB)
++	CMPL	AX, $-1
++	JNE	ok
++	CALL	libc_errno(SB)
++	MOVL	(AX), AX		// errno
++	NEGL	AX			// caller expects negative errno value
++ok:
++	RET
++
++TEXT runtime·timerTimeout_trampoline(SB),NOSPLIT,$0
++	MOVQ	8(DI), CX		// arg 4 - timeout (ns)
++	MOVL	4(DI), SI		// arg 2 - flags
++	MOVL	0(DI), DI		// arg 1 - clock id
++	XORL	DX, DX			// arg 3 - notify (NULL)
++	XORL	R8, R8			// arg 5 - remaining time (NULL)
++	CALL	libc_TimerTimeout(SB)
++	CMPL	AX, $-1
++	JNE	ok
++	CALL	libc_errno(SB)
++	MOVL	(AX), AX		// errno
++	NEGL	AX			// caller expects negative errno value
++ok:
++	RET
++
+ // ---- Time ---------------------------------------------------------------------
+ 
+ TEXT runtime·setitimer_trampoline(SB),NOSPLIT,$0
+diff --git a/src/runtime/sys_qnx_arm64.s b/src/runtime/sys_qnx_arm64.s
+index 59860491a1..632f29cd08 100644
+--- a/src/runtime/sys_qnx_arm64.s
++++ b/src/runtime/sys_qnx_arm64.s
+@@ -347,6 +347,105 @@ noerr:
+ 	MOVW	R1, 16(R19)
+ 	RET
+ 
++// ---- Channels, pulses and I/O notification (network poller) -----------------
++// Each function returns -1 and sets errno on failure. The trampolines turn
++// that into a negative errno.
++
++TEXT runtime·ionotify_trampoline(SB),NOSPLIT,$0
++	MOVD	16(R0), R3		// arg 4 - event
++	MOVW	8(R0), R2		// arg 3 - flags
++	MOVW	4(R0), R1		// arg 2 - action
++	MOVW	0(R0), R0		// arg 1 - fd
++	CALL	libc_ionotify(SB)
++	CMPW	$-1, R0
++	BNE	ok
++	CALL	libc_errno(SB)
++	MOVW	(R0), R0		// errno
++	NEGW	R0, R0			// caller expects negative errno value
++ok:
++	RET
++
++TEXT runtime·channelCreate_trampoline(SB),NOSPLIT,$0
++	MOVW	0(R0), R0		// arg 1 - flags
++	CALL	libc_ChannelCreate(SB)
++	CMPW	$-1, R0
++	BNE	ok
++	CALL	libc_errno(SB)
++	MOVW	(R0), R0		// errno
++	NEGW	R0, R0			// caller expects negative errno value
++ok:
++	RET
++
++TEXT runtime·connectAttach_trampoline(SB),NOSPLIT,$0
++	MOVW	16(R0), R4		// arg 5 - flags
++	MOVW	12(R0), R3		// arg 4 - index
++	MOVW	8(R0), R2		// arg 3 - chid
++	MOVW	4(R0), R1		// arg 2 - pid
++	MOVW	0(R0), R0		// arg 1 - nd
++	CALL	libc_ConnectAttach(SB)
++	CMPW	$-1, R0
++	BNE	ok
++	CALL	libc_errno(SB)
++	MOVW	(R0), R0		// errno
++	NEGW	R0, R0			// caller expects negative errno value
++ok:
++	RET
++
++TEXT runtime·msgRegisterEvent_trampoline(SB),NOSPLIT,$0
++	MOVW	8(R0), R1		// arg 2 - coid
++	MOVD	0(R0), R0		// arg 1 - event
++	CALL	libc_MsgRegisterEvent(SB)
++	CMPW	$-1, R0
++	BNE	ok
++	CALL	libc_errno(SB)
++	MOVW	(R0), R0		// errno
++	NEGW	R0, R0			// caller expects negative errno value
++ok:
++	RET
++
++TEXT runtime·msgSendPulse_trampoline(SB),NOSPLIT,$0
++	MOVD	16(R0), R3		// arg 4 - value
++	MOVW	8(R0), R2		// arg 3 - code
++	MOVW	4(R0), R1		// arg 2 - priority
++	MOVW	0(R0), R0		// arg 1 - coid
++	CALL	libc_MsgSendPulse(SB)
++	CMPW	$-1, R0
++	BNE	ok
++	CALL	libc_errno(SB)
++	MOVW	(R0), R0		// errno
++	NEGW	R0, R0			// caller expects negative errno value
++ok:
++	RET
++
++TEXT runtime·msgReceivePulse_trampoline(SB),NOSPLIT,$0
++	MOVD	16(R0), R2		// arg 3 - bytes
++	MOVD	8(R0), R1		// arg 2 - pulse
++	MOVW	0(R0), R0		// arg 1 - chid
++	MOVD	$0, R3			// arg 4 - info (NULL)
++	CALL	libc_MsgReceivePulse(SB)
++	CMPW	$-1, R0
++	BNE	ok
++	CALL	libc_errno(SB)
++	MOVW	(R0), R0		// errno
++	NEGW	R0, R0			// caller expects negative errno value
++ok:
++	RET
++
++TEXT runtime·timerTimeout_trampoline(SB),NOSPLIT,$0
++	MOVD	8(R0), R3		// arg 4 - timeout (ns)
++	MOVW	4(R0), R1		// arg 2 - flags
++	MOVW	0(R0), R0		// arg 1 - clock id
++	MOVD	$0, R2			// arg 3 - notify (NULL)
++	MOVD	$0, R4			// arg 5 - remaining time (NULL)
++	CALL	libc_TimerTimeout(SB)
++	CMPW	$-1, R0
++	BNE	ok
++	CALL	libc_errno(SB)
++	MOVW	(R0), R0		// errno
++	NEGW	R0, R0			// caller expects negative errno value
++ok:
++	RET
++
+ // ---- Time -------------------------------------------------------------------
+ 
+ TEXT runtime·setitimer_trampoline(SB),NOSPLIT,$0

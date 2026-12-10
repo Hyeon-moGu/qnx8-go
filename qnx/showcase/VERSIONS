@@ -1,11 +1,8 @@
 # name repository-URL tag commit
-# Third-party programs of the M8 showcase, at their release tags.
-# scripts/m8-fetch.sh checks each out into $QNX8GO_WORK/showcase/<name>
-# and applies patches/showcase/<name>/*.patch; caddy and coredns are only
-# built (survey), not patched or run.
+# Third-party programs of the showcase, at their release tags.
+# scripts/showcase-fetch.sh checks each one out into
+# $QNX8GO_WORK/showcase/<name> and applies patches/showcase/<name>/*.patch.
 nats-server https://github.com/nats-io/nats-server v2.15.3 2a9066eb57ff4aa50d8e6a979bdfbd6a8b9db251
 mochi-mqtt https://github.com/mochi-mqtt/server v2.7.9 5b7f94bde4072edf6db62b69345f9454cae4936f
 grpc-go https://github.com/grpc/grpc-go v1.85.0 c9ab42cdb0a2b3e7b9d5510ebbc999638ee41eb7
 bbolt https://github.com/etcd-io/bbolt v1.5.0 e7a8b2dd498494a3766ba24dd94d3509e5588485
-caddy https://github.com/caddyserver/caddy v2.11.9 0d98caea58f794f88e709b1bef2880996a471bca
-coredns https://github.com/coredns/coredns v1.15.0 a6fde3fe339c6ec848447e11cc9796be8c97b4e0

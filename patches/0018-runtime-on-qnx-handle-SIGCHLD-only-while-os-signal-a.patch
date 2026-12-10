@@ -1,0 +1,390 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Mon, 7 Dec 2026 00:00:00 +0000
+Subject: [PATCH 18/22] runtime: on qnx, handle SIGCHLD only while os/signal
+ asks for it
+
+The runtime installed its handler for SIGCHLD in every program, as it
+does on the other Unix systems. QNX has no SA_RESTART, so each child
+that exits interrupted a blocking call of the thread that took the
+signal, in Go and in C code alike. Waiting for a child does not need the
+signal. With SIGCHLD at its default action no handler runs and nothing
+is interrupted.
+
+SIGCHLD gets _SigDefault in the qnx signal table, like SIGTSTP and
+SIGCONT. initsig leaves it alone, and sigenable installs the handler
+when os/signal.Notify asks for it. On qnx sigdisable removes that
+handler again after signal.Stop or signal.Reset and puts back the
+disposition that it replaced. A disposition that sigenable did not
+replace, such as one set by signal.Ignore or a handler of C code, is
+left alone.
+
+A SIGCHLD that the parent ignored stays ignored across exec. The system
+then discards the status of every child, and waiting for one fails with
+ECHILD. The handler used to replace such a disposition. osinit now sets
+the default action in that case.
+
+TestSIGCHLDDefault and TestSIGCHLDInheritedIgnore check the dispositions
+and that children are waited for in each state. TestRestartEINTR of
+package syscall asks for SIGCHLD, so that its children stay a source of
+signals.
+
+diff --git a/src/runtime/export_qnx_test.go b/src/runtime/export_qnx_test.go
+new file mode 100644
+index 0000000000..0c1f715c96
+--- /dev/null
++++ b/src/runtime/export_qnx_test.go
+@@ -0,0 +1,15 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package runtime
++
++import "internal/abi"
++
++// Getsig returns the handler installed for signal i. That is the address
++// of a function, or _SIG_DFL or _SIG_IGN, which are 0 and 1.
++func Getsig(i uint32) uintptr { return getsig(i) }
++
++// SigtrampPC is the handler address setsig installs for the runtime's
++// signal handler.
++var SigtrampPC = abi.FuncPCABI0(sigtramp)
+diff --git a/src/runtime/os_qnx.go b/src/runtime/os_qnx.go
+index ea5d692ee9..a813aaaa82 100644
+--- a/src/runtime/os_qnx.go
++++ b/src/runtime/os_qnx.go
+@@ -86,6 +86,16 @@ func osinit() {
+ 	numCPUStartup = getCPUCount()
+ 	physPageSize = getPageSize()
+ 	archCPUFeatures()
++
++	// A SIGCHLD that the parent ignored stays ignored across exec. The
++	// system then discards the status of every child, and waiting for
++	// one fails with ECHILD. SIGCHLD keeps its default action in a Go
++	// program (sigtable), so the default action replaces such a
++	// disposition here. A library leaves the dispositions of its host
++	// program alone.
++	if !isarchive && !islibrary && getsig(_SIGCHLD) == _SIG_IGN {
++		setsig(_SIGCHLD, _SIG_DFL)
++	}
+ }
+ 
+ // sysargs records the auxiliary vector, as the other ELF ports do. The
+diff --git a/src/runtime/sigchld_qnx_test.go b/src/runtime/sigchld_qnx_test.go
+new file mode 100644
+index 0000000000..a36cc011ae
+--- /dev/null
++++ b/src/runtime/sigchld_qnx_test.go
+@@ -0,0 +1,234 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package runtime_test
++
++import (
++	"errors"
++	"fmt"
++	"internal/testenv"
++	"os"
++	"os/exec"
++	"os/signal"
++	"runtime"
++	"strings"
++	"syscall"
++	"testing"
++	"time"
++)
++
++// The tests of SIGCHLD's disposition run in new processes of this test
++// binary, so that no other test has asked for SIGCHLD before. A process is
++// started with -test.run=^TestSIGCHLDDefault$ and with GO_SIGCHLD_TEST set
++// to what it is to do. TestSIGCHLDDefault then does that instead of its
++// test.
++const sigchldModeVar = "GO_SIGCHLD_TEST"
++
++func sigchldCommand(t *testing.T, mode string) *exec.Cmd {
++	cmd := testenv.Command(t, testenv.Executable(t), "-test.run=^TestSIGCHLDDefault$")
++	cmd.Env = append(os.Environ(), sigchldModeVar+"="+mode)
++	return cmd
++}
++
++// TestSIGCHLDDefault checks that on qnx the runtime leaves SIGCHLD at its
++// default action and installs its handler only while os/signal asks. It
++// checks the disposition in three states:
++//
++//   - In a new process the disposition is SIG_DFL.
++//   - After signal.Notify for SIGCHLD it is the runtime's handler, and the
++//     SIGCHLD of a child that exits is delivered to the channel.
++//   - After signal.Reset it is SIG_DFL again.
++//
++// A child is waited for in each of the three states. A disposition that
++// signal.Notify did not replace (signal.Ignore) is left alone by
++// signal.Reset and is back after signal.Notify and signal.Stop.
++func TestSIGCHLDDefault(t *testing.T) {
++	switch mode := os.Getenv(sigchldModeVar); mode {
++	case "":
++	case "default":
++		sigchldDefault()
++	case "exit7":
++		os.Exit(7)
++	case "ignorer":
++		sigchldIgnorer()
++	case "inherit":
++		sigchldInherit()
++	default:
++		fmt.Printf("FAIL: unknown %s %q\n", sigchldModeVar, mode)
++		os.Exit(1)
++	}
++	out, err := sigchldCommand(t, "default").CombinedOutput()
++	t.Logf("%s", out)
++	if err != nil {
++		t.Fatalf("child: %v", err)
++	}
++	if !strings.Contains(string(out), "\nOK\n") {
++		t.Fatal("child did not report OK")
++	}
++}
++
++// TestSIGCHLDInheritedIgnore checks that a program started with SIGCHLD
++// ignored can wait for its children. A process that ignores SIGCHLD
++// (signal.Ignore) starts this test binary. The test binary starts a child
++// that exits with status 7 and waits for it. A SIGCHLD that the parent
++// ignored stays ignored across exec. With SIGCHLD ignored, the system
++// discards the status of every child, and waiting fails with ECHILD. The
++// runtime sets the default action at start in that case (osinit).
++func TestSIGCHLDInheritedIgnore(t *testing.T) {
++	out, err := sigchldCommand(t, "ignorer").CombinedOutput()
++	t.Logf("%s", out)
++	if err != nil {
++		t.Fatalf("ignoring process: %v", err)
++	}
++	s := string(out)
++	if !strings.Contains(s, "ignorer: SIGCHLD disposition after signal.Ignore: SIG_IGN\n") {
++		t.Fatal("the ignoring process did not ignore SIGCHLD")
++	}
++	if strings.Contains(s, "FAIL") || !strings.Contains(s, "inherit: child exit status 7\n") {
++		t.Fatal("the process started with SIGCHLD ignored could not wait for its child")
++	}
++}
++
++func sigchldFail(format string, args ...any) {
++	fmt.Printf("FAIL: "+format+"\n", args...)
++	os.Exit(1)
++}
++
++func sigchldDisposition() (uintptr, string) {
++	h := runtime.Getsig(uint32(syscall.SIGCHLD))
++	switch h {
++	case 0:
++		return h, "SIG_DFL"
++	case 1:
++		return h, "SIG_IGN"
++	case runtime.SigtrampPC:
++		return h, "the runtime's handler"
++	}
++	return h, fmt.Sprintf("%#x", h)
++}
++
++// sigchldStart starts a child that exits with status 7.
++func sigchldStart() (*exec.Cmd, error) {
++	exe, err := os.Executable()
++	if err != nil {
++		return nil, err
++	}
++	cmd := exec.Command(exe, "-test.run=^TestSIGCHLDDefault$")
++	cmd.Env = append(os.Environ(), sigchldModeVar+"=exit7")
++	return cmd, cmd.Start()
++}
++
++// sigchldExit7 starts a child that exits with status 7 and waits for it.
++func sigchldExit7() error {
++	cmd, err := sigchldStart()
++	if err != nil {
++		return err
++	}
++	return sigchldWait7(cmd)
++}
++
++// sigchldWait7 waits for a child of sigchldStart and checks its status.
++func sigchldWait7(cmd *exec.Cmd) error {
++	err := cmd.Wait()
++	var ee *exec.ExitError
++	if errors.As(err, &ee) && ee.ExitCode() == 7 {
++		return nil
++	}
++	if err == nil {
++		return errors.New("exit status 0, want 7")
++	}
++	return err
++}
++
++func sigchldDefault() {
++	if _, d := sigchldDisposition(); d != "SIG_DFL" {
++		sigchldFail("SIGCHLD disposition at start: %s, want SIG_DFL", d)
++	}
++	fmt.Println("SIGCHLD disposition at start: SIG_DFL")
++	if err := sigchldExit7(); err != nil {
++		sigchldFail("child with SIG_DFL: %v", err)
++	}
++	fmt.Println("child with SIG_DFL: exit status 7")
++	c := make(chan os.Signal, 1)
++	signal.Notify(c, syscall.SIGCHLD)
++	if _, d := sigchldDisposition(); d != "the runtime's handler" {
++		sigchldFail("SIGCHLD disposition after signal.Notify: %s, want the runtime's handler", d)
++	}
++	fmt.Println("SIGCHLD disposition after signal.Notify: the runtime's handler")
++	// The child is waited for only after its SIGCHLD has arrived. A wait
++	// that takes the status of the child first discards a SIGCHLD that
++	// is still pending, as POSIX allows.
++	cmd, err := sigchldStart()
++	if err != nil {
++		sigchldFail("child after signal.Notify: %v", err)
++	}
++	select {
++	case s := <-c:
++		fmt.Printf("child after signal.Notify: %v delivered to the channel\n", s)
++	case <-time.After(10 * time.Second):
++		sigchldFail("no SIGCHLD delivered to the channel within 10 s of the child's start")
++	}
++	if err := sigchldWait7(cmd); err != nil {
++		sigchldFail("child after signal.Notify: %v", err)
++	}
++	fmt.Println("child after signal.Notify: exit status 7")
++	signal.Reset(syscall.SIGCHLD)
++	if _, d := sigchldDisposition(); d != "SIG_DFL" {
++		sigchldFail("SIGCHLD disposition after signal.Reset: %s, want SIG_DFL", d)
++	}
++	fmt.Println("SIGCHLD disposition after signal.Reset: SIG_DFL")
++	if err := sigchldExit7(); err != nil {
++		sigchldFail("child after signal.Reset: %v", err)
++	}
++	fmt.Println("child after signal.Reset: exit status 7")
++
++	// signal.Reset removes only a handler that signal.Notify installed.
++	// A disposition set otherwise stays.
++	signal.Ignore(syscall.SIGCHLD)
++	signal.Reset(syscall.SIGCHLD)
++	if _, d := sigchldDisposition(); d != "SIG_IGN" {
++		sigchldFail("SIGCHLD disposition after signal.Ignore and signal.Reset: %s, want SIG_IGN", d)
++	}
++	fmt.Println("SIGCHLD disposition after signal.Ignore and signal.Reset: SIG_IGN")
++	c2 := make(chan os.Signal, 1)
++	signal.Notify(c2, syscall.SIGCHLD)
++	signal.Stop(c2)
++	if _, d := sigchldDisposition(); d != "SIG_IGN" {
++		sigchldFail("SIGCHLD disposition after signal.Ignore, signal.Notify and signal.Stop: %s, want SIG_IGN", d)
++	}
++	fmt.Println("SIGCHLD disposition after signal.Ignore, signal.Notify and signal.Stop: SIG_IGN")
++	fmt.Println("OK")
++	os.Exit(0)
++}
++
++func sigchldIgnorer() {
++	signal.Ignore(syscall.SIGCHLD)
++	_, d := sigchldDisposition()
++	fmt.Printf("ignorer: SIGCHLD disposition after signal.Ignore: %s\n", d)
++	exe, err := os.Executable()
++	if err != nil {
++		sigchldFail("ignorer: %v", err)
++	}
++	cmd := exec.Command(exe, "-test.run=^TestSIGCHLDDefault$")
++	cmd.Env = append(os.Environ(), sigchldModeVar+"=inherit")
++	// This process ignores SIGCHLD, so its wait is expected to fail with
++	// ECHILD. The output of the child is what counts.
++	out, err := cmd.CombinedOutput()
++	os.Stdout.Write(out)
++	fmt.Printf("ignorer: wait for the child: %v (information)\n", err)
++	os.Exit(0)
++}
++
++func sigchldInherit() {
++	_, d := sigchldDisposition()
++	fmt.Printf("inherit: SIGCHLD disposition at start: %s\n", d)
++	if err := sigchldExit7(); err != nil {
++		sigchldFail("inherit: wait for the child: %v", err)
++	}
++	fmt.Println("inherit: child exit status 7")
++	if d != "SIG_DFL" {
++		sigchldFail("inherit: SIGCHLD disposition at start: %s, want SIG_DFL", d)
++	}
++	os.Exit(0)
++}
+diff --git a/src/runtime/signal_qnx.go b/src/runtime/signal_qnx.go
+index 1da445d354..7d0b7f72f2 100644
+--- a/src/runtime/signal_qnx.go
++++ b/src/runtime/signal_qnx.go
+@@ -12,6 +12,14 @@ package runtime
+ // never installs or queries a handler for them. sigaction on an undefined
+ // signal fails. Numbers 57-64 are reserved for the kernel and are not in
+ // the table.
++//
++// SIGCHLD has _SigDefault. The runtime installs its handler for it only
++// while os/signal asks (sigenable), and sigdisable puts back the
++// disposition that sigenable replaced. Waiting for a child does not need
++// the signal. QNX has no SA_RESTART. A handler run for every child that
++// exits would therefore interrupt a blocking call of the thread that
++// takes the signal, in Go and in C code alike. With the default action
++// there is no handler run and nothing is interrupted.
+ var sigtable = [...]sigTabT{
+ 	/*  0 */ {0, "SIGNONE: no trap"},
+ 	/*  1 */ {_SigNotify + _SigKill, "SIGHUP: terminal line hangup"},
+@@ -31,7 +39,7 @@ var sigtable = [...]sigTabT{
+ 	/* 15 */ {_SigNotify + _SigKill, "SIGTERM: termination"},
+ 	/* 16 */ {_SigNotify, "SIGUSR1: user-defined signal 1"},
+ 	/* 17 */ {_SigNotify, "SIGUSR2: user-defined signal 2"},
+-	/* 18 */ {_SigNotify + _SigUnblock + _SigIgn, "SIGCHLD: child status has changed"},
++	/* 18 */ {_SigNotify + _SigDefault + _SigUnblock + _SigIgn, "SIGCHLD: child status has changed"},
+ 	/* 19 */ {_SigNotify, "SIGPWR: power-fail restart"},
+ 	/* 20 */ {_SigNotify + _SigIgn, "SIGWINCH: window size change"},
+ 	/* 21 */ {_SigNotify + _SigIgn, "SIGURG: urgent condition on I/O channel"},
+diff --git a/src/runtime/signal_unix.go b/src/runtime/signal_unix.go
+index 02aed754a9..425631aaa2 100644
+--- a/src/runtime/signal_unix.go
++++ b/src/runtime/signal_unix.go
+@@ -235,6 +235,15 @@ func sigdisable(sig uint32) {
+ 			atomic.Store(&handlingSig[sig], 0)
+ 			setsig(sig, atomic.Loaduintptr(&fwdSig[sig]))
+ 		}
++
++		// On qnx initsig installs no handler for SIGCHLD either.
++		// SIGCHLD has _SigDefault in the qnx sigtable, whose comment
++		// gives the reason. So the handler that sigenable installed
++		// is removed here too. A disposition that sigenable did not
++		// replace is left alone.
++		if GOOS == "qnx" && sig == _SIGCHLD && atomic.Cas(&handlingSig[sig], 1, 0) {
++			setsig(sig, atomic.Loaduintptr(&fwdSig[sig]))
++		}
+ 	}
+ }
+ 
+diff --git a/src/syscall/eintr_qnx_test.go b/src/syscall/eintr_qnx_test.go
+index d57216bb6f..e179ce4311 100644
+--- a/src/syscall/eintr_qnx_test.go
++++ b/src/syscall/eintr_qnx_test.go
+@@ -31,8 +31,10 @@ import (
+ // and children start and exit (SIGCHLD). Meanwhile goroutines
+ // make file calls and socket calls, and none may fail with EINTR. The file
+ // calls are fstat, open, read and a flock that waits for another
+-// descriptor's lock. The test counts the signals with signal.Notify,
+-// and it also fails if no SIGUSR1 or no SIGCHLD arrived during the run.
++// descriptor's lock. The runtime leaves SIGCHLD at its default action,
++// which interrupts nothing. So the test asks for it with signal.Notify to
++// keep the children a source of signals. The test also fails if no
++// SIGUSR1 or no SIGCHLD arrived during the run.
+ func TestRestartEINTR(t *testing.T) {
+ 	if os.Getenv("GO_EINTR_SIGNAL_PARENT") == "1" {
+ 		eintrSignalParent()
+@@ -73,8 +75,9 @@ func TestRestartEINTR(t *testing.T) {
+ 	}
+ 
+ 	// SIGUSR1 must be caught before the helper sends it, and until the
+-	// helper has exited. A goroutine counts the signals that reach the
+-	// channel.
++	// helper has exited. SIGCHLD is caught so that the runtime's handler
++	// runs for each child that exits. A goroutine counts the signals that
++	// reach the channel.
+ 	sigc := make(chan os.Signal, 1)
+ 	signal.Notify(sigc, syscall.SIGUSR1, syscall.SIGCHLD)
+ 	var nUSR1, nCHLD atomic.Int64

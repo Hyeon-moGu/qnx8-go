@@ -3,10 +3,11 @@
  * Use of this source code is governed by a BSD-style
  * license that can be found in the LICENSE file.
  *
- * A C server for the protocol of qnx/neutrino/examples/msgserver (see
- * client.c), so that the Go client side (neutrino.Open and
- * Connection.Send, TestCServer, events) is also tested against C. It
- * attaches NAME with name_attach and exits after a quit request.
+ * A C server for the protocol of qnx/neutrino/examples/msgserver, which
+ * client.c describes. TestCServer and the event tests run the Go client
+ * side against it, so that neutrino.Open and Connection.Send are also
+ * tested against C. It attaches NAME with name_attach and exits after a
+ * quit request.
  *
  * Usage: server [NAME]   (default c-msg-demo)
  */
@@ -21,8 +22,8 @@
 
 enum { MSG_UPPER = 0x201, MSG_STATS = 0x202, MSG_QUIT = 0x203, MSG_SUBSCRIBE = 0x204, MSG_NOTIFY = 0x205 };
 
-/* A subscription: the event a client sent with MSG_SUBSCRIBE and the
- * rcvid of that message, kept until the client disconnects. */
+/* A subscription is the event a client sent with MSG_SUBSCRIBE and the
+ * rcvid of that message. It is kept until the client disconnects. */
 static struct sub {
 	rcvid_t rcvid;
 	int scoid;
@@ -62,8 +63,8 @@ int main(int argc, char **argv) {
 		if (r == 0) {
 			if (m.pulse.code == _PULSE_CODE_DISCONNECT) {
 				/* forget the client's rcvids before the scoid can be
-				 * reused: a rcvid outlives its connection (facts.c,
-				 * "events") */
+				 * reused, because a rcvid outlives its connection
+				 * (facts.c, "events") */
 				for (int i = nsubs - 1; i >= 0; i--)
 					if (subs[i].scoid == m.pulse.scoid)
 						drop(i);

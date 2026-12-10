@@ -1,66 +1,51 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Tue, 1 Dec 2026 12:06:00 +0000
-Subject: [PATCH 06/14] os, internal/poll, internal/syscall/unix: support qnx
+Subject: [PATCH 06/22] os, internal/poll, internal/syscall/unix: support qnx
 
-  - internal/syscall/unix: the *at functions through libc (at_qnx.go,
-    trampolines in asm_qnx.s); AT_* and UTIME_OMIT values from the QNX
-    SDP 8.0 headers.
-  - internal/syscall/unix: posix_openpt, grantpt, unlockpt and
-    ptsname_r (pty_qnx.go), as on darwin, through libc trampolines.
-    QNX's libc.so.6 has all four (nm -D on the SDP 8.0 library;
-    prototypes in <stdlib.h>, ptsname_r as a QNX extension). The
-    qnx8-go reproducer qnx/tests/facts/pty.c shows on the target that
-    posix_openpt gives a master whose slave is /dev/ttypN, that every
-    one of these functions, ptsname_r included, reports failure as -1
-    with errno (EOVERFLOW for a short buffer, ENOTTY for a pipe), which
-    is what the wrappers expect, and that a line written to the master
-    is read from the blocking slave.
-  - internal/poll: writev via libc, accept4/SOCK_CLOEXEC, fsync, and
-    libc directory streams (fd_opendir_qnx.go).
-  - os: stat (with S_IFNAM as ModeIrregular), hostname via gethostname,
-    Executable via /proc/self/exefile (verified on a QNX 8.0 target),
-    pipe2, fstatat.
+  - internal/syscall/unix: the *at functions through libc (at_qnx.go),
+    with AT_* and UTIME_OMIT from the QNX SDP 8.0 headers. posix_openpt,
+    grantpt, unlockpt and ptsname_r through libc (pty_qnx.go), like
+    darwin. All four report failure as -1 with errno
+    (qnx/tests/facts/pty.c of qnx8-go). These functions repeat their
+    libc calls while they fail with EINTR, as package syscall does.
 
-Directories. QNX union directories (/, /proc, ...) are merged by libc's
-readdir; reading the descriptor itself (_readx(_IO_XTYPE_READDIR))
-returns only one resource manager's entries, so os.ReadDir("/") would
-lack boot, data, dev and system. As on darwin, package os keeps a libc
-DIR stream per open directory (fdopendir on a dup of the descriptor,
-_readdir_r). QNX's struct dirent has no d_type, so entry types come
-from lstat.
+  - internal/poll: writev through libc, accept4 with SOCK_CLOEXEC,
+    fsync, and libc directory streams (fd_opendir_qnx.go).
 
-Regular files and the poller. On qnx a regular file opened with os.Open
-would be put into the network poller: its server accepts ionotify, but
-reports the file ready for reading and writing at once and never sends
-a notification (qnx8-go reproducer qnx/tests/facts/ionotify.c, step 1,
-"regular file"). This is what kqueue does on FreeBSD, where package os
-therefore keeps regular files and directories out of the poller. With
-the file in the poller, SetDeadline and friends returned nil although a
-read or write on the file cannot be interrupted, where os documents
-ErrNoDeadline for ordinary files; found by TestNonpollableDeadline,
-which got nil three times on QNX 8.0 x86_64. The same check applies on
-qnx: regular files and directories opened by OpenFile are not
-registered with the poller (directories are refused by their server
-anyway), are not switched to non-blocking mode, and SetDeadline returns
-ErrNoDeadline for them.
+  - os: stat with S_IFNAM as ModeIrregular, the host name from
+    gethostname, pipe2, fstatat, and Executable from _cmdname of libc.
+    /proc/self/exefile holds the same path and is read only if _cmdname
+    gives nothing, because a system can close /proc to users other than
+    root (qnx/tests/facts/exefile.c of qnx8-go).
 
-Reading one directory from several goroutines. The directory stream and
-its entry buffer belong to the File; dirInfo has a mutex, as in
-dir_unix.go, held while entries are read and while the stream is
-closed. TestReaddirConcurrent (eight goroutines reading one File, every
-entry expected once) failed 11 of 20 runs on QNX 8.0 x86_64 without it.
+Directories
 
-os.Root. A QNX directory descriptor is resolved by its path on each
-use: after the directory is replaced by a symbolic link, openat through
-the descriptor opens a file in the link's target and fstat reports the
-target (qnx8-go reproducer qnx/tests/facts/rootswap.c). Root's
-documentation names qnx with js for the time-of-check-time-of-use
-limitation, and with plan9 and js for directories not tracked across
-renames.
+Union directories such as / and /proc are merged by libc's readdir.
+Reading the descriptor itself returns the entries of one resource
+manager only. Like darwin, package os keeps a libc DIR stream per open
+directory, made with fdopendir on a dup of the descriptor and read with
+_readdir_r. struct dirent has no d_type on QNX, so entry types come from
+lstat. The stream and its entry buffer belong to the File, and dirInfo
+has a mutex, as in dir_unix.go, so that several goroutines can read one
+directory.
 
-The *at and pty functions of internal/syscall/unix repeat their libc
-calls while they fail with EINTR, as package syscall does.
+Regular files and the poller
+
+The server of a regular file accepts ionotify, reports the file ready
+immediately and never sends a notification (qnx/tests/facts/ionotify.c,
+step 1). kqueue does the same on FreeBSD, where package os keeps regular
+files and directories out of the poller. The same check applies on qnx.
+Regular files and directories opened by OpenFile are not registered with
+the poller and are not switched to non-blocking mode, and SetDeadline
+returns ErrNoDeadline for them.
+
+os.Root
+
+A QNX directory descriptor is resolved by its path on each use
+(qnx/tests/facts/rootswap.c). The documentation of Root names qnx with
+js for the time-of-check-time-of-use limitation, and with plan9 and js
+for directories that are not tracked across renames.
 
 diff --git a/src/internal/poll/fd_fsync_posix.go b/src/internal/poll/fd_fsync_posix.go
 index 469ca75b62..faf21bf8d4 100644
@@ -77,7 +62,7 @@ index 469ca75b62..faf21bf8d4 100644
  
 diff --git a/src/internal/poll/fd_opendir_qnx.go b/src/internal/poll/fd_opendir_qnx.go
 new file mode 100644
-index 0000000000..c23802d024
+index 0000000000..263133a599
 --- /dev/null
 +++ b/src/internal/poll/fd_opendir_qnx.go
 @@ -0,0 +1,41 @@
@@ -85,7 +70,7 @@ index 0000000000..c23802d024
 +// Use of this source code is governed by a BSD-style
 +// license that can be found in the LICENSE file.
 +
-+// Directory streams through libc, as on darwin (see os/dir_qnx.go).
++// Directory streams through libc, like darwin (see os/dir_qnx.go).
 +
 +package poll
 +
@@ -176,10 +161,10 @@ index 466ee3139c..90786bd99b 100644
  
 diff --git a/src/internal/syscall/unix/asm_qnx.s b/src/internal/syscall/unix/asm_qnx.s
 new file mode 100644
-index 0000000000..ed194b92be
+index 0000000000..583c4044e3
 --- /dev/null
 +++ b/src/internal/syscall/unix/asm_qnx.s
-@@ -0,0 +1,35 @@
+@@ -0,0 +1,38 @@
 +// Copyright 2026 The Go Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style
 +// license that can be found in the LICENSE file.
@@ -187,9 +172,10 @@ index 0000000000..ed194b92be
 +#include "textflag.h"
 +
 +// Trampolines to libc functions used by this package on QNX (at_qnx.go,
-+// pty_qnx.go).
-+// Called through syscall.syscall6, which passes the C arguments in
-+// registers; each trampoline just jumps to the dynamically imported symbol.
++// pty_qnx.go, cmdname_qnx.go).
++// They are called through syscall.syscall6, which passes the C arguments
++// in registers. Each trampoline just jumps to the dynamically imported
++// symbol.
 +
 +TEXT ·libc_faccessat_trampoline(SB),NOSPLIT,$0-0
 +	JMP	libc_faccessat(SB)
@@ -215,9 +201,11 @@ index 0000000000..ed194b92be
 +	JMP	libc_ptsname_r(SB)
 +TEXT ·libc_posix_openpt_trampoline(SB),NOSPLIT,$0-0
 +	JMP	libc_posix_openpt(SB)
++TEXT ·libc__cmdname_trampoline(SB),NOSPLIT,$0-0
++	JMP	libc__cmdname(SB)
 diff --git a/src/internal/syscall/unix/at_qnx.go b/src/internal/syscall/unix/at_qnx.go
 new file mode 100644
-index 0000000000..cc41786252
+index 0000000000..43b57b3fbf
 --- /dev/null
 +++ b/src/internal/syscall/unix/at_qnx.go
 @@ -0,0 +1,221 @@
@@ -228,7 +216,7 @@ index 0000000000..cc41786252
 +// The *at family of file functions on QNX OS 8.0, called through libc
 +// (trampolines in asm_qnx.s), following at_openbsd.go. All of them exist
 +// in the SDP 8.0 libc.so.6 (nm -D). Each restarts its call while it fails
-+// with EINTR, as the generated wrappers in package syscall do: QNX has no
++// with EINTR, as the generated wrappers in package syscall do. QNX has no
 +// SA_RESTART, and these calls are messages to the file system.
 +
 +package unix
@@ -246,7 +234,7 @@ index 0000000000..cc41786252
 +	AT_REMOVEDIR        = 0x8
 +	AT_SYMLINK_NOFOLLOW = 0x2
 +
-+	UTIME_OMIT = 0x40000002 // not -1 as on some other systems
++	UTIME_OMIT = 0x40000002 // not -1, unlike on some other systems
 +)
 +
 +//go:linkname syscall_syscall6 syscall.syscall6
@@ -442,24 +430,61 @@ index 0000000000..cc41786252
 +	}
 +	return nil
 +}
-diff --git a/src/internal/syscall/unix/pty_qnx.go b/src/internal/syscall/unix/pty_qnx.go
+diff --git a/src/internal/syscall/unix/cmdname_qnx.go b/src/internal/syscall/unix/cmdname_qnx.go
 new file mode 100644
-index 0000000000..301a5f7e5f
+index 0000000000..fe9ff0d007
 --- /dev/null
-+++ b/src/internal/syscall/unix/pty_qnx.go
-@@ -0,0 +1,91 @@
++++ b/src/internal/syscall/unix/cmdname_qnx.go
+@@ -0,0 +1,32 @@
 +// Copyright 2026 The Go Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style
 +// license that can be found in the LICENSE file.
 +
-+// The pseudo-terminal functions of QNX OS 8.0, called through libc as on
-+// darwin (pty_darwin.go). All four are in the SDP 8.0 libc.so.6 (nm -D)
-+// and declared in <stdlib.h>, ptsname_r as a QNX extension. Each returns
-+// -1 and sets errno on failure, ptsname_r included (observed on QNX 8.0
-+// with the qnx8-go reproducer qnx/tests/facts/pty.c, step 4). Each is a
-+// message to the pty server and, like the functions in at_qnx.go and the
-+// generated wrappers in package syscall, restarts on EINTR (QNX has no
-+// SA_RESTART).
++package unix
++
++import (
++	"internal/abi"
++	"unsafe"
++)
++
++//go:cgo_import_dynamic libc__cmdname _cmdname "libc.so.6"
++func libc__cmdname_trampoline()
++
++// Cmdname returns the path that the process was started from, as _cmdname
++// of libc gives it (<sys/process.h>). libc has the path from the start of
++// the process, so the call does not read /proc. Cmdname returns "" when
++// _cmdname fails.
++func Cmdname() string {
++	// _cmdname writes at most PATH_MAX bytes and a NUL. PATH_MAX is 1024.
++	buf := make([]byte, 1024+1)
++	r, _, _ := syscall_syscall6(abi.FuncPCABI0(libc__cmdname_trampoline), uintptr(unsafe.Pointer(&buf[0])), 0, 0, 0, 0, 0)
++	if r == 0 {
++		return ""
++	}
++	for i, c := range buf {
++		if c == 0 {
++			return string(buf[:i])
++		}
++	}
++	return ""
++}
+diff --git a/src/internal/syscall/unix/pty_qnx.go b/src/internal/syscall/unix/pty_qnx.go
+new file mode 100644
+index 0000000000..25a02e40dd
+--- /dev/null
++++ b/src/internal/syscall/unix/pty_qnx.go
+@@ -0,0 +1,90 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++// The pseudo-terminal functions of QNX OS 8.0, called through libc as
++// darwin does (pty_darwin.go). All four are in the SDP 8.0 libc.so.6
++// (nm -D) and declared in <stdlib.h>, ptsname_r as a QNX extension. Each
++// returns -1 and sets errno on failure, ptsname_r included
++// (qnx/tests/facts/pty.c, step 4). Each is a message to the pty server.
++// Like the functions in at_qnx.go and the generated wrappers in package
++// syscall, each restarts on EINTR, because QNX has no SA_RESTART.
 +
 +package unix
 +
@@ -554,10 +579,10 @@ index bac614df97..e9cf132d97 100644
  
 diff --git a/src/os/dir_qnx.go b/src/os/dir_qnx.go
 new file mode 100644
-index 0000000000..33a65002f9
+index 0000000000..dcb6cee2a6
 --- /dev/null
 +++ b/src/os/dir_qnx.go
-@@ -0,0 +1,144 @@
+@@ -0,0 +1,145 @@
 +// Copyright 2026 The Go Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style
 +// license that can be found in the LICENSE file.
@@ -574,15 +599,15 @@ index 0000000000..33a65002f9
 +
 +// Directory reading on QNX OS 8.0.
 +//
-+// A QNX directory can be the union of several resource managers' entries
-+// ("/" holds entries from the IFS, the QNX6 file systems and procnto). Only
-+// libc's directory streams merge them: reading the descriptor itself
-+// (_readx) returns a single manager's entries, so os.ReadDir("/") would
-+// miss boot, data, dev and system. As on darwin, read directories with
-+// libc on a dup of the descriptor.
++// A QNX directory can be the union of several resource managers' entries.
++// For example, "/" holds entries from the IFS, the QNX6 file systems and
++// procnto. Only libc's directory streams merge them. Reading the
++// descriptor itself with _readx returns a single manager's entries, so
++// os.ReadDir("/") would miss boot, data, dev and system. So, like darwin,
++// package os reads directories with libc on a dup of the descriptor.
 +// QNX's struct dirent has no d_type, so entry types come from lstat.
 +// The stream and its entry buffer are shared by the goroutines reading one
-+// File: as in dir_unix.go, reading holds mu. Closing takes it too, so that
++// File. As in dir_unix.go, reading holds mu. Closing takes it too, so that
 +// a Close or Seek does not free the stream under a concurrent read.
 +
 +// Auxiliary information if the File describes a directory
@@ -602,8 +627,9 @@ index 0000000000..33a65002f9
 +	d.dir = 0
 +}
 +
-+// direntBufSize holds a struct dirent (20-byte header) with a name of
-+// NAME_MAX (511) bytes and its terminating NUL, rounded up.
++// direntBufSize holds a struct dirent with a name of NAME_MAX bytes and
++// its terminating NUL, rounded up. The header of a struct dirent is 20
++// bytes, and NAME_MAX is 511.
 +const direntBufSize = 1024
 +
 +func (f *File) readdir(n int, mode readdirMode) (names []string, dirents []DirEntry, infos []FileInfo, err error) {
@@ -628,7 +654,7 @@ index 0000000000..33a65002f9
 +			break
 +		}
 +		// A concurrent Close or Seek removed this stream from f and
-+		// closed it: start again.
++		// closed it, so start again.
 +		d.mu.Unlock()
 +	}
 +	defer d.mu.Unlock()
@@ -717,36 +743,102 @@ index aace57bd39..f86a027b40 100644
  
 diff --git a/src/os/executable_qnx.go b/src/os/executable_qnx.go
 new file mode 100644
-index 0000000000..fa4aa95f55
+index 0000000000..216b1c68fb
 --- /dev/null
 +++ b/src/os/executable_qnx.go
-@@ -0,0 +1,24 @@
+@@ -0,0 +1,36 @@
 +// Copyright 2026 The Go Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style
 +// license that can be found in the LICENSE file.
 +
 +package os
 +
-+// On QNX, /proc/<pid>/exefile holds the path the process was started from
-+// (verified on a QNX 8.0 target: "cat /proc/self/exefile" prints
-+// /proc/boot/cat). It is a regular file, not a symbolic link as
-+// /proc/self/exe is on Linux.
++import (
++	"internal/filepathlite"
++	"internal/syscall/unix"
++)
++
++// executable returns the path that the process was started from. libc
++// has it from the start of the process, and _cmdname returns it. The file
++// /proc/<pid>/exefile holds the same path. It is a regular file, not a
++// symbolic link like /proc/self/exe on Linux, and a system can close
++// /proc to users other than root (qnx/tests/facts/exefile.c). The file is
++// read only when _cmdname gives nothing.
 +func executable() (string, error) {
-+	b, err := ReadFile("/proc/self/exefile")
-+	if err != nil {
-+		return "", err
++	path := unix.Cmdname()
++	if path == "" {
++		b, err := ReadFile("/proc/self/exefile")
++		if err != nil {
++			return "", err
++		}
++		// Be tolerant of a trailing NUL or newline.
++		for len(b) > 0 && (b[len(b)-1] == 0 || b[len(b)-1] == '\n') {
++			b = b[:len(b)-1]
++		}
++		path = string(b)
 +	}
-+	// Be tolerant of a trailing NUL or newline.
-+	for len(b) > 0 && (b[len(b)-1] == 0 || b[len(b)-1] == '\n') {
-+		b = b[:len(b)-1]
-+	}
-+	if len(b) == 0 {
++	if path == "" {
 +		return "", ErrNotExist
 +	}
-+	return string(b), nil
++	// The path can hold "." elements, as in /dir/./prog.
++	return filepathlite.Clean(path), nil
++}
+diff --git a/src/os/executable_qnx_test.go b/src/os/executable_qnx_test.go
+new file mode 100644
+index 0000000000..5c89fb2bea
+--- /dev/null
++++ b/src/os/executable_qnx_test.go
+@@ -0,0 +1,48 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package os_test
++
++import (
++	"internal/testenv"
++	"os"
++	"os/exec"
++	"strings"
++	"syscall"
++	"testing"
++)
++
++// TestExecutableOtherUser checks that Executable works for a user other
++// than root. A system can close /proc to such users, and Executable must
++// not depend on it. The test starts itself as another user, which needs
++// root.
++func TestExecutableOtherUser(t *testing.T) {
++	if os.Getenv("GO_EXECUTABLE_OTHER_USER") == "1" {
++		exe, err := os.Executable()
++		if err != nil {
++			os.Stderr.WriteString("Executable: " + err.Error() + "\n")
++			os.Exit(1)
++		}
++		os.Stdout.WriteString(exe + "\n")
++		os.Exit(0)
++	}
++	testenv.MustHaveExec(t)
++	if os.Getuid() != 0 {
++		t.Skip("the test starts itself as another user, which needs root")
++	}
++	want, err := os.Executable()
++	if err != nil {
++		t.Fatal(err)
++	}
++	cmd := exec.Command(want, "-test.run=^TestExecutableOtherUser$")
++	cmd.Env = append(os.Environ(), "GO_EXECUTABLE_OTHER_USER=1")
++	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 1000, Gid: 1000}}
++	out, err := cmd.CombinedOutput()
++	if err != nil {
++		t.Fatalf("as uid 1000: %v\n%s", err, out)
++	}
++	if got := strings.TrimSpace(string(out)); got != want {
++		t.Errorf("Executable as uid 1000 = %q, want %q", got, want)
++	}
 +}
 diff --git a/src/os/file_unix.go b/src/os/file_unix.go
-index 6f9cab788b..6f33d6aabc 100644
+index 6f9cab788b..e8b39df0df 100644
 --- a/src/os/file_unix.go
 +++ b/src/os/file_unix.go
 @@ -159,12 +159,16 @@ func newFile(fd int, name string, kind newFileKind, nonBlocking bool) *File {
@@ -754,8 +846,8 @@ index 6f9cab788b..6f33d6aabc 100644
  	// netpoller. Check out #19093, #24164, and #66239 for more contexts.
  	//
 +	// QNX's I/O notification (ionotify) reports a regular file as ready
-+	// for reading and writing at once and never sends a notification,
-+	// as kqueue does on FreeBSD, so the same check applies on QNX.
++	// for reading and writing immediately and never sends a notification.
++	// This matches kqueue on FreeBSD, so the same check applies on QNX.
 +	//
  	// If the fd was passed to us via any path other than OpenFile,
  	// we assume those callers know what they were doing, so we won't
@@ -912,7 +1004,7 @@ index 80e655e4fb..d5fadb3de9 100644
  	root *root
 diff --git a/src/os/stat_qnx.go b/src/os/stat_qnx.go
 new file mode 100644
-index 0000000000..d61f6d5498
+index 0000000000..d432fb9a61
 --- /dev/null
 +++ b/src/os/stat_qnx.go
 @@ -0,0 +1,52 @@
@@ -949,8 +1041,8 @@ index 0000000000..d61f6d5498
 +	case syscall.S_IFSOCK:
 +		fs.mode |= ModeSocket
 +	case syscall.S_IFNAM:
-+		// QNX "special named file" (for example a message queue or a
-+		// shared memory object served by a resource manager).
++		// A QNX "special named file", for example a message queue or a
++		// shared memory object served by a resource manager.
 +		fs.mode |= ModeIrregular
 +	}
 +	if fs.sys.Mode&syscall.S_ISGID != 0 {

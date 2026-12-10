@@ -6,3 +6,16 @@ qnx800/
 
 # Logs of ad-hoc test runs (scripts/qnx-test.sh without -out).
 /evidence/*/tests/
+
+# Build output and core files: test binaries, objects and libraries, core
+# files from the target's dumper, and what the tutorial's steps build in
+# qnx/tutorial.
+*.test
+*.o
+*.a
+*.so
+*.so.[0-9]*
+*.core
+/qnx/tutorial/bin/
+/qnx/tutorial/vendor/
+/qnx/tutorial/hubsrc.tar

@@ -1,27 +1,30 @@
 #!/usr/bin/env bash
-# Copy the qnx support of golang.org/x/sys (the checkout
-# $QNX8GO_WORK/x-sys, branch qnx: the pinned version plus patches/x-sys)
-# into the vendor trees of the Go checkout ($QNX8GO_WORK/go), then verify.
-# The go command and the tools import the vendored copy, so the Go series
-# carries it as its own patch; this script keeps that copy equal to the
-# x/sys series.
-#
-# Copied: every file that "git diff --name-only <pinned>..qnx" lists, if it
-# is in a package directory that the vendor tree contains and either the
-# vendor tree already has the file or it is a new non-test .go or .s file
-# without a "//go:build ignore" line (go mod vendor leaves those out).
-#
-# Verified afterwards, for every package directory touched: every file in
-# the vendor directory is byte-identical to the checkout's file, and every
-# file of the checkout's package that go mod vendor would copy (not
-# _test.go, not build-ignored .go, not a directory) is in the vendor tree.
-# The other vendored x/sys packages must equal the checkout too.
-#
-# The x/sys checkout must be at the tip of branch qnx and clean
-# (scripts/xsys-apply.sh). Nothing is committed in the Go checkout.
-#
-# Usage: scripts/xsys-vendor.sh [--check]   (--check: verify only)
+# Copy the qnx support of golang.org/x/sys into the vendor trees of the Go
+# checkout ($QNX8GO_WORK/go), then verify.
+# Usage: scripts/xsys-vendor.sh [--check]
+#   --check  verify only
 # Environment: QNX8GO_WORK (see lib.sh)
+#
+# The source is the x/sys checkout $QNX8GO_WORK/x-sys, branch qnx, which is
+# the pinned version with patches/x-sys applied. The go command and the
+# tools import the vendored copy, so the Go series carries it in a separate
+# patch. This script keeps that copy equal to the x/sys series.
+#
+# A file is copied if "git diff --name-only <pinned>..qnx" lists it and it
+# is in a package directory that the vendor tree contains. In addition,
+# either the vendor tree already has the file, or the file is a new
+# non-test .go or .s file without a "//go:build ignore" line. go mod vendor
+# leaves the others out.
+#
+# The verification runs for every package directory touched. Every file in
+# the vendor directory must be byte-identical to the file in the checkout.
+# Every file of the package in the checkout that go mod vendor would copy
+# must be in the vendor tree. That excludes _test.go files, build-ignored
+# .go files and directories. The other vendored x/sys packages must equal
+# the checkout too.
+#
+# The x/sys checkout must be clean and at the tip of branch qnx
+# (scripts/xsys-apply.sh). Nothing is committed in the Go checkout.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 xsys=$QNX8GO_WORK/x-sys
@@ -89,11 +92,11 @@ for vp in $pkgs; do
 			fail=1
 		fi
 	done
-	echo "# $v/$pkg: $n vendored files, all identical to x-sys qnx; $m files go mod vendor would copy"
+	echo "# $v/$pkg: $n vendored files, all identical to x-sys qnx, and $m files that go mod vendor would copy"
 done
 # Packages of x/sys in the vendor trees that the qnx series does not touch
-# must still equal the checkout (they equal the pinned version, which the series
-# leaves unchanged there).
+# must still equal the checkout. They equal the pinned version, which the
+# series leaves unchanged there.
 for v in $vendors; do
 	for d in "$go/$v"/*/; do
 		pkg=$(basename "$d")

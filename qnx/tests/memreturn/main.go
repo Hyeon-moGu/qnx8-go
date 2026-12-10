@@ -5,9 +5,11 @@
 //
 // The program allocates and touches a block, drops it, asks the runtime to
 // return free memory (debug.FreeOSMemory), and allocates again. After each
-// step it prints the system's free memory (st_size of /proc, the number
-// "pidin info" calls FreeMem) and the runtime's own view (HeapSys,
-// HeapReleased). Usage: memreturn [megabytes]
+// step it prints the system's free memory and the runtime's view
+// (HeapSys, HeapReleased). The free memory is st_size of /proc, the
+// number that "pidin info" calls FreeMem.
+//
+// Usage: memreturn [megabytes]
 package main
 
 import (

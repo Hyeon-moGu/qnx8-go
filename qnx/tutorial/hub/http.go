@@ -16,12 +16,12 @@ import (
 
 // NewHandler returns the HTTP interface of the hub:
 //
-//	GET /sensors          all readings, a JSON array
-//	GET /sensors/NAME     one reading, a JSON object; 404 if there is none
-//	PUT /sensors/NAME     body {"value": 21.5}: sets the value, returns the reading
+//	GET /sensors          all readings as a JSON array
+//	GET /sensors/NAME     one reading as a JSON object, or 404 if there is none
+//	PUT /sensors/NAME     body {"value": 21.5} sets the value and returns the reading
 //
 // It returns a *http.ServeMux, a request router, so that a program can
-// add more routes to it (step 5 adds /debug/).
+// add more routes to it. Step 5 adds /debug/.
 func NewHandler(s Sensors) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /sensors", func(w http.ResponseWriter, r *http.Request) {
@@ -60,7 +60,7 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.WriteHeader(status)
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
-	// An error here means that the client has gone away; there is
+	// An error here means that the client has gone away, so there is
 	// nobody left to tell.
 	_ = enc.Encode(v)
 }
@@ -69,18 +69,18 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
 }
 
-// ServeHTTP serves h on the TCP address addr (for example ":8380") until
-// ctx is cancelled, then shuts the server down gracefully: it stops
-// accepting connections, lets the requests in progress finish (for up to
-// five seconds) and returns. net/http serves every connection in a
-// goroutine of its own, so slow clients do not hold up the others.
+// ServeHTTP serves h on the TCP address addr, for example ":8380", until
+// ctx is cancelled. Then it shuts the server down gracefully. It stops
+// accepting connections, lets the requests in progress finish for up to
+// five seconds and returns. net/http serves every connection in a
+// separate goroutine, so slow clients do not hold up the others.
 func ServeHTTP(ctx context.Context, addr string, h http.Handler) error {
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return err
 	}
 	srv := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second}
-	// A channel passes values between goroutines; this one carries the
+	// A channel passes values between goroutines. This one carries the
 	// result of Serve. Its buffer of one lets the goroutine finish even
 	// if nobody receives.
 	served := make(chan error, 1)

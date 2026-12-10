@@ -1,4 +1,5 @@
-// M2 smoke test: the smallest Go program, using only the runtime.
+// This program is a smoke test of scripts/hello-go-check.sh. It is the
+// smallest Go program and uses only the runtime.
 package main
 
 func main() {

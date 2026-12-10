@@ -1,10 +1,14 @@
 // Command errno checks the two-result form of a cgo call on QNX,
-// n, err := C.f(), which returns the C errno of the calling thread: libc
-// calls that fail, a C function that sets errno itself, a call that
-// succeeds after one that failed, errno values from Go's syscall package
-// against the C headers, and goroutines that fail with different errno
-// values at the same time. It prints one line per check and exits with
-// status 1 if any check failed.
+// n, err := C.f(), which returns the C errno of the calling thread. The
+// checks cover:
+//   - libc calls that fail
+//   - a C function that sets errno itself
+//   - a call that succeeds after one that failed
+//   - errno values from Go's syscall package against the C headers
+//   - goroutines that fail with different errno values at the same time
+//
+// It prints one line per check and exits with status 1 if any check
+// failed.
 package main
 
 /*
@@ -12,7 +16,7 @@ package main
 #include <fcntl.h>
 #include <unistd.h>
 
-static int open_missing(void) { return open("/nonexistent-m6/x", O_RDONLY); }
+static int open_missing(void) { return open("/nonexistent-qnx8go/x", O_RDONLY); }
 
 static int fail_with(int e) {
 	errno = e;
@@ -97,8 +101,8 @@ func main() {
 	}
 	check("Go's errno values are the C headers' and come back from C", ok, "%s", detail)
 
-	// errno is per thread: goroutines, each in C calls on its own thread,
-	// fail with different values at the same time.
+	// errno is per thread. Goroutines, each in C calls on a separate
+	// thread, fail with different values at the same time.
 	const workers, calls = 16, 2000
 	values := []C.int{C.ENOENT, C.EBADF, C.EINVAL, C.EACCES, C.ETIMEDOUT, C.ENOSYS, C.EEXIST, C.ENOMEM}
 	bad := make([]int, workers)

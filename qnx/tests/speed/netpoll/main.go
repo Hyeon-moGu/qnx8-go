@@ -1,18 +1,19 @@
 // netpoll measures how the network poller's cost per wake-up grows with
-// the number of descriptors it watches, and how soon it notices I/O when
-// every P is busy:
+// the number of descriptors it watches. It also measures how soon the
+// poller notices I/O when every P is busy.
 //
 //   - pingpong: one TCP connection on 127.0.0.1 exchanges 1-byte messages
-//     for 2 s, each side blocking in Read, while N other connections are
-//     open with a goroutine blocked in Read on both ends (N = 0, 10, 100,
-//     900); prints round trips per second for each N;
+//     for 2 s, each side blocking in Read. Meanwhile N other connections
+//     are open with a goroutine blocked in Read on both ends, for N = 0,
+//     10, 100 and 900. The program prints round trips per second for each
+//     N.
 //   - busy: GOMAXPROCS goroutines spin while one goroutine waits in Read
-//     on a pipe, and another writes one byte to it every 30 ms, 30 times;
-//     prints the median and the longest time from the write to the return
-//     of the reader.
+//     on a pipe. Another goroutine writes one byte to the pipe every
+//     30 ms, 30 times. The program prints the median and the longest time
+//     from the write to the return of the reader.
 //
-// N = 900 needs about 1,820 descriptors: raise the limit first (ulimit -n
-// 4096).
+// N = 900 needs about 1,820 descriptors, so raise the limit first
+// (ulimit -n 4096).
 package main
 
 import (

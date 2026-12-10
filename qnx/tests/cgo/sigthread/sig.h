@@ -21,7 +21,23 @@ struct altinfo {
 	size_t size;  // ss_size
 };
 
+// What a C thread's waits for commands returned, and its state.
+struct waitinfo {
+	int posts;      // commands posted to it (cthr_post)
+	int taken;      // sem_wait calls that returned 0
+	int eintr;      // sem_wait calls that returned -1 with EINTR
+	int other;      // sem_wait calls that returned -1 with another errno
+	int last_r;     // the last sem_wait result other than 0
+	int last_errno; // and its errno
+	int kill_state; // its state (STATE_*) at the last cthr_kill or cthr_note
+	int state;      // its state now
+};
+
 int cthr_new(int ownstack);
+void cthr_waitinfo(int id, struct waitinfo *w);
+int thread_state(unsigned tid);
+int cthr_blocked(int id);
+void cthr_note(int id);
 int cthr_post(int id, int op, int arg);
 int cthr_wait(int id);
 int cthr_do(int id, int op, int arg);

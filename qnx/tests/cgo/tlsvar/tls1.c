@@ -1,8 +1,8 @@
 // Thread-local variables of the first C object of the tlsvar program,
 // and the functions that read and write all of them. tv_big is aligned
 // to 64 bytes, which moves the executable's TLS block relative to the
-// thread pointer on aarch64 (TLS variant I: the block starts at 16
-// rounded up to the segment's alignment).
+// thread pointer on aarch64. With TLS variant I, the block starts at 16
+// rounded up to the segment's alignment.
 
 #include <stdint.h>
 #include <string.h>

@@ -7,14 +7,17 @@
 // Step 4 makes the hub a QNX server that C programs talk to with native
 // message passing. Besides HTTP and the files in /dev/hub, it attaches the
 // name sensorhub (/dev/name/local/sensorhub) and answers the messages
-// defined in hubmsg.h: a C client finds it with name_open and sets or
-// reads a sensor with one MsgSend, reports events with a pulse, or
-// watches a sensor: the hub then pulses it (MsgDeliverEvent) whenever the
-// sensor changes, through whichever interface.
+// defined in hubmsg.h. A C client finds the hub with name_open and then
+// talks to it in three ways:
 //
-// In this directory, client.c sets, reads and watches sensors, and load.c
-// measures how many MsgSend round trips per second the Go server answers.
-// Build them with the SDP:
+//   - It sets or reads a sensor with one MsgSend.
+//   - It reports events with a pulse.
+//   - It watches a sensor. The hub then sends the client a pulse with
+//     MsgDeliverEvent whenever the sensor changes, through any interface.
+//
+// In this directory, client.c sets, reads and watches sensors. The program
+// load.c measures how many MsgSend round trips per second the Go server
+// answers. Build them with the SDP:
 //
 //	qcc -Vgcc_ntox86_64 -Wall -Wextra -o hubclient client.c
 //	qcc -Vgcc_ntox86_64 -Wall -Wextra -o hubload load.c

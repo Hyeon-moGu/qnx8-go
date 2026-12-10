@@ -3,16 +3,18 @@ From: qnx8go <qnx8go@invalid>
 Date: Mon, 30 Nov 2026 14:26:36 +0900
 Subject: [PATCH 2/3] server/sysmem: system memory on qnx
 
-QNX OS 8.0 has no sysctl hw.physmem, and sysconf(_SC_PHYS_PAGES) is not
-supported there (getconf reports PHYS_PAGES undefined). The process
-manager reports the number of RAM pages it manages as the line
-"page_count=0x7ff7f (1.999GB)" in /proc/vm/stats; Memory returns it
-times the page size, or 0 if it cannot be read, as for wasm.
+QNX OS 8.0 has no sysctl hw.physmem. It does not support
+sysconf(_SC_PHYS_PAGES), and getconf reports PHYS_PAGES as undefined.
+The process manager reports the number of RAM pages it manages in
+/proc/vm/stats, as the line "page_count=0x7ff7f (1.999GB)". Memory
+returns that number times the page size. It returns 0 if the line
+cannot be read, as Memory does for wasm.
 
-Without this file the package has no Go files for qnx and the server
-does not build. Checked on QNX 8.0 x86_64 (2 GB) with scripts/m8-check.sh
-of the qnx8go repository: the default JetStream max_memory in /varz is
-75% of page_count pages (evidence/x86_64/m8.txt).
+Without this file the package has no Go files for qnx, and the server
+does not build. Checked on a QNX 8.0 x86_64 target of 2 GB with
+scripts/showcase-check.sh of the qnx8go repository. The default
+JetStream max_memory in /varz is 75% of page_count pages
+(evidence/x86_64/showcase.txt).
 
 diff --git a/server/sysmem/mem_qnx.go b/server/sysmem/mem_qnx.go
 new file mode 100644

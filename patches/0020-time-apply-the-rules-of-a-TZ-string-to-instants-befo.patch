@@ -1,0 +1,131 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Wed, 9 Dec 2026 16:11:04 +0900
+Subject: [PATCH 20/22] time: apply the rules of a TZ string to instants before
+ 1970
+
+tzset took the time of day as sec%secondsPerDay. For an instant before
+1970 that is not at midnight this remainder is negative, so the seconds
+since the start of the year came out one day short. The change to and
+from daylight saving time was then taken 24 hours late, and the bounds
+given to Date were one day late.
+
+A zone file reaches tzset only after its last transition. A Location
+made from a POSIX TZ string, as on qnx, reaches it for all time. For
+EST5EDT4,M3.2.0/2,M11.1.0/2 the instant 1965-03-14 17:00 UTC was in EST
+instead of EDT.
+
+tzset now takes the remainder as a time of day from 0 to 86399.
+
+diff --git a/src/time/zoneinfo.go b/src/time/zoneinfo.go
+index faa5691259..b515699148 100644
+--- a/src/time/zoneinfo.go
++++ b/src/time/zoneinfo.go
+@@ -334,7 +334,13 @@ func tzset(s string, lastTxSec, sec int64) (name string, offset int, start, end
+ 	// Compute start of year in seconds since Unix epoch,
+ 	// and seconds since then to get to sec.
+ 	year, yday := absSeconds(sec + unixToInternal + internalToAbsolute).days().yearYday()
+-	ysec := int64((yday-1)*secondsPerDay) + sec%secondsPerDay
++	// The remainder is negative for an instant before 1970
++	// that is not at midnight.
++	dsec := sec % secondsPerDay
++	if dsec < 0 {
++		dsec += secondsPerDay
++	}
++	ysec := int64((yday-1)*secondsPerDay) + dsec
+ 	ystart := sec - ysec
+ 
+ 	startSec := int64(tzruleTime(year, startRule, stdOffset))
+diff --git a/src/time/zoneinfo_test.go b/src/time/zoneinfo_test.go
+index 8cd37b5e27..abc033617b 100644
+--- a/src/time/zoneinfo_test.go
++++ b/src/time/zoneinfo_test.go
+@@ -272,6 +272,12 @@ func TestTzset(t *testing.T) {
+ 		{"PST8PDT,M3.2.0,M11.1.0", 0, 2172733200, "PST", -8 * 60 * 60, 2172733200, 2177452800, false, true},
+ 		{"PST8PDT,M3.2.0,M11.1.0", 0, 2172733201, "PST", -8 * 60 * 60, 2172733200, 2177452800, false, true},
+ 		{"KST-9", 592333200, 1677246697, "KST", 9 * 60 * 60, 592333200, 1<<63 - 1, false, true},
++		// Before 1970 the seconds are negative. The rules give
++		// 1965-03-14 10:00 UTC and 1965-11-07 09:00 UTC.
++		{"PST8PDT,M3.2.0,M11.1.0", 0, -151509601, "PST", -8 * 60 * 60, -157766400, -151509600, false, true},
++		{"PST8PDT,M3.2.0,M11.1.0", 0, -151509600, "PDT", -7 * 60 * 60, -151509600, -130950000, true, true},
++		{"PST8PDT,M3.2.0,M11.1.0", 0, -130950001, "PDT", -7 * 60 * 60, -151509600, -130950000, true, true},
++		{"PST8PDT,M3.2.0,M11.1.0", 0, -130950000, "PST", -8 * 60 * 60, -130950000, -126230400, false, true},
+ 	} {
+ 		name, off, start, end, isDST, ok := time.Tzset(test.inStr, test.inEnd, test.inSec)
+ 		if name != test.name || off != test.off || start != test.start || end != test.end || isDST != test.isDST || ok != test.ok {
+diff --git a/src/time/zoneinfo_tzstring_test.go b/src/time/zoneinfo_tzstring_test.go
+index 4fb57e1e48..fcab4add18 100644
+--- a/src/time/zoneinfo_tzstring_test.go
++++ b/src/time/zoneinfo_tzstring_test.go
+@@ -75,6 +75,71 @@ func TestTZStringLocation(t *testing.T) {
+ 	}
+ }
+ 
++// TestTZStringLocationBefore1970 checks the daylight saving time rules of
++// a POSIX TZ string for instants before 1970. Such a Location applies its
++// rules to all time, and the seconds since 1970 are negative there.
++func TestTZStringLocationBefore1970(t *testing.T) {
++	type at struct {
++		utc    Time
++		name   string
++		offset int
++	}
++	for _, tt := range []struct {
++		s  string
++		at []at
++	}{
++		// 1965-03-14 02:00 EST and 1965-11-07 02:00 EDT.
++		{"EST5EDT4,M3.2.0/2,M11.1.0/2", []at{
++			{Date(1965, 1, 15, 12, 0, 0, 0, UTC), "EST", -5 * 3600},
++			{Date(1965, 3, 14, 6, 59, 59, 0, UTC), "EST", -5 * 3600},
++			{Date(1965, 3, 14, 7, 0, 0, 0, UTC), "EDT", -4 * 3600},
++			{Date(1965, 3, 14, 17, 0, 0, 0, UTC), "EDT", -4 * 3600},
++			{Date(1965, 7, 15, 12, 0, 0, 0, UTC), "EDT", -4 * 3600},
++			{Date(1965, 11, 7, 5, 59, 59, 0, UTC), "EDT", -4 * 3600},
++			{Date(1965, 11, 7, 6, 0, 0, 0, UTC), "EST", -5 * 3600},
++			{Date(1969, 12, 31, 23, 59, 59, 0, UTC), "EST", -5 * 3600},
++		}},
++		// Southern hemisphere. 1965-04-04 03:00 AEDT and
++		// 1965-10-03 02:00 AEST.
++		{"AEST-10AEDT,M10.1.0,M4.1.0/3", []at{
++			{Date(1965, 4, 3, 15, 59, 59, 0, UTC), "AEDT", 11 * 3600},
++			{Date(1965, 4, 3, 16, 0, 0, 0, UTC), "AEST", 10 * 3600},
++			{Date(1965, 10, 2, 15, 59, 59, 0, UTC), "AEST", 10 * 3600},
++			{Date(1965, 10, 2, 16, 0, 0, 0, UTC), "AEDT", 11 * 3600},
++		}},
++	} {
++		l, ok := TZStringLocation("Local", tt.s)
++		if !ok {
++			t.Errorf("tzStringLocation(%q) failed", tt.s)
++			continue
++		}
++		for _, a := range tt.at {
++			name, offset := a.utc.In(l).Zone()
++			if name != a.name || offset != a.offset {
++				t.Errorf("tzStringLocation(%q): %v is in zone %s %d, want %s %d", tt.s, a.utc, name, offset, a.name, a.offset)
++			}
++		}
++	}
++
++	// Date takes the bounds of the zone from the same rules.
++	l, ok := TZStringLocation("Local", "EST5EDT4,M3.2.0/2,M11.1.0/2")
++	if !ok {
++		t.Fatal("tzStringLocation failed")
++	}
++	for _, tt := range []struct {
++		local, utc Time
++	}{
++		{Date(1965, 3, 14, 1, 59, 59, 0, l), Date(1965, 3, 14, 6, 59, 59, 0, UTC)},
++		{Date(1965, 3, 14, 3, 0, 0, 0, l), Date(1965, 3, 14, 7, 0, 0, 0, UTC)},
++		{Date(1965, 11, 7, 0, 59, 59, 0, l), Date(1965, 11, 7, 4, 59, 59, 0, UTC)},
++		{Date(1965, 11, 7, 2, 0, 0, 0, l), Date(1965, 11, 7, 7, 0, 0, 0, UTC)},
++	} {
++		if !tt.local.Equal(tt.utc) {
++			t.Errorf("%v is %v, want %v", tt.local, tt.local.UTC(), tt.utc)
++		}
++	}
++}
++
+ // TestTZStringLocationParse checks that a time string with a zone
+ // abbreviation parses in such a Location.
+ func TestTZStringLocationParse(t *testing.T) {

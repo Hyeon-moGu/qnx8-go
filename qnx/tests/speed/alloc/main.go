@@ -2,11 +2,12 @@
 // memory from the system and giving it back are explicit mmap calls.
 //
 //   - grow: allocate small objects until 256 MB are live, starting from an
-//     empty heap (every span comes from memory the runtime has not used yet);
+//     empty heap. Every span comes from memory the runtime has not used
+//     yet.
 //   - churn: allocate and drop 64 MB of small objects 20 times with the
-//     garbage collector running normally (spans are reused);
-//   - release: debug.FreeOSMemory after dropping everything, then grow again
-//     (every span comes from memory that was returned to the system).
+//     garbage collector running normally. Spans are reused.
+//   - release: debug.FreeOSMemory after dropping everything, then grow
+//     again. Every span comes from memory that was returned to the system.
 package main
 
 import (

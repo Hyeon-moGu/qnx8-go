@@ -4,13 +4,13 @@
  * license that can be found in the LICENSE file.
  *
  * A C client that sends one message to a server at a priority of its
- * choosing, for TestPriorityClients in package neutrino
- * (qnx/neutrino/priority_qnx_test.go), which records the priority of the
- * Go server's threads after each receive.
+ * choosing. TestPriorityClients in package neutrino
+ * (qnx/neutrino/priority_qnx_test.go) uses it and records the priority of
+ * the Go server's threads after each receive.
  *
- * The client sets the priority of its thread with SchedSet (the policy
- * is kept), reads back the priority it runs at, and sends that number and
- * its process ID (two 32-bit integers) to the server; the reply is text,
+ * The client sets the priority of its thread with SchedSet and keeps the
+ * policy. It reads back the priority it runs at. It sends that number and
+ * its process ID to the server as two 32-bit integers. The reply is text,
  * which it prints.
  *
  * Usage: prioclient PID CHID PRIO   connect with ConnectAttach(0, PID, CHID)

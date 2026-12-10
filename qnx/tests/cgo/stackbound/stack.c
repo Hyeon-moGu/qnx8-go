@@ -7,9 +7,9 @@
 #include "_cgo_export.h"
 #include "stack.h"
 
-// x_cgo_getstackbound is runtime/cgo's (pthread_unix.c): the runtime
-// calls it for the bounds of the g0 stack of the main thread and of a C
-// thread that calls into Go.
+// x_cgo_getstackbound belongs to runtime/cgo (pthread_unix.c). The
+// runtime calls it for the bounds of the g0 stack of the main thread and
+// of a C thread that calls into Go.
 extern void x_cgo_getstackbound(uintptr_t bounds[2]);
 
 void view(struct view *v) {
@@ -41,11 +41,14 @@ static void *thread(void *p) {
 	return NULL;
 }
 
-// run_thread starts a C thread of the given kind (0: default attributes,
-// 1: pthread_attr_setstacksize 1 MB, 2: a 256 KB stack of the caller's,
-// pthread_attr_setstack), which records its view and then calls goViews.
-// It fills *direct and, for kind 2, *given and *givensize, and returns
-// 0 or the error of pthread_create.
+// run_thread starts a C thread of the given kind, which records its view
+// and then calls goViews. The kinds are:
+//   - 0: default attributes
+//   - 1: pthread_attr_setstacksize 1 MB
+//   - 2: a 256 KB stack of the caller's, set with pthread_attr_setstack
+//
+// It fills *direct and, for kind 2, *given and *givensize. It returns 0
+// or the error of pthread_create.
 int run_thread(int kind, struct view *direct, uintptr_t *given, size_t *givensize) {
 	pthread_attr_t at;
 	pthread_t t;

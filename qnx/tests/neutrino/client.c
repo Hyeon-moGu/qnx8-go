@@ -3,27 +3,31 @@
  * Use of this source code is governed by a BSD-style
  * license that can be found in the LICENSE file.
  *
- * An ordinary C client for the request/reply protocol of
+ * An ordinary C client for the request and reply protocol of
  * qnx/neutrino/examples/msgserver (a Go server) and of server.c here:
  *
  *   request = uint16 type, then the payload
  *   0x201 upper      status len(payload), data the payload upper-cased
  *   0x202 stats      status 0, data uint64 messages served, uint64 pulses
- *   0x203 quit       status 0; the server exits
+ *   0x203 quit       status 0, and the server exits
  *   0x204 subscribe  at offset 8 a struct sigevent, registered for the
- *                    server (MsgRegisterEvent); status 0. The server keeps
- *                    the event, with the rcvid of the message, until the
- *                    client disconnects.
- *   0x205 notify     at offset 8 an int64 value; the server delivers every
- *                    kept event (MsgDeliverEvent) with that value, which
- *                    arrives if the event is updateable; status the number
- *                    of events delivered
+ *                    server with MsgRegisterEvent. The status is 0. The
+ *                    server keeps the event and the rcvid of the message
+ *                    until the client disconnects.
+ *   0x205 notify     at offset 8 an int64 value. The server delivers every
+ *                    kept event with MsgDeliverEvent and that value. The
+ *                    value arrives if the event is updateable. The status
+ *                    is the number of events delivered.
  *
- * It finds the server with name_open, checks every reply byte for byte,
- * sends pulses with MsgSendPulse, subscribes to the server and has it
- * deliver three events, measures the round-trip time of 10,000 small
- * requests, and finally sends quit. It prints one line per step and exits
- * 1 at the first mismatch.
+ * The client checks every reply byte for byte. It runs these steps:
+ *
+ *   - find the server with name_open
+ *   - send pulses with MsgSendPulse
+ *   - subscribe to the server and have it deliver three events
+ *   - measure the round-trip time of 10000 small requests
+ *   - send quit
+ *
+ * It prints one line per step and exits 1 at the first mismatch.
  *
  * Usage: client [NAME]   (default go-msg-demo)
  */
@@ -143,7 +147,7 @@ int main(int argc, char **argv) {
 		big[i] = "abcdefghijklmnopqrstuvwxyz0123456789"[i % 36];
 	upper("upper 6000 bytes (longer than the server's receive buffer)", big, sizeof big);
 
-	/* The server may have had other clients: compare with its counts now. */
+	/* The server may have had other clients, so compare with its counts now. */
 	uint64_t served0, pulses0, served = 0, pulses = 0;
 	stats(&served0, &pulses0);
 	for (int i = 1; i <= 3; i++)
@@ -151,7 +155,7 @@ int main(int argc, char **argv) {
 			fail("pulse", strerror(errno));
 	printf("client: MsgSendPulse x3 (codes 1-3): ok\n");
 
-	/* The pulses are queued; the server counts them when it receives them. */
+	/* The pulses are queued, and the server counts them when it receives them. */
 	for (int i = 0; i < 100; i++) {
 		stats(&served, &pulses);
 		if (pulses >= pulses0 + 3)

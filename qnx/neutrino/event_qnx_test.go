@@ -24,7 +24,7 @@ import (
 	"github.com/Hyeon-moGu/qnx8-go/qnx/neutrino"
 )
 
-// The messages of TestEvent: a kind byte, then the event at offset 8.
+// The messages of TestEvent hold a kind byte, then the event at offset 8.
 const (
 	evUnregistered = 1 + iota // an event the client did not register
 	evRegistered              // registered for the server
@@ -65,7 +65,7 @@ func eventClient(arg string) int {
 	}
 	buf := make([]byte, 64)
 	var m neutrino.Message
-	// pulse waits up to 2 s for a pulse; it returns its value, or -1.
+	// pulse waits up to 2 s for a pulse. It returns the pulse value, or -1.
 	pulse := func() int64 {
 		n, err := ch.ReceiveTimeout(buf, &m, 2*time.Second)
 		if err != nil || n != 0 || m.Pulse.Code != evCode {
@@ -94,7 +94,7 @@ func eventClient(arg string) int {
 		}
 		want := map[int]int64{evUnregistered: -1, evRegistered: evRegistered, evUpdateable: 33, evFixed: evFixed}[kind]
 		if kind == evUnregistered {
-			// Nothing arrives; the server checks that it got EACCES.
+			// Nothing arrives, and the server checks that it got EACCES.
 			if _, err := ch.ReceiveTimeout(buf, &m, 300*time.Millisecond); !errors.Is(err, syscall.ETIMEDOUT) {
 				return fail("unregistered event: %v %+v", err, m)
 			}
@@ -187,8 +187,8 @@ func TestEvent(t *testing.T) {
 			t.Errorf("kind %d: DeliverEvent = %v, want %v", r.kind, r.err, want)
 		}
 	}
-	// The client has ended. (Its PulseDisconnect is queued, not received:
-	// the scoid has not been detached and given to anyone else.)
+	// The client has ended. Its PulseDisconnect is queued but not received,
+	// so the scoid has not been detached and given to anyone else.
 	if err := keep.DeliverEvent(&keepEv); !errors.Is(err, syscall.ESRCH) {
 		t.Errorf("DeliverEvent after the client ended = %v, want ESRCH", err)
 	}
@@ -197,9 +197,9 @@ func TestEvent(t *testing.T) {
 
 var eventServer = flag.String("eventserver", "", "name of a server that speaks the subscribe and notify messages of qnx/tests/neutrino/client.c, for TestServerEvents")
 
-// TestServerEvents subscribes to a server of the protocol of
-// qnx/tests/neutrino/client.c (examples/msgserver in Go, server.c in C),
-// found by name, and has it deliver three events.
+// TestServerEvents finds by name a server of the protocol of
+// qnx/tests/neutrino/client.c, subscribes to it and has it deliver three
+// events. Such a server is examples/msgserver in Go or server.c in C.
 func TestServerEvents(t *testing.T) {
 	if *eventServer == "" {
 		t.Skip("no -eventserver")
@@ -248,9 +248,9 @@ func TestServerEvents(t *testing.T) {
 }
 
 // TestVectoredFlood makes SendV and ReplyV round trips for two seconds on
-// a channel without ChannelUnblock while another goroutine sends SIGURG to
-// the process as fast as it can: SendV blocks signals as Send does, so no
-// message may be lost, duplicated or corrupted.
+// a channel without ChannelUnblock. Meanwhile another goroutine sends
+// SIGURG to the process as fast as it can. SendV blocks signals as Send
+// does, so no message may be lost, duplicated or corrupted.
 func TestVectoredFlood(t *testing.T) {
 	ch, co := newPair(t, 0)
 	defer ch.Close()
@@ -305,8 +305,8 @@ func TestVectoredFlood(t *testing.T) {
 }
 
 // TestVectored sends a message in three parts to a server whose receive
-// buffer holds only the first, which reads the rest with ReadV and answers
-// with WriteV and ReplyV into a reply in two parts.
+// buffer holds only the first part. The server reads the rest with ReadV.
+// It answers with WriteV and ReplyV into a reply in two parts.
 func TestVectored(t *testing.T) {
 	ch, co := newPair(t, neutrino.ServerFlags)
 	defer ch.Close()
@@ -336,7 +336,8 @@ func TestVectored(t *testing.T) {
 			m.Error(syscall.EINVAL)
 			return
 		}
-		// The reply: "xyz" at offset 10 with WriteV, then ReplyV at 0.
+		// WriteV puts "xyz" at offset 10 of the reply, then ReplyV
+		// writes from offset 0.
 		if k, err := m.WriteV([][]byte{[]byte("x"), nil, []byte("yz")}, 10); k != 3 || err != nil {
 			done <- fmt.Errorf("WriteV = %d, %v", k, err)
 		}

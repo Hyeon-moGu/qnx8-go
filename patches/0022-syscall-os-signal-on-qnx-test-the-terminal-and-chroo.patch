@@ -1,0 +1,267 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Wed, 9 Dec 2026 21:10:24 +0900
+Subject: [PATCH 22/22] syscall, os/signal: on qnx, test the terminal and
+ chroot attributes
+
+The fork path of StartProcess handles Setctty, Noctty, Foreground and
+Chroot with the ioctl requests of darwin. The C library of QNX turns
+TIOCSCTTY and TIOCNOTTY into tcsetsid and TIOCSPGRP into a devctl.
+qnx/tests/facts/ttyjob.c shows on the target that Setsid with Setctty,
+the foreground group, the job control signals of the terminal and
+chroot behave as POSIX says. Noctty does not. QNX keeps the controlling
+terminal per session, and tcsetsid(-1, getpid()) fails with EPERM in a
+process that does not lead its session. A child started with Noctty and
+without Setsid therefore fails to start with EPERM. The code is
+unchanged. Its comments and the doc of Noctty now say this.
+
+TestQNXNoctty checks Noctty with and without Setsid. TestQNXChroot
+checks that the child looks up its program in the new root. A path
+outside the new root gives ENOENT. A copy inside it without the shared
+libraries gives ELIBACC. With the root "/" the program runs.
+
+TestTerminalSignal now runs on qnx with cgo. The process manager of QNX
+ignores SIGTSTP, SIGTTIN and SIGTTOU, and every program started from the
+boot script inherits that, sshd included. The child of the test kept
+SIGTSTP ignored, so ^Z did not stop it and the test timed out. On qnx
+the session leader of the test now catches SIGTSTP, so that its child
+starts with the default action.
+
+diff --git a/src/os/signal/signal_cgo_test.go b/src/os/signal/signal_cgo_test.go
+index bc6f030d5f..be88c1183b 100644
+--- a/src/os/signal/signal_cgo_test.go
++++ b/src/os/signal/signal_cgo_test.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build (darwin || dragonfly || freebsd || (linux && !android) || netbsd || openbsd) && cgo
++//go:build (darwin || dragonfly || freebsd || (linux && !android) || netbsd || openbsd || qnx) && cgo
+ 
+ // Note that this test does not work on Solaris: issue #22849.
+ // Don't run the test on Android because at least some versions of the
+@@ -245,6 +245,17 @@ func runSessionLeader(t *testing.T, pause time.Duration) {
+ 	// become foreground at all.
+ 	signal.Ignore(syscall.SIGTTOU)
+ 
++	// The child must have the default action for SIGTSTP, or ^Z does
++	// not stop it. On QNX the process manager ignores SIGTSTP, SIGTTIN
++	// and SIGTTOU, and every program started from the boot script,
++	// sshd included, inherits that. An ignored signal stays ignored
++	// across exec, and the Go runtime leaves an inherited SIGTSTP
++	// alone. A signal that this process catches has the default action
++	// in the child.
++	if runtime.GOOS == "qnx" {
++		signal.Notify(make(chan os.Signal, 1), syscall.SIGTSTP)
++	}
++
+ 	pty := os.NewFile(ptyFD, "pty")
+ 	controlW := os.NewFile(controlFD, "control-pipe")
+ 
+diff --git a/src/syscall/exec_qnx.go b/src/syscall/exec_qnx.go
+index fea879f963..2ac2d5f40b 100644
+--- a/src/syscall/exec_qnx.go
++++ b/src/syscall/exec_qnx.go
+@@ -12,6 +12,14 @@
+ //   - QNX has no ptrace(2), so SysProcAttr has no Ptrace field.
+ //   - QNX has no dup3(2). Descriptors are moved with dup2 followed by
+ //     fcntl(F_SETFD, FD_CLOEXEC), as darwin does.
++//
++// The terminal attributes use the same ioctl requests as darwin. The C
++// library of QNX turns TIOCSCTTY into tcsetsid(fd, getpid()), TIOCNOTTY
++// into tcsetsid(-1, getpid()) and TIOCSPGRP into the devctl
++// DCMD_CHR_TCSETPGRP. Setctty, Foreground and Chroot then work as on the
++// BSDs (qnx/tests/facts/ttyjob.c). Noctty does not. QNX keeps the
++// controlling terminal per session, and only the session leader can give
++// it up. In any other process tcsetsid(-1, getpid()) fails with EPERM.
+ 
+ package syscall
+ 
+@@ -32,8 +40,12 @@ type SysProcAttr struct {
+ 	// in the child process: an index into ProcAttr.Files.
+ 	// This is only meaningful if Setsid is true.
+ 	Setctty bool
+-	Noctty  bool // Detach fd 0 from controlling terminal
+-	Ctty    int  // Controlling TTY fd
++	// Noctty detaches the child from its controlling terminal. On QNX
++	// only a session leader can do that, so the start fails with EPERM
++	// unless Setsid is set too. A new session has no controlling
++	// terminal, so with Setsid Noctty changes nothing.
++	Noctty bool
++	Ctty   int // Controlling TTY fd
+ 	// Foreground places the child process group in the foreground.
+ 	// This implies Setpgid. The Ctty field must be set to
+ 	// the descriptor of the controlling TTY.
+@@ -151,7 +163,9 @@ func forkAndExecInChild(argv0 *byte, argv, envv []*byte, chroot, dir *byte, attr
+ 	// having the kernel send a SIGTTOU signal to the process group.
+ 	runtime_AfterForkInChild()
+ 
+-	// Chroot
++	// Chroot. execve then looks up the program and its shared libraries
++	// in the new root, and fails with ELIBACC when the libraries are not
++	// there.
+ 	if chroot != nil {
+ 		_, _, err1 = rawSyscall(abi.FuncPCABI0(libc_chroot_trampoline), uintptr(unsafe.Pointer(chroot)), 0, 0)
+ 		if err1 != 0 {
+@@ -253,7 +267,9 @@ func forkAndExecInChild(argv0 *byte, argv, envv []*byte, chroot, dir *byte, attr
+ 		rawSyscall(abi.FuncPCABI0(libc_close_trampoline), uintptr(i), 0, 0)
+ 	}
+ 
+-	// Detach fd 0 from tty
++	// Detach fd 0 from tty. The C library ignores the descriptor and
++	// calls tcsetsid(-1, getpid()), which fails with EPERM unless the
++	// child is a session leader.
+ 	if sys.Noctty {
+ 		_, _, err1 = rawSyscall(abi.FuncPCABI0(libc_ioctl_trampoline), 0, uintptr(TIOCNOTTY), 0)
+ 		if err1 != 0 {
+@@ -261,7 +277,9 @@ func forkAndExecInChild(argv0 *byte, argv, envv []*byte, chroot, dir *byte, attr
+ 		}
+ 	}
+ 
+-	// Set the controlling TTY to Ctty
++	// Set the controlling TTY to Ctty. The C library calls
++	// tcsetsid(Ctty, getpid()). It fails with EPERM when the terminal
++	// is the controlling terminal of another session.
+ 	if sys.Setctty {
+ 		_, _, err1 = rawSyscall(abi.FuncPCABI0(libc_ioctl_trampoline), uintptr(sys.Ctty), uintptr(TIOCSCTTY), 0)
+ 		if err1 != 0 {
+diff --git a/src/syscall/exec_qnx_test.go b/src/syscall/exec_qnx_test.go
+new file mode 100644
+index 0000000000..7a4a2190d7
+--- /dev/null
++++ b/src/syscall/exec_qnx_test.go
+@@ -0,0 +1,134 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package syscall_test
++
++import (
++	"errors"
++	"fmt"
++	"internal/testenv"
++	"io"
++	"os"
++	"os/exec"
++	"path/filepath"
++	"strings"
++	"syscall"
++	"testing"
++)
++
++// hasCtty reports whether the process has a controlling terminal.
++func hasCtty() bool {
++	f, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
++	if err != nil {
++		return false
++	}
++	f.Close()
++	return true
++}
++
++// TestQNXNoctty checks what Noctty does on QNX. QNX keeps the controlling
++// terminal per session, and only the session leader can give it up. The
++// C library sends ioctl(TIOCNOTTY) as tcsetsid(-1, getpid()), which fails
++// with EPERM in any other process. So a child that does not lead a session
++// cannot start with Noctty, and the terminal of the test stays as it was.
++// A child started with Setsid leads a new session that has no terminal,
++// and Noctty then succeeds.
++func TestQNXNoctty(t *testing.T) {
++	if os.Getenv("GO_QNX_NOCTTY") == "1" {
++		sid, err := syscall.Getsid(0)
++		if err != nil {
++			fmt.Println(err)
++			os.Exit(1)
++		}
++		fmt.Printf("leader=%v ctty=%v\n", sid == os.Getpid(), hasCtty())
++		os.Exit(0)
++	}
++	testenv.MustHaveExec(t)
++	ctty := hasCtty()
++
++	helper := func(attr *syscall.SysProcAttr) ([]byte, error) {
++		cmd := exec.Command(testenv.Executable(t), "-test.run=^TestQNXNoctty$")
++		cmd.Env = append(os.Environ(), "GO_QNX_NOCTTY=1")
++		cmd.SysProcAttr = attr
++		return cmd.Output()
++	}
++
++	out, err := helper(&syscall.SysProcAttr{Noctty: true})
++	if !errors.Is(err, syscall.EPERM) {
++		t.Errorf("Noctty without Setsid: got %v and output %q, want EPERM", err, out)
++	}
++	if hasCtty() != ctty {
++		t.Errorf("controlling terminal of the test: %v before, %v after", ctty, !ctty)
++	}
++
++	out, err = helper(&syscall.SysProcAttr{Setsid: true, Noctty: true})
++	if err != nil {
++		t.Fatalf("Noctty with Setsid: %v", err)
++	}
++	if got, want := strings.TrimSpace(string(out)), "leader=true ctty=false"; got != want {
++		t.Errorf("Noctty with Setsid: the child says %q, want %q", got, want)
++	}
++}
++
++// TestQNXChroot checks that the child changes its root directory before
++// exec. execve then looks up the program and its shared libraries in the
++// new root. A Go program on QNX needs the shared C library, which an
++// empty directory does not hold. So the test starts the program with the
++// root unchanged, by a path that does not exist in the new root (ENOENT),
++// and as a copy inside the new root without the libraries (ELIBACC).
++func TestQNXChroot(t *testing.T) {
++	if os.Getenv("GO_QNX_CHROOT") == "1" {
++		os.Exit(0)
++	}
++	testenv.MustHaveExec(t)
++	if os.Getuid() != 0 {
++		t.Skip("chroot needs root")
++	}
++	exe := testenv.Executable(t)
++
++	start := func(root, path string) error {
++		cmd := exec.Command(exe, "-test.run=^TestQNXChroot$")
++		cmd.Path = path
++		cmd.Env = append(os.Environ(), "GO_QNX_CHROOT=1")
++		cmd.SysProcAttr = &syscall.SysProcAttr{Chroot: root}
++		return cmd.Run()
++	}
++
++	if err := start("/", exe); err != nil {
++		t.Errorf("Chroot %q: %v", "/", err)
++	}
++
++	root := t.TempDir()
++	if err := start(root, exe); !errors.Is(err, syscall.ENOENT) {
++		t.Errorf("Chroot %q, program outside the new root: got %v, want ENOENT", root, err)
++	}
++
++	if err := copyProgram(exe, filepath.Join(root, "prog")); err != nil {
++		t.Fatal(err)
++	}
++	if err := start(root, "/prog"); !errors.Is(err, syscall.ELIBACC) {
++		t.Errorf("Chroot %q, program inside the new root: got %v, want ELIBACC", root, err)
++	}
++}
++
++// copyProgram links or copies the program src to dst.
++func copyProgram(src, dst string) error {
++	if os.Link(src, dst) == nil {
++		return nil
++	}
++	in, err := os.Open(src)
++	if err != nil {
++		return err
++	}
++	defer in.Close()
++	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o755)
++	if err != nil {
++		return err
++	}
++	if _, err := io.Copy(out, in); err != nil {
++		out.Close()
++		return err
++	}
++	return out.Close()
++}

@@ -64,12 +64,13 @@ func (l typesLayout) offset(goType, field string) (uintptr, bool) {
 	return 0, false
 }
 
-// TestCrossLayout compares, on the build host, the Go types generated for
-// each QNX architecture (ztypes_qnx_$GOARCH.go, laid out by go/types as
-// gc lays them out for that GOARCH) with the numbers the QNX C compiler
-// for the architecture put into the assembly output of sizes.c. It needs
-// no target, so it covers the architecture whose target is not at hand;
-// scripts/gen-neutrino.sh runs it.
+// TestCrossLayout runs on the build host. For each QNX architecture, it
+// compares the generated Go types (ztypes_qnx_$GOARCH.go) with the
+// numbers that the QNX C compiler for the architecture put into the
+// assembly output of sizes.c. The Go types are laid out by go/types as gc
+// lays them out for that GOARCH. The test needs no target, so it covers
+// the architecture whose target is not at hand. scripts/gen-neutrino.sh
+// runs it.
 func TestCrossLayout(t *testing.T) {
 	if *cLayouts == "" {
 		t.Skip("no -clayout directory")

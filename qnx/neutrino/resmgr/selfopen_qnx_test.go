@@ -18,24 +18,26 @@ import (
 	"time"
 )
 
-// A process that serves a path and opens it itself: package os registers
-// the file with the runtime's network poller, which asks the server
-// whether it supports I/O notification, and the first read fails with
-// EAGAIN, so the poller arms the descriptor: two ionotify messages to a
-// server that is a goroutine of the same process (see notify_qnx_test.go
-// for the server). The goroutine that sends them must not hold its P while
-// it waits for the answer: with GOMAXPROCS=1 the server could then never
-// run, and at any GOMAXPROCS a stop-the-world that began meanwhile would
-// wait for the server while the server waited for a P. The tests run in a
-// new process of the test binary under a time limit, so that a deadlock
-// fails them instead of hanging.
+// A process can serve a path and open it itself. Package os then
+// registers the file with the runtime's network poller, which asks the
+// server whether it supports I/O notification. The first read fails with
+// EAGAIN, so the poller arms the descriptor. These are two ionotify
+// messages to a server that is a goroutine of the same process (see
+// notify_qnx_test.go for the server).
+//
+// The goroutine that sends them must not hold its P while it waits for
+// the answer. With GOMAXPROCS=1 the server could then never run. At any
+// GOMAXPROCS, a stop-the-world that began meanwhile would wait for the
+// server while the server waited for a P. The tests run in a new process
+// of the test binary under a time limit, so that a deadlock fails them
+// instead of hanging.
 
 // childEnv names the test that a new process of the test binary runs.
 const childEnv = "RESMGR_TEST_CHILD"
 
 // runChild runs the test named name in a new process of the test binary,
-// with the environment variables env added, and fails if the process does
-// not end within limit or fails. It returns the process's output.
+// with the environment variables env added. It fails if the process fails
+// or does not end within limit. It returns the process's output.
 func runChild(t *testing.T, name string, limit time.Duration, env ...string) string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), limit)
@@ -75,8 +77,8 @@ func readSelf(t *testing.T, path string) {
 	}
 }
 
-// TestSelfOpen opens and reads, 20 times, a character device that the same
-// process serves, with GOMAXPROCS=1.
+// TestSelfOpen opens and reads a character device 20 times with
+// GOMAXPROCS=1. The same process serves the device.
 func TestSelfOpen(t *testing.T) {
 	if !inChild("TestSelfOpen") {
 		out := runChild(t, "TestSelfOpen", 10*time.Second, "GOMAXPROCS=1")

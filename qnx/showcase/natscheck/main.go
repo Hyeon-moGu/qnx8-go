@@ -10,9 +10,9 @@
 //	natscheck [-http URL] load DURATION         load for DURATION, /varz once a second
 //
 // Every payload carries its sequence number and can be verified from it
-// (package check); a lost, duplicated, reordered or corrupted message is a
-// failure. Each check prints one line ending in PASS or FAIL; the exit
-// status is 1 if any check failed.
+// with package check. A lost, duplicated, reordered or corrupted message
+// is a failure. Each check prints one line ending in PASS or FAIL. The
+// exit status is 1 if any check failed.
 package main
 
 import (
@@ -35,7 +35,7 @@ import (
 
 var (
 	url     = flag.String("url", nats.DefaultURL, "server URL")
-	prefix  = flag.String("prefix", "m8", "prefix of subjects, stream and bucket names")
+	prefix  = flag.String("prefix", "qnx", "prefix of subjects, stream and bucket names")
 	state   = flag.String("state", "natscheck.state", "file js-write leaves for js-verify")
 	nSmall  = flag.Int("small", 100000, "messages of 16 bytes")
 	nLarge  = flag.Int("large", 10000, "messages of 64 KiB")
@@ -85,8 +85,8 @@ func varz() (string, error) {
 }
 
 // load publishes 16-byte messages to a subscriber for d and prints /varz
-// once a second, so that the server's view of its CPU and memory use can
-// be compared with the system's.
+// once a second. The server's view of its CPU and memory use can then be
+// compared with the system's.
 func load(d time.Duration) {
 	rx, tx := connect("load-sub"), connect("load-pub")
 	defer rx.Close()
@@ -183,8 +183,8 @@ func connect(name string) *nats.Conn {
 			asyncErrors.Add(1)
 			fmt.Printf("# async error on %s: %v\n", name, err)
 		}),
-		// A disconnect is counted as an asynchronous error: messages
-		// sent meanwhile are lost to the subscriber.
+		// A disconnect is counted as an asynchronous error, because
+		// messages sent meanwhile are lost to the subscriber.
 		nats.DisconnectErrHandler(func(_ *nats.Conn, err error) {
 			if err == nil {
 				return // Close
@@ -226,9 +226,9 @@ func pubsub(name string, n, size, batch, window int) {
 			if err := tx.Flush(); err != nil {
 				check.Fatal(name, err)
 			}
-			// Flow control: at most window messages in flight, so that
-			// a slow path to the subscriber (an ssh forward) does not
-			// exceed the server's limits for a slow consumer.
+			// Keep at most window messages in flight, so that a slow
+			// path to the subscriber does not exceed the server's limits
+			// for a slow consumer. An ssh forward is such a path.
 			check.Wait(t.Count, i-window, *timeout)
 		}
 	}
@@ -279,7 +279,7 @@ func requestReply() {
 }
 
 // fanout opens nConns connections that all subscribe to one subject and
-// publishes nFan payloads; every connection must receive all of them.
+// publishes nFan payloads. Every connection must receive all of them.
 func fanout() {
 	name := fmt.Sprintf("fanout-%dconns", *nConns)
 	subj := *prefix + ".fan"
@@ -340,7 +340,7 @@ func fanout() {
 		*nConns, connected.Seconds(), complete, *nFan, got, *nConns**nFan, lost, dup, bad, asyncErrors.Load()-errs0, el.Seconds())
 }
 
-// The state js-write leaves for js-verify.
+// jsState is the state that js-write leaves for js-verify.
 type jsState struct {
 	Stream string
 	Msgs   uint64
@@ -359,8 +359,8 @@ func jsContext() (*nats.Conn, jetstream.JetStream) {
 }
 
 // readAll reads n messages from consumer c and checks that the stream
-// sequence numbers run from 1 to n and every payload is intact; with ack
-// set every message is acknowledged.
+// sequence numbers run from 1 to n and every payload is intact. With ack
+// set, every message is acknowledged.
 func readAll(name string, c jetstream.Consumer, n int, ack bool) {
 	t := &check.Tally{Size: jsSize}
 	seqErr, ackErr := 0, 0
@@ -416,8 +416,8 @@ func jsWrite() {
 	futures := make([]jetstream.PubAckFuture, 0, n)
 	start := time.Now()
 	for i := 1; i <= n; i++ {
-		// With 256 publications outstanding the next one waits for an
-		// ack; the default wait of 200 ms is too short on the target.
+		// With 256 publications outstanding, the next one waits for an
+		// ack. The default wait of 200 ms is too short on the target.
 		f, err := js.PublishAsync(*prefix+".js.m", check.Payload(uint64(i), jsSize), jetstream.WithStallWait(30*time.Second))
 		if err != nil {
 			check.Fatal("js-publish", err)
@@ -589,7 +589,8 @@ func jsVerify() {
 	check.Result("kv-restart", gerr == 0 && bad == 0, "bucket %s after the restart: %d keys read, %d errors, %d wrong values",
 		want.KV, *nKV, gerr, bad)
 
-	// Watch: the current value of every key, then a marker, then updates.
+	// A watch delivers the current value of every key, then a marker,
+	// then the updates.
 	w, err := kv.WatchAll(ctx)
 	if err != nil {
 		check.Fatal("kv-watch", err)

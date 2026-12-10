@@ -20,9 +20,9 @@ import (
 type Events uint8
 
 const (
-	// Readable: a read would not wait (_NOTIFY_COND_INPUT).
+	// Readable means that a read would not wait (_NOTIFY_COND_INPUT).
 	Readable Events = 1 << iota
-	// Writable: a write would not wait (_NOTIFY_COND_OUTPUT).
+	// Writable means that a write would not wait (_NOTIFY_COND_OUTPUT).
 	Writable
 )
 
@@ -31,11 +31,11 @@ const (
 var ErrWouldBlock error = syscall.EAGAIN
 
 // A Pollable is a File whose reads or writes may have to wait, like a
-// pipe or a device: Read and Write return ErrWouldBlock instead of
-// waiting, and Poll reports which of Readable and Writable hold now,
-// together with a channel that is closed when they may have changed (when
-// data is added or taken, for example); a nil channel means that they
-// never change. A queue of lines that readers wait for is written so:
+// pipe or a device. Read and Write return ErrWouldBlock instead of
+// waiting. Poll reports which of Readable and Writable hold now. It also
+// returns a channel that is closed when they may have changed, for
+// example when data is added or taken. A nil channel means that they
+// never change. A queue of lines that readers wait for looks like this:
 //
 //	type queue struct {
 //		mu      sync.Mutex
@@ -75,36 +75,40 @@ var ErrWouldBlock error = syscall.EAGAIN
 //		return copy(p, r.q.lines[r.next-1]), nil
 //	}
 //
-// (with Write and Close). The Server does the rest, as a QNX server does
-// it:
+// The reader also needs Write and Close. The Server does the rest the
+// way a QNX server does:
 //
-//   - A read or write on a descriptor opened without O_NONBLOCK waits:
-//     when Read or Write returns ErrWouldBlock, the Server waits until
+//   - A read or write on a descriptor opened without O_NONBLOCK waits.
+//     When Read or Write returns ErrWouldBlock, the Server waits until
 //     Poll's channel is closed and tries again. The wait ends with EINTR
-//     when the client asks to be unblocked (a signal, a timeout) and with
-//     EBADF when the file is closed. With O_NONBLOCK, set at open or later
-//     with fcntl(F_SETFL), the client gets EAGAIN.
-//   - I/O notification (_IO_NOTIFY): poll(), select() and ionotify() work
-//     on the path. An arm (_NOTIFY_ACTION_POLLARM, CONDARM, TRANARM)
-//     delivers its event once, with MsgDeliverEvent and the rcvid of the
-//     notify message, when the condition holds; a condition that holds
-//     already is reported in the reply and nothing is armed. Arms belong
-//     to the client's descriptor (a dup has its own), a new arm of a
-//     condition replaces the descriptor's earlier one, and an arm with no
-//     event (SIGEV_NONE, a NULL event) removes it. Arms go away, without
-//     an event, when the descriptor is closed, and when the client
-//     process goes, before its server connection ID can be reused.
-//   - fcntl(F_GETFL) and fcntl(F_SETFL) (_IO_DEVCTL with
-//     DCMD_ALL_GETFLAGS and DCMD_ALL_SETFLAGS) work, which they do for
-//     every File of the Server.
+//     when the client asks to be unblocked because of a signal or a
+//     timeout. It ends with EBADF when the file is closed. With
+//     O_NONBLOCK, set at open or later with fcntl(F_SETFL), the client
+//     gets EAGAIN.
+//   - I/O notification (_IO_NOTIFY) works, so poll(), select() and
+//     ionotify() work on the path. An arm (_NOTIFY_ACTION_POLLARM,
+//     CONDARM or TRANARM) delivers its event once when the condition
+//     holds. The event goes with MsgDeliverEvent and the rcvid of the
+//     notify message. A condition that holds already is reported in the
+//     reply, and nothing is armed.
+//   - Arms belong to the client's descriptor, and a dup has separate
+//     arms. A new arm of a condition replaces the descriptor's earlier
+//     one. An arm with no event (SIGEV_NONE or a NULL event) removes it.
+//     Arms go away without an event when the descriptor is closed. They
+//     also go away when the client process goes, before its server
+//     connection ID can be reused.
+//   - fcntl(F_GETFL) and fcntl(F_SETFL) work, as they do for every File
+//     of the Server. They send _IO_DEVCTL with DCMD_ALL_GETFLAGS and
+//     DCMD_ALL_SETFLAGS.
 //
-// Package os registers a file that is not a regular file or a directory
-// with the Go runtime's poller once it has made it non-blocking, so that
-// read deadlines and many blocked readers cost no thread each: a Pollable
-// handler should therefore report os.ModeCharDevice in Info.Mode.
+// Package os makes a file that is not a regular file or a directory
+// non-blocking and then registers it with the Go runtime's poller. Read
+// deadlines and many blocked readers then cost no thread each. A
+// Pollable handler should therefore report os.ModeCharDevice in
+// Info.Mode.
 //
 // Poll is called like Read and Write, never at the same time as another
-// method of the File; the Server calls it whenever it must know the
+// method of the File. The Server calls it whenever it must know the
 // conditions, so it must not block.
 type Pollable interface {
 	File
@@ -112,11 +116,13 @@ type Pollable interface {
 }
 
 // waitLocked is called with o.mu held after Read or Write of a Pollable
-// file returned ErrWouldBlock, ch being Poll's channel from before that
-// call; it releases o.mu. On a non-blocking open it returns EAGAIN, and
-// otherwise it waits until ch is closed (0: try again), the client asks to
-// be unblocked or the Server is closed (EINTR), or the file is closed
-// (EBADF).
+// file returned ErrWouldBlock. ch is Poll's channel from before that
+// call. waitLocked releases o.mu. On a non-blocking open it returns
+// EAGAIN. Otherwise it waits and returns:
+//
+//   - 0 when ch is closed, and the caller tries again
+//   - EINTR when the client asks to be unblocked or the Server is closed
+//   - EBADF when the file is closed
 func (o *openFile) waitLocked(ctx context.Context, ch <-chan struct{}) syscall.Errno {
 	nonblock := o.flags.Load()&nto.O_NONBLOCK != 0
 	o.mu.Unlock()
@@ -148,9 +154,10 @@ func conditions(flags int32) Events {
 	return e
 }
 
-// condFlags maps Events to _NOTIFY_COND_* flags; with exten also to the
-// extended ones, as the C framework reports them to poll() and select()
-// (notifyfacts.c: 0xb0000003 for input and output).
+// condFlags maps Events to _NOTIFY_COND_* flags. With exten it also sets
+// the extended ones, as the C framework reports them to poll() and
+// select(). For input and output the C framework reports 0xb0000003
+// (notifyfacts.c).
 func condFlags(e Events, exten bool) uint32 {
 	var f uint32
 	if e&Readable != 0 {
@@ -179,19 +186,20 @@ type armKey struct {
 
 // An arm is an event to deliver once when its condition holds.
 type arm struct {
-	rcvid neutrino.ReceiveID // of the notify message: usable until the client's connection goes
+	rcvid neutrino.ReceiveID // of the notify message, usable until the client's connection goes
 	ev    nto.Sigevent       // the client's event, as it sent it
 	exten bool               // armed with _NOTIFY_COND_EXTEN (poll, select)
 	tran  bool               // TRANARM: only after a change that came after the arm
 	since <-chan struct{}    // Poll's channel when the arm was made
 }
 
-// event returns the event to deliver for condition c. For an arm made
-// with extended conditions, as poll() and select() make them, the C
+// event returns the event to deliver for condition c. poll() and
+// select() arm with extended conditions. For such an arm, the C
 // framework ORs the conditions met into the value and puts the negated
-// extended ones into the code (notifyfacts.c: value 0x1 delivered as
-// 0x90000001, code -1; sys/iomgr.h describes the code); the C library's
-// poll() reads them. Other arms are delivered as the client sent them.
+// extended ones into the code. The C library's poll() reads them, and
+// sys/iomgr.h describes the code. In notifyfacts.c, a value of 0x1 is
+// delivered as 0x90000001 with code -1. Other arms are delivered as the
+// client sent them.
 func (a *arm) event(c Events) neutrino.Event {
 	ev := a.ev
 	if a.exten {
@@ -259,8 +267,8 @@ func (s *Server) arm(o *openFile, conn bindKey, conds Events, a arm) {
 	}
 }
 
-// watch delivers the arms of o whose condition holds, each once, until no
-// arm is left, the file is closed or the Server is closed.
+// watch delivers each arm of o once when its condition holds. It returns
+// when no arm is left or when the file or the Server is closed.
 func (s *Server) watch(o *openFile) {
 	defer s.wg.Done()
 	pf := o.f.(Pollable)
@@ -336,9 +344,9 @@ func errName(err error) string {
 var notifyActions = [...]string{"TRANARM", "CONDARM", "POLL", "POLLARM", "EDGEARM"}
 
 // notify answers _IO_NOTIFY on the open file o of the client descriptor
-// conn. Only a Pollable file supports notification; the others get ENOSYS,
-// as procnto answers for /dev/null (PORTING_NOTES, ionotify facts), and
-// package os then uses blocking I/O on them.
+// conn. Only a Pollable file supports notification. The others get
+// ENOSYS, as procnto answers for /dev/null (PORTING_NOTES, ionotify
+// facts). Package os then uses blocking I/O on them.
 func (s *Server) notify(m *neutrino.Message, msg []byte, o *openFile, conn bindKey) {
 	var n nto.IoNotify
 	if !decode(msg, &n, size(&n)) {
@@ -373,9 +381,9 @@ func (s *Server) notifyArm(rcvid neutrino.ReceiveID, n *nto.IoNotify, act int, o
 	exten := uint32(n.Flags)&nto.NOTIFY_COND_EXTEN != 0
 	if exten && n.Nfds == 0 {
 		// poll() and select() send extended conditions with the pollfd
-		// array (nfds 1 or more); the C framework refuses them without
-		// it, as ionotify() sends them, with EINVAL (notifyfacts.c; the
-		// QNX servers too: PORTING_NOTES, ionotify facts 4.3).
+		// array, so nfds is 1 or more. ionotify() sends them without it,
+		// and the C framework refuses that with EINVAL (notifyfacts.c).
+		// The QNX servers do the same (PORTING_NOTES, ionotify facts 4.3).
 		return notifyResult{fail(syscall.EINVAL), "EINVAL (extended conditions without pollfds)"}
 	}
 	want := conditions(n.Flags)
@@ -422,10 +430,10 @@ func (s *Server) notifyArm(rcvid neutrino.ReceiveID, n *nto.IoNotify, act int, o
 		newArm(false)
 		return notifyResult{fail(syscall.EAGAIN), "EAGAIN, armed"}
 	case nto.NOTIFY_ACTION_TRANARM, nto.NOTIFY_ACTION_EDGEARM:
-		// Both arm whatever holds now and fire on the next change after
-		// which the condition holds (an EDGEARM is served as a TRANARM;
-		// the C framework too armed it and delivered on the next write,
-		// notifyfacts.c).
+		// Both arm even when the condition holds now, and fire on the
+		// next change after which it holds. An EDGEARM is served as a
+		// TRANARM. The C framework also arms an EDGEARM and delivers it
+		// on the next write (notifyfacts.c).
 		if noEvent || want == 0 {
 			o.disarm(conn, want)
 			return answer(0, "disarmed")
@@ -436,18 +444,14 @@ func (s *Server) notifyArm(rcvid neutrino.ReceiveID, n *nto.IoNotify, act int, o
 	return notifyResult{fail(syscall.EINVAL), "EINVAL (action not supported)"}
 }
 
-// devctl answers _IO_DEVCTL: DCMD_ALL_GETFLAGS and DCMD_ALL_SETFLAGS,
-// which fcntl(F_GETFL) and fcntl(F_SETFL) send, for every open file; every
-// other command gets ENOTTY (isatty asks with DCMD_CHR_ISATTY).
+// devctl answers _IO_DEVCTL. It serves DCMD_ALL_GETFLAGS and
+// DCMD_ALL_SETFLAGS for every open file, which fcntl(F_GETFL) and
+// fcntl(F_SETFL) send. Every other command gets ENOTTY, including the
+// DCMD_CHR_ISATTY that isatty sends.
 func (s *Server) devctl(m *neutrino.Message, msg []byte, key bindKey) {
 	var d nto.IoDevctl
 	decode(msg, &d, size(&d))
 	dcmd := d.Dcmd
-	if dcmd != nto.DCMD_ALL_GETFLAGS && dcmd != nto.DCMD_ALL_SETFLAGS {
-		s.tracef("devctl dcmd=%#x: ENOTTY", uint32(dcmd))
-		m.RcvID.Error(syscall.ENOTTY)
-		return
-	}
 	s.mu.Lock()
 	b, ok := s.binds[key]
 	s.mu.Unlock()
@@ -456,6 +460,16 @@ func (s *Server) devctl(m *neutrino.Message, msg []byte, key bindKey) {
 		return
 	}
 	o := b.o
+	if dcmd != nto.DCMD_ALL_GETFLAGS && dcmd != nto.DCMD_ALL_SETFLAGS {
+		dv, ok := o.f.(Devctler)
+		if !ok {
+			s.tracef("devctl dcmd=%#x: ENOTTY", uint32(dcmd))
+			m.RcvID.Error(syscall.ENOTTY)
+			return
+		}
+		s.devctlFile(m, msg, &d, o, dv)
+		return
+	}
 	var r nto.IoDevctlReply
 	if dcmd == nto.DCMD_ALL_SETFLAGS {
 		var v int32
@@ -477,6 +491,54 @@ func (s *Server) devctl(m *neutrino.Message, msg []byte, key bindKey) {
 	s.tracef("devctl GETFLAGS: %#x", uint32(v))
 	r.Nbytes = uint32(size(&v))
 	m.RcvID.Reply(0, append(asBytes(&r), asBytes(&v)...))
+}
+
+// devctlFile passes the devctl message m, decoded into d, to the
+// Devctler of the open o.
+func (s *Server) devctlFile(m *neutrino.Message, msg []byte, d *nto.IoDevctl, o *openFile, dv Devctler) {
+	cmd := uint32(d.Dcmd)
+	hdr := int(size(d))
+	var r nto.IoDevctlReply
+	// The client's buffers bound the data: what it sent after the header,
+	// or the room in its reply buffer after the reply header.
+	n := min(int(d.Nbytes), max(m.Info.SrcMsgLen-hdr, m.Info.DstMsgLen-int(size(&r)), 0))
+	rcvid := m.RcvID
+	data := make([]byte, n)
+	got := 0
+	if cmd&nto.DEVDIR_TO != 0 {
+		// msg is the receive buffer, which the next receive overwrites.
+		got = copy(data, msg[min(hdr, len(msg)):])
+	}
+	s.start(rcvid, func(ctx context.Context) reply {
+		if cmd&nto.DEVDIR_TO != 0 {
+			if got < n {
+				if _, err := rcvid.Read(data[got:], hdr+got); err != nil {
+					return fail(errnoOf(err))
+				}
+			}
+		}
+		o.mu.Lock()
+		closed := o.closed
+		var info int
+		var err error
+		if !closed {
+			info, err = dv.Devctl(ctx, cmd, data)
+		}
+		o.mu.Unlock()
+		if closed {
+			return fail(syscall.EBADF)
+		}
+		s.tracef("devctl dcmd=%#x nbytes=%d: dev_info %d, %s", cmd, n, info, errName(err))
+		if err != nil {
+			return fail(errnoOf(err))
+		}
+		r.Val = int32(info)
+		if cmd&nto.DEVDIR_FROM == 0 {
+			return reply{data: asBytes(&r)}
+		}
+		r.Nbytes = uint32(n)
+		return reply{data: append(asBytes(&r), data...)}
+	})
 }
 
 // setFlags are the flags fcntl(F_SETFL) may change.

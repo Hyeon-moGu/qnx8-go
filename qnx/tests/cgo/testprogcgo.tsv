@@ -1,31 +1,34 @@
 # Uses of runtime/testdata/testprogcgo by the runtime's tests, for
-# scripts/m6-testprog.sh, which builds testprogcgo on the host for qnx,
-# runs each entry point on the target and checks its output here.
+# scripts/cgo-testprog.sh. That script builds testprogcgo on the host for
+# qnx, runs each entry point on the target and checks its output here.
 #
-# One row per use: a test function and the entry point it runs. Where a
-# test runs several entry points, or one entry point several ways, a label
-# follows the test name after "/" (the subtest name where there is one).
-# Lines starting with "#" are comments; fields are separated by one TAB;
-# "-" is an empty field. Columns:
+# Each row is one use, which is a test function and the entry point it
+# runs. Where a test runs several entry points, or one entry point several
+# ways, a label follows the test name after "/". The label is the subtest
+# name where there is one. Lines starting with "#" are comments. Fields
+# are separated by one TAB, and "-" is an empty field. The columns are:
 #
 #   test     the test function in src/runtime/*_test.go (and subtest)
-#   site     the function whose body names "testprogcgo" (the test itself,
-#            or a helper: testCrashHandler) or, for a helper that takes
-#            the entry point from its callers (testCgoPprof), the caller.
-#            The runner's completeness check derives (site, entry) pairs
-#            from the test sources and compares them with the table.
-#   harness  runTestProg: run as runTestProg/runBuiltTestProg run it
-#            (combined output; exit status not checked unless a check says
-#            so; RUNTIME_TEST_SHORT=1 in short mode). exec: the test runs
-#            the binary itself with exec.Command (no RUNTIME_TEST_SHORT).
-#   build    the build of testprogcgo the test uses: default; secret
-#            (GOEXPERIMENT=runtimesecret, as TestSecretCgo builds it);
-#            pie (-buildmode=pie)
+#   site     the function whose body names "testprogcgo". This is the test
+#            itself or a helper such as testCrashHandler. For a helper that
+#            takes the entry point from its callers (testCgoPprof), it is
+#            the caller. The runner's completeness check derives (site,
+#            entry) pairs from the test sources and compares them with the
+#            table.
+#   harness  runTestProg or exec. runTestProg runs the entry the way
+#            runTestProg and runBuiltTestProg run it. The output is
+#            combined, and the exit status is not checked unless a check
+#            says so. RUNTIME_TEST_SHORT=1 is set in short mode. With exec,
+#            the test runs the binary itself with exec.Command, without
+#            RUNTIME_TEST_SHORT.
+#   build    the build of testprogcgo the test uses. It is default, secret
+#            (GOEXPERIMENT=runtimesecret, as TestSecretCgo builds it) or
+#            pie (-buildmode=pie).
 #   entry    the entry point (argument 1 of testprogcgo)
 #   env      environment the test adds, as NAME=value words
-#   check    what the test checks, as checks joined by " && ", evaluated in
-#            order (TEXT takes backslash escapes as printf %b: \n newline,
-#            \x20 space):
+#   check    what the test checks, as checks joined by " && " and evaluated
+#            in order. TEXT takes backslash escapes as printf %b does, such
+#            as \n for a newline and \x20 for a space. The checks are:
 #              exact:TEXT        the output is TEXT
 #              prefix:TEXT       the output starts with TEXT
 #              contains:TEXT     the output contains TEXT
@@ -34,47 +37,52 @@
 #              intmax:N          the output is an integer no larger than N
 #              skipif-exact:TEXT, skipif-contains:TEXT
 #                                the test skips itself when the output is
-#                                (contains) TEXT: reported as not run,
-#                                unless an earlier check failed
-#              coro              checkCoroTestProgOutput: the first line is
-#                                "expect: X"; X == "OK" needs the rest to be
-#                                "OK\n", else the rest must contain X
-#              pprof:TOP:BOTTOM  the output names a CPU profile file; on the
+#                                or contains TEXT. This is reported as not
+#                                run, unless an earlier check failed.
+#              coro              checkCoroTestProgOutput. The first line is
+#                                "expect: X". If X is "OK", the rest must be
+#                                "OK\n". Otherwise the rest must contain X.
+#              pprof:TOP:BOTTOM  the output names a CPU profile file. On the
 #                                host, go tool pprof -tagignore=ignore
-#                                -traces, with and without the executable,
-#                                must show a trace that starts at TOP and
-#                                ends at BOTTOM (testCgoPprof's findTrace)
-#              trace:CAT,...     run twice, with GODEBUG=tracefpunwindoff=1
-#                                and 0; the output is "trace path:FILE"; on
-#                                the host, go tool trace -d=parsed of each
-#                                trace must have exactly one log event of
-#                                each category, with the same stack
-#                                (function, file and line) in both
-#              cgocheckbytes     TestCgoCheckBytes: up to 10 tries of the
-#                                entry with GODEBUG=cgocheck=0 (d1) and
-#                                without (d2), GO_CGOCHECKBYTES_TRY=try,
-#                                timed on the target; passes on the first
-#                                try with 20*d1 > d2
+#                                -traces must show a trace that starts at
+#                                TOP and ends at BOTTOM, both with and
+#                                without the executable (testCgoPprof's
+#                                findTrace).
+#              trace:CAT,...     the entry runs twice, with
+#                                GODEBUG=tracefpunwindoff=1 and 0. The
+#                                output is "trace path:FILE". On the host,
+#                                go tool trace -d=parsed of each trace must
+#                                have exactly one log event of each
+#                                category, with the same stack (function,
+#                                file and line) in both.
+#              cgocheckbytes     TestCgoCheckBytes. The entry is tried up to
+#                                10 times with GO_CGOCHECKBYTES_TRY=try and
+#                                timed on the target. Each try runs it with
+#                                GODEBUG=cgocheck=0 (d1) and without (d2).
+#                                The check passes at the first try where
+#                                20*d1 > d2.
 #   arch     any, or the only GOARCH on which the test runs the entry
 #   verdict  run, or not-run
-#   reason   "-" for run; for not-run one of:
+#   reason   "-" for run. For not-run it is one of these:
 #              os-only:OS,...    the test skips on every OS but these
 #              short             the test skips in -short mode (run with
-#                                M6TP_LONG=1)
+#                                CGOTP_LONG=1)
 #              needs-race        the test runs only in a -race build of the
 #                                runtime tests (testprogcgo built with -race)
 #              no-pie            needs -buildmode=pie, which the go command
 #                                does not support for qnx
 #              no-ucontext       needs getcontext, makecontext and
 #                                swapcontext, which the QNX 8.0 C library
-#                                does not provide; the entry point's files
-#                                are left out of the qnx build
+#                                does not provide. The entry point's files
+#                                are not built for qnx (build constraint
+#                                !qnx), and the test skips on qnx.
 #              linux-only-source the entry point is defined in a _linux.go
 #                                file, and the test runs it on linux only
 #
-# Not covered here: cmd/link's TestDWARF and TestNooptCgoBuild build
-# testprogcgo without running it (link tests); syscall_windows_test.go
-# builds testdata/testprogcgo/bigstack_windows.c on windows only.
+# The table leaves out cmd/link's TestDWARF and TestNooptCgoBuild, which
+# build testprogcgo without running it (link tests). It also leaves out
+# syscall_windows_test.go, which builds
+# testdata/testprogcgo/bigstack_windows.c on windows only.
 test	site	harness	build	entry	env	check	arch	verdict	reason
 TestCgoCrashHandler	testCrashHandler	runTestProg	default	Crash	-	exact:main: recovered done\nnew-thread: recovered done\nsecond-new-thread: recovered done\nmain-again: recovered done\n	any	run	-
 TestCgoSignalDeadlock	TestCgoSignalDeadlock	runTestProg	default	CgoSignalDeadlock	-	exact:OK\n	any	run	-

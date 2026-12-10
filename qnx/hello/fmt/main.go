@@ -1,5 +1,6 @@
-// M2 smoke test: fmt and os, which exercise the syscall package
-// (write, uname-free hostname via libc gethostname).
+// This program is a smoke test of scripts/hello-go-check.sh. It uses fmt
+// and os, which exercise the syscall package. They call write, and the
+// host name comes from gethostname in libc rather than from uname.
 package main
 
 import (

@@ -17,9 +17,9 @@ import (
 	"github.com/Hyeon-moGu/qnx8-go/qnx/tutorial/hub"
 )
 
-// ServeName attaches name (name_attach: /dev/name/local/NAME) and serves
-// the hub's messages on it until ctx is cancelled; then it detaches the
-// name and returns.
+// ServeName attaches name with name_attach, so that it appears as
+// /dev/name/local/NAME. It serves the hub's messages on it until ctx is
+// cancelled. Then it detaches the name and returns.
 func ServeName(ctx context.Context, name string, s hub.Sensors) error {
 	ch, err := neutrino.Attach(name)
 	if err != nil {
@@ -42,23 +42,24 @@ func ServeName(ctx context.Context, name string, s hub.Sensors) error {
 }
 
 // Serve receives the hub's messages and pulses on ch and answers them
-// from s, until ch is closed; then it returns nil. It is the receive loop
+// from s, until ch is closed. Then it returns nil. It is the receive loop
 // of a C server (MsgReceive, then MsgReply or MsgError) written in Go.
 //
 // The goroutine that calls Serve blocks in MsgReceive while it waits, and
-// holds an OS thread meanwhile; the Go scheduler runs the rest of the
+// holds an OS thread meanwhile. The Go scheduler runs the rest of the
 // program on other threads. Several goroutines may call Serve on the same
-// channel, like the threads of a C server's pool; one is plenty for an
+// channel, like the threads of a C server's pool. One is plenty for an
 // in-memory store.
 //
 // A client that sent HUB_MSG_WATCH is notified of every change of its
-// sensor: the store calls back on every change, from whichever goroutine
-// made it (an HTTP request, a write to /dev/hub, a message), and the
-// callback delivers the client's event with the rcvid of the watch
-// message, which stays usable after the reply. When the client goes, its
-// watches are dropped before its server connection is detached: once
-// detached, the scoid can be given to another client, which the old
-// rcvids would then reach.
+// sensor. The store calls back on every change, from the goroutine that
+// made the change. That goroutine may serve an HTTP request, a write to
+// /dev/hub or a message. The callback delivers the client's event with
+// the rcvid of the watch message, which stays usable after the reply.
+// When the client goes, its watches are dropped before its server
+// connection is detached. Once the connection is detached, the scoid can
+// be given to another client, and the old rcvids would then reach that
+// client.
 func Serve(ch *neutrino.Channel, s hub.Sensors) error {
 	w := &watches{by: make(map[neutrino.ServerConnectionID][]watch)}
 	stop := s.Watch(w.changed)
@@ -82,7 +83,7 @@ func Serve(ch *neutrino.Channel, s hub.Sensors) error {
 				w.drop(m.Pulse.SCOID)
 				m.Pulse.SCOID.Detach()
 			case PulseEvent:
-				// A pulse has no reply, so an error has nobody to go to;
+				// A pulse has no reply, so an error has nobody to go to.
 				// Add fails only for values that are not finite.
 				_, _ = s.Add(EventsSensor, float64(m.Pulse.Value))
 			}
@@ -97,8 +98,8 @@ func Serve(ch *neutrino.Channel, s hub.Sensors) error {
 }
 
 // answer replies to one message. The errors of Reply and Error are
-// ignored: they fail only if the client is gone (it was killed while
-// waiting), and then there is nobody to tell.
+// ignored. They fail only if the client was killed while it waited, and
+// then there is nobody to tell.
 func answer(m *neutrino.Message, msg []byte, s hub.Sensors, out []byte) {
 	req, err := DecodeRequest(msg)
 	if err != nil {
@@ -128,22 +129,22 @@ func answer(m *neutrino.Message, msg []byte, s hub.Sensors, out []byte) {
 func reply(m *neutrino.Message, r hub.Reading, out []byte) {
 	rep := ReplyOf(r)
 	b, err := rep.Encode(out)
-	if err != nil { // cannot happen: out is ReplySize bytes
+	if err != nil { // cannot happen, because out is ReplySize bytes
 		_ = m.Error(syscall.EIO)
 		return
 	}
 	_ = m.Reply(0, b)
 }
 
-// A watch is one HUB_MSG_WATCH: the sensor, the rcvid of the message and
-// the client's event.
+// A watch is one HUB_MSG_WATCH. It holds the sensor, the rcvid of the
+// message and the client's event.
 type watch struct {
 	name  string
 	rcvid neutrino.ReceiveID
 	ev    neutrino.Event
 }
 
-// watches are the watches of all clients, by server connection; mu
+// watches holds the watches of all clients, by server connection. mu
 // protects by. Events are delivered with mu held, so that drop cannot
 // return while a delivery with a client's rcvid is under way.
 type watches struct {
@@ -151,8 +152,8 @@ type watches struct {
 	by map[neutrino.ServerConnectionID][]watch
 }
 
-// watch answers HUB_MSG_WATCH: it keeps the watch and replies with the
-// sensor's reading (all zero if there is none yet).
+// watch answers HUB_MSG_WATCH. It keeps the watch and replies with the
+// sensor's reading, which is all zero if there is none yet.
 func (w *watches) watch(m *neutrino.Message, msg []byte, s hub.Sensors, out []byte) {
 	req, err := DecodeWatch(msg)
 	if err != nil || !hub.ValidName(req.Name) {
@@ -171,11 +172,11 @@ func (w *watches) watch(m *neutrino.Message, msg []byte, s hub.Sensors, out []by
 	reply(m, r, out)
 }
 
-// changed is the store's callback: it delivers the event of every watch
-// of the sensor, with the update count as the value (which arrives if
-// the client made the event updateable). A watch whose delivery fails
-// (the client did not register the event for the hub, EACCES, or has
-// gone, ESRCH) is dropped.
+// changed is the store's callback. It delivers the event of every watch
+// of the sensor, with the update count as the value. The value arrives if
+// the client made the event updateable. A watch is dropped when its
+// delivery fails. Delivery fails with EACCES if the client did not
+// register the event for the hub, and with ESRCH if the client has gone.
 func (w *watches) changed(r hub.Reading) {
 	w.mu.Lock()
 	defer w.mu.Unlock()

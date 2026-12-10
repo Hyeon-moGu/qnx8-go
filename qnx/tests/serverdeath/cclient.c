@@ -6,38 +6,52 @@
  * What a C client waiting on a served path gets when the server process
  * dies. The Go runtime's network poller (runtime/netpoll_qnx.go) parks a
  * goroutine until a pulse armed with ionotify() arrives from the server
- * of the descriptor; this program shows what the C library and the kernel
- * give a waiting C program instead, and what the kernel tells a process
- * whose server goes (goclient does the same for Go).
+ * of the descriptor. This program shows what the C library and the kernel
+ * give a waiting C program instead. It also shows what the kernel tells a
+ * process whose server goes. goclient does the same for Go.
  *
- * Every point starts its own server: SERVER PATH, PATH being
- * /dev/nto2-sdeath-<pid>, as a child process (cserver.c, built with QNX's
- * C framework, or goserver, built with package resmgr; both make blocking
- * readers wait, cserver.c by not replying). It waits until the path
- * exists, makes its clients wait, kills the server with SIGKILL and reaps
- * it, and reports in milliseconds after the kill ("+N ms") what each
- * waiter got. Nothing of the path's data is ever pending.
+ * Every point starts a separate server as a child process, with the
+ * command SERVER PATH. PATH is /dev/nto2-sdeath-<pid>. The server is one
+ * of these:
+ *
+ *   - cserver.c, built with QNX's C framework
+ *   - goserver, built with package resmgr
+ *
+ * Both make blocking readers wait. cserver.c does it by not replying.
+ *
+ * Each point then does this:
+ *
+ *   - waits until the path exists
+ *   - makes its clients wait
+ *   - kills the server with SIGKILL and reaps it
+ *   - reports what each waiter got, in milliseconds after the kill ("+N ms")
+ *
+ * Nothing of the path's data is ever pending.
  *
  *   read         a thread blocked in read()
- *   pollselect   a thread in poll(POLLIN, -1) on one descriptor, a
- *                thread in select(readfds, no timeout) on another, and a
- *                thread in poll(POLLIN, 4000 ms) on a third; then the next
- *                poll() and read() of each that returns
+ *   pollselect   three threads, each on a separate descriptor. One is in
+ *                poll(POLLIN, -1), one in select(readfds, no timeout) and
+ *                one in poll(POLLIN, 4000 ms). The point also reports the
+ *                next poll() and read() of each that returns.
  *   ionotify     ionotify(_NOTIFY_ACTION_POLLARM, _NOTIFY_COND_INPUT) with
  *                a pulse event registered as the Go runtime registers its
- *                own (any server, updateable value): first a control (data
- *                written through a second descriptor delivers the pulse),
- *                then the arm that is pending when the server dies
- *   coid         a channel made with _NTO_CHF_COID_DISCONNECT, a second
- *                one, and the pulses that arrive when the server dies for
- *                two opens, a dup and a side-channel connection to the
- *                server's channel; then what the dead connections answer
+ *                event, for any server and with an updateable value. A
+ *                control comes first, in which data written through a
+ *                second descriptor delivers the pulse. Then comes the arm
+ *                that is pending when the server dies.
+ *   coid         a channel made with _NTO_CHF_COID_DISCONNECT and a second
+ *                one. The point reports the pulses that arrive when the
+ *                server dies for two opens, a dup and a side-channel
+ *                connection to the server's channel. It then reports what
+ *                the dead connections answer.
  *   nameattach   the same pulses on the channel of name_attach, in a
  *                process with no other channel
  *   all          every point above, each with a fresh server
  *
  * Usage: cclient POINT SERVER
- * Run as root (the servers register a path).
+ *
+ * Run as root, because the servers register a path.
+ *
  * Build: qcc -Wall -Wextra -Werror -o sd-cclient cclient.c
  */
 #include <errno.h>
@@ -60,7 +74,7 @@
 
 static char path[64];
 static const char *server;
-static long long t_kill; /* CLOCK_MONOTONIC ns of the kill; 0 before it */
+static long long t_kill; /* CLOCK_MONOTONIC ns of the kill, or 0 before it */
 
 static long long now_ns(void) {
 	struct timespec t;
@@ -317,7 +331,7 @@ static void point_pollselect(void) {
 /* ---- ionotify --------------------------------------------------------------- */
 
 /* receive_pulses prints every pulse that arrives on chid until none has
- * arrived for ms milliseconds; it returns how many arrived. */
+ * arrived for ms milliseconds. It returns how many arrived. */
 static int receive_pulses(const char *where, int chid, int ms) {
 	int n = 0;
 	for (;;) {
@@ -452,7 +466,7 @@ static void point_nameattach(void) {
 	int f1 = open_path(O_RDONLY);
 	msleep(200);
 	kill_server(pid);
-	/* the name_attach channel also receives messages; only pulses are taken here */
+	/* the name_attach channel also receives messages, but only pulses are taken here */
 	receive_pulses("name_attach channel", na->chid, 3000);
 	if (chid != -1)
 		receive_pulses("COID_DISCONNECT channel made after it", chid, 1000);

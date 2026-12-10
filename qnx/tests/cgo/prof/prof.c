@@ -43,8 +43,9 @@ static void *worker(void *arg) {
 	return NULL;
 }
 
-// run_threads runs each job on a new thread, all at once, and returns when
-// all of them have exited: 0, or the error of pthread_create.
+// run_threads runs each job on a new thread, all at the same time. It
+// returns when all of them have exited, with 0 or the error of
+// pthread_create.
 int run_threads(struct job *jobs, int n) {
 	pthread_t t[64];
 	int i, k, r;
@@ -64,10 +65,10 @@ int run_threads(struct job *jobs, int n) {
 	return 0;
 }
 
-// probe_timers looks at every timer of the process that signals SIGPROF,
-// which in this program are the runtime's profiling timers
-// (DCMD_PROC_TIMERS on /proc/self/as lists them), and disarms it. A timer
-// whose creating thread has exited cannot be set any more: timer_settime
+// probe_timers looks at every timer of the process that signals SIGPROF
+// and disarms it. In this program these are the runtime's profiling
+// timers, and DCMD_PROC_TIMERS on /proc/self/as lists them. A timer whose
+// creating thread has exited cannot be set any more. timer_settime then
 // fails with EINVAL (qnx/tests/facts/cgo-timer.c). Profiling has stopped,
 // so disarming changes nothing for the live ones.
 void probe_timers(int *live, int *stale, int *errs) {

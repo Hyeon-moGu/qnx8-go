@@ -5,9 +5,9 @@
  */
 
 /*
- * hubload: sends HUB_MSG_SET messages to the sensor hub from one thread,
- * each waiting for its reply, and prints the round trips per second.
- * Every reply is checked: it must carry the value just sent.
+ * hubload sends HUB_MSG_SET messages to the sensor hub from one thread
+ * and prints the round trips per second. Each message waits for its
+ * reply. The program checks that every reply carries the value just sent.
  *
  *   hubload [-n COUNT] [-t SECONDS] [-s NAME]
  *

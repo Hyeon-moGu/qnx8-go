@@ -10,7 +10,7 @@ commit=$(upstream_get xsys_commit)
 cd "$QNX8GO_WORK/x-sys"
 
 if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
-    echo "uncommitted changes in $QNX8GO_WORK/x-sys; commit them first" >&2
+    echo "uncommitted changes in $QNX8GO_WORK/x-sys. Commit them first." >&2
     exit 1
 fi
 

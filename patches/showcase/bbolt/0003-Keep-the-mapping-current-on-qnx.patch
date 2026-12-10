@@ -3,31 +3,29 @@ From: qnx8go <qnx8go@invalid>
 Date: Mon, 30 Nov 2026 14:43:27 +0900
 Subject: [PATCH 3/3] Keep the mapping current on qnx
 
-bbolt reads pages, the meta pages among them, through a read-only
-MAP_SHARED mapping of the file and writes them with pwrite. On the QNX
-qnx6 file system that mapping is a copy of the file which a pwrite does
-not update, not after fsync and not after a second; only mapping the
-file again or msync(MS_INVALIDATE) of the range reloads it. Each new
-transaction therefore started from a stale meta page and reused the
-pages of the transactions before it: in a test program that commits
-10,000 keys in 100 transactions, the bucket was missing right after
-the commits, tx.Check reported "page 3: reachable freed", and the next
-update panicked with "page 2 already freed". bbolt's own tests stopped
-at the first test that opens a database, with the same check failure.
+bbolt reads pages through a read-only MAP_SHARED mapping of the file,
+the meta pages among them. It writes them with pwrite. On the QNX qnx6
+file system that mapping is a copy of the file that a pwrite does not
+update. Neither an fsync nor a wait of one second updates it. Only
+mapping the file again or msync(MS_INVALIDATE) of the range reloads it.
+Without this change, each new transaction starts from a stale meta page
+and reuses the pages of the transactions before it. A test program
+that commits 10,000 keys in 100 transactions then finds its bucket
+missing right after the commits. tx.Check reports "page 3: reachable
+freed", and the next update panics with "page 2 already freed".
 
-On qnx, wrap db.ops.writeAt whenever the file is mapped so that each
+On qnx, wrap db.ops.writeAt whenever the file is mapped, so that each
 write is followed by msync(MS_INVALIDATE) of the mapped pages it
-touched; an msync failure is returned as the write's error. Pages
-changed in the file by anything else than bbolt are still not seen
-through the mapping (TestTx_Check_CorruptPage, which corrupts a page
-with its own pwrite, fails for that reason).
+touched. An msync failure is returned as the error of the write. Pages
+that something other than bbolt changes in the file are still not seen
+through the mapping. TestTx_Check_CorruptPage corrupts a page with a
+separate pwrite and fails for that reason.
 
-The QNX behaviour is shown by qnx/tests/facts/mmapfile.c of the qnx8go
-repository, steps 2 and 7 (evidence/x86_64/facts/mmapfile.txt). With
-this change the test program passes on QNX 8.0 x86_64, and bbolt's own
-tests run through; their remaining failures are listed with their
-causes in evidence/x86_64/m8/bbolt.txt. scripts/m8-check.sh runs the
-test program with and without this change (evidence/x86_64/m8.txt).
+The QNX behaviour is shown by steps 2 and 7 of qnx/tests/facts/mmapfile.c
+in the qnx8go repository (evidence/x86_64/facts/mmapfile.txt). With
+this change the test program passes on QNX 8.0 x86_64.
+scripts/showcase-check.sh runs it with and without this change
+(evidence/x86_64/showcase.txt).
 
 diff --git a/bolt_unix.go b/bolt_unix.go
 index 9cae23a..1f8ad53 100644

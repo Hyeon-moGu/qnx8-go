@@ -3,11 +3,17 @@
 //
 //	mqttcheck [-broker tcp://HOST:PORT] [-prefix P] all
 //
-// QoS 0, 1 and 2: 10,000 messages each from one client to another, every
-// payload verified (package check); a retained message; a will message
-// published when a client process is killed with SIGKILL; 500 clients
-// connected at once, each receiving every message published to them.
-// Each check prints one line ending in PASS or FAIL; the exit status is 1
+// It checks these features:
+//
+//   - QoS 0, 1 and 2: 10,000 messages each from one client to another,
+//     with every payload verified by package check.
+//   - A retained message.
+//   - A will message, published when a client process is killed with
+//     SIGKILL.
+//   - 500 clients connected at the same time. Each one receives every
+//     message published to them.
+//
+// Each check prints one line ending in PASS or FAIL. The exit status is 1
 // if any check failed.
 package main
 
@@ -26,7 +32,7 @@ import (
 
 var (
 	broker  = flag.String("broker", "tcp://127.0.0.1:1883", "broker URL")
-	prefix  = flag.String("prefix", "m8", "prefix of topics and client IDs")
+	prefix  = flag.String("prefix", "qnx", "prefix of topics and client IDs")
 	nMsgs   = flag.Int("n", 10000, "messages per QoS level")
 	nConns  = flag.Int("clients", 500, "clients connected at once")
 	nFan    = flag.Int("fan", 100, "messages each of those clients receives")
@@ -210,7 +216,7 @@ func will() {
 }
 
 // fanout connects nConns clients that subscribe to one topic and
-// publishes nFan payloads; every client must receive all of them.
+// publishes nFan payloads. Every client must receive all of them.
 func fanout() {
 	name := fmt.Sprintf("clients-%d", *nConns)
 	topic := *prefix + "/fan"

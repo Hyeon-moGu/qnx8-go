@@ -5,32 +5,37 @@
  *
  * Facts about QNX 8.0 message passing that qnx/neutrino relies on. Each
  * section prints "fact NAME: ok ..." with what it observed, or "fact
- * NAME: FAIL ..."; the exit status is 1 if any section failed. The names
+ * NAME: FAIL ...". The exit status is 1 if any section failed. The names
  * are the ones the Go doc comments cite.
  *
  *   r-convention         sign of the error results of the _r kernel calls
- *   eintr-receive        a signal ends MsgReceive with EINTR; nothing is lost
- *   eintr-send-blocked   EINTR while SEND-blocked: the message is not delivered
- *   eintr-reply-blocked  EINTR while REPLY-blocked: delivered, reply fails;
- *                        with _NTO_CHF_UNBLOCK the client waits, server gets a pulse
+ *   eintr-receive        a signal ends MsgReceive with EINTR, and nothing is lost
+ *   eintr-send-blocked   after EINTR while SEND-blocked, the message is not
+ *                        delivered
+ *   eintr-reply-blocked  after EINTR while REPLY-blocked, the message is
+ *                        delivered and the reply fails. With _NTO_CHF_UNBLOCK
+ *                        the client waits, and the server gets a pulse.
  *   timeout-consumed     TimerTimeout applies to the very next kernel call
  *   send-timeout         a MsgSend timeout, with and without _NTO_CHF_UNBLOCK
  *   destroy              ChannelDestroy ends blocked MsgReceive and MsgSend
  *   detach               ConnectDetach ends a blocked MsgSend
- *   pulse-info           MsgReceive does not write _msg_info for a pulse;
- *                        pulse codes are 8 bits; 64-bit values
+ *   pulse-info           MsgReceive does not write _msg_info for a pulse.
+ *                        Pulse codes are 8 bits, and values are 64 bits.
  *   pulse-priority       MsgSendPulse priority -1 is the sender's priority
  *   kill-reply-blocked   a client killed while REPLY-blocked on a channel with
  *                        _NTO_CHF_UNBLOCK remains until the server replies
- *   name-open            name_attach/name_open: what the server sees
+ *   name-open            what the server sees of name_attach and name_open
  *   disconnect           the scoid stays allocated until ConnectDetach
- *   pathmgr              pathmgr_link: privilege, removal, own process
+ *   pathmgr              privilege, removal and the calling process with
+ *                        pathmgr_link
  *   combine              where a combined I/O message follows the path
  *   pathmgr-handle       pathmgr_link's handle arrives in every connect message
- *   events               MsgDeliverEvent: which events reach a client, and
- *                        for how long a rcvid can be used to deliver one
+ *   events               which events MsgDeliverEvent brings to a client, and
+ *                        for how long a rcvid can deliver one
  *
- * Run as root (pathmgr_link needs it). Build: qcc -Wall -Wextra -o facts facts.c
+ * Run as root, because pathmgr_link needs it.
+ *
+ * Build: qcc -Wall -Wextra -o facts facts.c
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -456,10 +461,11 @@ static void kill_reply_blocked(void) {
 		early == 0 ? "not ended" : "ended", pr == 0 ? p.code : 0, y, WIFSIGNALED(status) ? WTERMSIG(status) : 0);
 }
 
-/* name-open and disconnect: a name_attach server here, clients in child processes. */
+/* name-open and disconnect. A name_attach server runs here, and clients
+ * run in child processes. */
 static void name_open_fact(void) {
 	char name[64], path[96];
-	snprintf(name, sizeof name, "m7-facts-%d", getpid());
+	snprintf(name, sizeof name, "qnx8go-facts-%d", getpid());
 	snprintf(path, sizeof path, "/dev/name/local/%s", name);
 	name_attach_t *na = name_attach(NULL, name, 0);
 	if (!na) {
@@ -471,8 +477,9 @@ static void name_open_fact(void) {
 	mode_t mode = st.st_mode;
 	pid_t pid = fork();
 	if (pid == 0) {
-		/* client: name_open, open() of the path, one message; then exit
-		 * without name_close, and one more client that is interrupted. */
+		/* The client calls name_open, opens the path and sends one
+		 * message. It exits without name_close after a second message,
+		 * which is interrupted. */
 		int fd = name_open(name, 0);
 		int ofd = open(path, O_RDONLY);
 		char r[8];
@@ -519,7 +526,7 @@ static void name_open_fact(void) {
 		}
 		msgs++;
 		if (m.type == 0x0202) {
-			/* hold the reply: the client is signalled meanwhile */
+			/* hold the reply while the client is signalled */
 			clock_gettime(CLOCK_MONOTONIC, &t0);
 			msleep(300);
 			held_ms = ms_since(&t0);
@@ -563,7 +570,7 @@ static int child_stat(const char *path, int uid) {
 		if (uid >= 0) {
 			setuid(uid);
 			int chid2 = ChannelCreate(0);
-			int id = pathmgr_link("/dev/m7-facts-user", 0, 0, chid2, 0, _FTYPE_ANY, 0);
+			int id = pathmgr_link("/dev/qnx8go-facts-user", 0, 0, chid2, 0, _FTYPE_ANY, 0);
 			_exit(id == -1 ? errno : 0);
 		}
 		_exit(stat(path, &st) == 0 ? 0 : errno);
@@ -576,12 +583,12 @@ static int child_stat(const char *path, int uid) {
 static void pathmgr(void) {
 	char path[64];
 	struct stat st;
-	snprintf(path, sizeof path, "/dev/m7-facts-%d", getpid());
+	snprintf(path, sizeof path, "/dev/qnx8go-facts-%d", getpid());
 	setup(_NTO_CHF_DISCONNECT | _NTO_CHF_UNBLOCK);
 	int id = pathmgr_link(path, 0, 0, chid, 0, _FTYPE_ANY, 0);
 	int own = stat(path, &st);
 	int owne = errno;
-	/* A child's stat would block on our channel: answer it from a thread. */
+	/* A child's stat would block on our channel, so answer it from a thread. */
 	pthread_t t;
 	struct client rc = {0};
 	pthread_create(&t, NULL, answer_one, &rc);
@@ -603,7 +610,7 @@ static void pathmgr(void) {
 
 static void combine(void) {
 	char path[64], sub[96];
-	snprintf(path, sizeof path, "/dev/m7-facts-dir-%d", getpid());
+	snprintf(path, sizeof path, "/dev/qnx8go-facts-dir-%d", getpid());
 	snprintf(sub, sizeof sub, "%s/abcdefgh", path);
 	setup(_NTO_CHF_DISCONNECT | _NTO_CHF_UNBLOCK);
 	int id = pathmgr_link(path, 0, 0, chid, 7, _FTYPE_ANY, PATHMGR_FLAG_DIR);
@@ -652,10 +659,10 @@ static void combine(void) {
 		"the connect message carries the handle given to pathmgr_link (7): %u", handle);
 }
 
-/* events: a client process passes a pulse sigevent in a message and the
+/* events. A client process passes a pulse sigevent in a message, and the
  * server delivers it with MsgDeliverEvent after replying. Each step sends
- * an event with its own value; the client then waits 300 ms and reports
- * the pulses that arrived in its next message. */
+ * an event with a separate value. The client then waits 300 ms and
+ * reports the pulses that arrived in its next message. */
 enum { EV_STEP = 0x0301, EV_REPORT = 0x0302 };
 struct evmsg {
 	uint16_t type;
@@ -672,12 +679,12 @@ enum {
 	EV_SELF,      /* registered for this server */
 	EV_OTHER,     /* registered for another server process */
 	EV_ANY,       /* registered for any server */
-	EV_FIXED,     /* registered; the server changes the value */
-	EV_UPD,       /* registered updateable; the server changes the value */
-	EV_OLD,       /* registered; delivered later, in step EV_NEXT */
+	EV_FIXED,     /* registered, and the server changes the value */
+	EV_UPD,       /* registered updateable, and the server changes the value */
+	EV_OLD,       /* registered, and delivered later in step EV_NEXT */
 	EV_NEXT,      /* the server delivers EV_OLD's event with EV_OLD's rcvid */
 	EV_DETACHED,  /* the client detaches the connection it sent the event on */
-	EV_STALE,     /* on a new connection: the server delivers with EV_DETACHED's rcvid */
+	EV_STALE,     /* on a new connection, the server delivers with EV_DETACHED's rcvid */
 	EV_NSTEPS
 };
 
@@ -797,7 +804,7 @@ static void events(void) {
 	}
 	int status;
 	waitpid(pid, &status, 0);
-	/* the client has ended: the rcvid of step EV_SELF again */
+	/* the client has ended, so try the rcvid of step EV_SELF again */
 	int after = MsgDeliverEvent_r(first, &firstev);
 	teardown();
 	static const char *what[EV_NSTEPS] = { "", "not registered", "registered for this server",

@@ -1,9 +1,13 @@
-// Command callback checks calls from C into Go on QNX: C calls exported Go
-// functions on the thread it runs on, with and without allocation and
-// garbage collection in the callback, Go and C frames nested in turn, a
-// goroutine stack that grows during a callback, strings passed both ways,
-// and callbacks from several goroutines at once. It prints one line per
-// check and exits with status 1 if any check failed.
+// Command callback checks calls from C into Go on QNX. C calls exported Go
+// functions on the thread it runs on. The checks cover:
+//   - callbacks with and without allocation and garbage collection
+//   - Go and C frames nested in turn
+//   - a goroutine stack that grows during a callback
+//   - strings passed both ways
+//   - callbacks from several goroutines at the same time
+//
+// It prints one line per check and exits with status 1 if any check
+// failed.
 package main
 
 /*
@@ -133,7 +137,7 @@ func main() {
 	C.free(unsafe.Pointer(cs))
 
 	// Callbacks with allocation and collection from several goroutines,
-	// each in a C call on its own thread.
+	// each in a C call on a separate thread.
 	kept = nil
 	const workers, calls = 8, 50
 	results := make([]C.long, workers)

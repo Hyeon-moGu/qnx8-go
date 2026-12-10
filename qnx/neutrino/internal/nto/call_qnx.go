@@ -5,47 +5,51 @@
 //go:build qnx
 
 // Package nto is the C-library layer under packages neutrino and
-// neutrino/resmgr. It is internal: its functions take raw numbers and
+// neutrino/resmgr. It is internal. Its functions take raw numbers and
 // pointers and return the C results undecoded.
 //
 // # How a call reaches the C library
 //
-// There is no cgo on qnx. As golang.org/x/sys/unix does on darwin and
-// openbsd, every C function is reached through an assembly trampoline (a
-// JMP to a symbol bound with //go:cgo_import_dynamic) and the runtime's
-// entry point for package syscall, here syscall.syscall6X, pulled in with
-// //go:linkname. The runtime pushes that symbol itself
-// (runtime/sys_qnx.go), so no change to the standard library is needed.
-// syscall6X is the blocking entry point: it calls entersyscall before the
-// C function runs, so a thread blocked in MsgReceive or MsgSend gives up
-// its P and the scheduler runs other goroutines meanwhile.
+// The package does not use cgo, so that the module stays pure Go. A
+// program that uses it builds with CGO_ENABLED=0 and needs no C compiler,
+// neither on the build host nor on the target. Every C function is reached
+// through an assembly trampoline, as golang.org/x/sys/unix does on darwin
+// and openbsd. The
+// trampoline is a JMP to a symbol bound with //go:cgo_import_dynamic. The
+// call goes through the runtime's entry point for package syscall, here
+// syscall.syscall6X, pulled in with //go:linkname. The runtime pushes that
+// symbol itself (runtime/sys_qnx.go), so no change to the standard library
+// is needed. syscall6X is the blocking entry point. It calls entersyscall
+// before the C function runs, so a thread blocked in MsgReceive or MsgSend
+// gives up its P and the scheduler runs other goroutines meanwhile.
 //
-// syscall6X does not call the C function directly but callHelper
+// syscall6X does not call the C function directly. It calls callHelper
 // (asm_qnx_$GOARCH.s), a function with the C calling convention that
-// takes a *Call. On the system stack, after entersyscall, it optionally
-// blocks signals, optionally arms TimerTimeout, calls the C function with
-// up to eight arguments, reads errno, and restores the signal mask. Doing
-// this in one C-level call matters on QNX 8.0:
+// takes a *Call. On the system stack, after entersyscall, the helper
+// optionally blocks signals and optionally arms TimerTimeout. It then
+// calls the C function with up to eight arguments, reads errno and
+// restores the signal mask. Doing this in one C-level call matters on
+// QNX 8.0:
 //
 //   - TimerTimeout applies to the next kernel call the thread makes, even
-//     one that does not block: with a ClockTime call between TimerTimeout
-//     and MsgReceive the receive never timed out
-//     (qnx/tests/neutrino/facts.c, "timeout-consumed"). Between two
-//     separate Go calls the runtime may make kernel calls on the same
-//     thread (entersyscall wakes sysmon with a semaphore post, for
-//     example), so the timeout must be armed after entersyscall.
-//   - QNX has no SA_RESTART (signal.h: "not supported yet"), and a signal
-//     to a thread blocked in MsgSend returns EINTR even after the server
-//     has received the message unless the server's channel has
+//     one that does not block. With a ClockTime call between TimerTimeout
+//     and MsgReceive, the receive never times out
+//     (qnx/tests/neutrino/facts.c, "timeout-consumed"). The runtime may
+//     make kernel calls on the same thread between two separate Go calls.
+//     For example, entersyscall wakes sysmon with a semaphore post. So the
+//     timeout must be armed after entersyscall.
+//   - QNX has no SA_RESTART, and signal.h says it is "not supported yet".
+//     A signal to a thread blocked in MsgSend returns EINTR even after the
+//     server has received the message, unless the server's channel has
 //     _NTO_CHF_UNBLOCK (facts.c, "eintr-reply-blocked"). Blocking signals
 //     for the duration of the call makes such an EINTR impossible.
 //
 // Every argument slot of Call has an integer part and a pointer part, and
-// the helper passes their sum, so that pointer arguments are held in
-// unsafe.Pointer fields: the garbage collector keeps their targets alive
+// the helper passes their sum. Pointer arguments are thus held in
+// unsafe.Pointer fields. The garbage collector keeps their targets alive,
 // and the stack copier adjusts them if the goroutine stack moves before
 // the call. The Call itself is passed as a uintptr converted in the call
-// expression of a function without a Go body, which keeps it alive and in
+// expression of a function without a Go body. This keeps it alive and in
 // place until the call returns.
 package nto
 
@@ -84,8 +88,9 @@ func (c *Call) Do() uintptr {
 var callHelperAddr uintptr
 
 // BlockSignals is the set the helper blocks for calls that must not be
-// interrupted: every signal except the synchronous ones, which cannot be
-// deferred meaningfully. It is filled in by init and never changed.
+// interrupted. It holds every signal except the synchronous ones, which
+// cannot be deferred meaningfully. It is filled in by init and never
+// changed.
 var BlockSignals Sigset
 
 func init() {
@@ -117,10 +122,10 @@ func CString(s string) (*byte, error) {
 	return p, nil
 }
 
-// The C functions used by packages neutrino and resmgr, all in libc.so.6
-// (checked with nm -D against the SDP 8.0 libraries by
-// scripts/gen-neutrino.sh). The _r forms of the kernel calls return
-// -errno on failure and leave errno alone (facts.c, "r-convention").
+// The C functions used by packages neutrino and resmgr are all in
+// libc.so.6. scripts/gen-neutrino.sh checks this with nm -D against the
+// SDP 8.0 libraries. The _r forms of the kernel calls return -errno on
+// failure and leave errno alone (facts.c, "r-convention").
 
 //go:cgo_import_dynamic libc_ChannelCreate_r ChannelCreate_r "libc.so.6"
 //go:cgo_import_dynamic libc_ChannelDestroy_r ChannelDestroy_r "libc.so.6"
@@ -157,41 +162,49 @@ func CString(s string) (*byte, error) {
 //go:cgo_import_dynamic libc_pthread_kill pthread_kill "libc.so.6"
 //go:cgo_import_dynamic libc_SchedGet_r SchedGet_r "libc.so.6"
 //go:cgo_import_dynamic libc_SchedSet_r SchedSet_r "libc.so.6"
+//go:cgo_import_dynamic libc_ConnectClientInfo_r ConnectClientInfo_r "libc.so.6"
+//go:cgo_import_dynamic libc_ConnectClientInfoAble ConnectClientInfoAble "libc.so.6"
+//go:cgo_import_dynamic libc_ConnectDupFd_r ConnectDupFd_r "libc.so.6"
+//go:cgo_import_dynamic libc_procmgr_ability_lookup procmgr_ability_lookup "libc.so.6"
 //go:cgo_import_dynamic libc_errno __get_errno_ptr "libc.so.6"
 
 // Trampoline addresses, set by asm_qnx_$GOARCH.s.
 var (
-	libc_ChannelCreate_r_trampoline_addr      uintptr
-	libc_ChannelDestroy_r_trampoline_addr     uintptr
-	libc_ConnectAttach_r_trampoline_addr      uintptr
-	libc_ConnectDetach_r_trampoline_addr      uintptr
-	libc_MsgSend_r_trampoline_addr            uintptr
-	libc_MsgReceive_r_trampoline_addr         uintptr
-	libc_MsgReceivePulse_r_trampoline_addr    uintptr
-	libc_MsgReply_r_trampoline_addr           uintptr
-	libc_MsgError_r_trampoline_addr           uintptr
-	libc_MsgRead_r_trampoline_addr            uintptr
-	libc_MsgWrite_r_trampoline_addr           uintptr
-	libc_MsgSendPulse_r_trampoline_addr       uintptr
-	libc_MsgInfo_r_trampoline_addr            uintptr
-	libc_MsgSendv_r_trampoline_addr           uintptr
-	libc_MsgReplyv_r_trampoline_addr          uintptr
-	libc_MsgReadv_r_trampoline_addr           uintptr
-	libc_MsgWritev_r_trampoline_addr          uintptr
-	libc_MsgDeliverEvent_r_trampoline_addr    uintptr
-	libc_MsgRegisterEvent_r_trampoline_addr   uintptr
-	libc_MsgUnregisterEvent_r_trampoline_addr uintptr
-	libc_name_attach_trampoline_addr          uintptr
-	libc_name_detach_trampoline_addr          uintptr
-	libc_name_open_trampoline_addr            uintptr
-	libc_name_close_trampoline_addr           uintptr
-	libc_pathmgr_link_trampoline_addr         uintptr
-	libc_close_trampoline_addr                uintptr
-	libc_memcpy_trampoline_addr               uintptr
-	libc_sigfillset_trampoline_addr           uintptr
-	libc_sigdelset_trampoline_addr            uintptr
-	libc_pthread_self_trampoline_addr         uintptr
-	libc_pthread_kill_trampoline_addr         uintptr
-	libc_SchedGet_r_trampoline_addr           uintptr
-	libc_SchedSet_r_trampoline_addr           uintptr
+	libc_ChannelCreate_r_trampoline_addr        uintptr
+	libc_ChannelDestroy_r_trampoline_addr       uintptr
+	libc_ConnectAttach_r_trampoline_addr        uintptr
+	libc_ConnectDetach_r_trampoline_addr        uintptr
+	libc_MsgSend_r_trampoline_addr              uintptr
+	libc_MsgReceive_r_trampoline_addr           uintptr
+	libc_MsgReceivePulse_r_trampoline_addr      uintptr
+	libc_MsgReply_r_trampoline_addr             uintptr
+	libc_MsgError_r_trampoline_addr             uintptr
+	libc_MsgRead_r_trampoline_addr              uintptr
+	libc_MsgWrite_r_trampoline_addr             uintptr
+	libc_MsgSendPulse_r_trampoline_addr         uintptr
+	libc_MsgInfo_r_trampoline_addr              uintptr
+	libc_MsgSendv_r_trampoline_addr             uintptr
+	libc_MsgReplyv_r_trampoline_addr            uintptr
+	libc_MsgReadv_r_trampoline_addr             uintptr
+	libc_MsgWritev_r_trampoline_addr            uintptr
+	libc_MsgDeliverEvent_r_trampoline_addr      uintptr
+	libc_MsgRegisterEvent_r_trampoline_addr     uintptr
+	libc_MsgUnregisterEvent_r_trampoline_addr   uintptr
+	libc_name_attach_trampoline_addr            uintptr
+	libc_name_detach_trampoline_addr            uintptr
+	libc_name_open_trampoline_addr              uintptr
+	libc_name_close_trampoline_addr             uintptr
+	libc_pathmgr_link_trampoline_addr           uintptr
+	libc_close_trampoline_addr                  uintptr
+	libc_memcpy_trampoline_addr                 uintptr
+	libc_sigfillset_trampoline_addr             uintptr
+	libc_sigdelset_trampoline_addr              uintptr
+	libc_pthread_self_trampoline_addr           uintptr
+	libc_pthread_kill_trampoline_addr           uintptr
+	libc_SchedGet_r_trampoline_addr             uintptr
+	libc_SchedSet_r_trampoline_addr             uintptr
+	libc_ConnectClientInfo_r_trampoline_addr    uintptr
+	libc_ConnectClientInfoAble_trampoline_addr  uintptr
+	libc_ConnectDupFd_r_trampoline_addr         uintptr
+	libc_procmgr_ability_lookup_trampoline_addr uintptr
 )

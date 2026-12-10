@@ -1,10 +1,15 @@
 // Command spawnsem checks that a child started by syscall.ForkExec, which
-// uses posix_spawn on QNX, starts like a forked child: descriptors 0-2
-// closed when ProcAttr.Files is shorter, the parent's initial signal mask,
-// and the requested working directory.
+// uses posix_spawn on QNX, starts like a forked child. The child must
+// have:
+//   - descriptors 0-2 closed when ProcAttr.Files is shorter
+//   - the parent's initial signal mask
+//   - the requested working directory
 //
 // Run it through the C helper so that SIGUSR1 is blocked in the initial
-// mask:  report block ./spawnsem ./report
+// mask:
+//
+//	report block ./spawnsem ./report
+//
 // A forked child restores that mask, so the expected output is
 //
 //	files=[0]: SIGUSR1 blocked=1 fd0=open fd1=closed fd2=closed cwd=/

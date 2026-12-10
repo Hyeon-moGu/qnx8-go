@@ -10,8 +10,9 @@
 //	curl localhost:8380/sensors/temp
 //	curl -X PUT -d '{"value": 21.5}' localhost:8380/sensors/setpoint
 //
-// SIGTERM or SIGINT (slay, kill, Ctrl-C) shuts it down gracefully:
-// requests in progress are finished before it exits.
+// SIGTERM or SIGINT shuts it down gracefully, so requests in progress are
+// finished before it exits. The slay and kill commands send SIGTERM, and
+// Ctrl-C sends SIGINT.
 //
 // Usage:
 //
@@ -44,10 +45,11 @@ func main() {
 
 	st := hub.NewStore()
 	log.Printf("pid %d", os.Getpid())
-	// hub.Run starts each function in a goroutine: a function that runs
-	// concurrently with the rest of the program, scheduled by the Go
-	// runtime onto a few OS threads. Goroutines are cheap (a few KB of
-	// stack), so a server can have thousands of them.
+	// hub.Run starts each function in a goroutine. A goroutine is a
+	// function that runs concurrently with the rest of the program, and
+	// the Go runtime schedules goroutines onto a few OS threads. A
+	// goroutine needs only a few KB of stack, so a server can have
+	// thousands of them.
 	err := hub.Run(ctx,
 		func(ctx context.Context) error { return hub.Simulate(ctx, st, time.Second) },
 		func(ctx context.Context) error { return hub.ServeHTTP(ctx, *addr, hub.NewHandler(st)) },

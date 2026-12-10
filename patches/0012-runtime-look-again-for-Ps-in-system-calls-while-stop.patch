@@ -1,78 +1,71 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Tue, 1 Dec 2026 12:12:00 +0000
-Subject: [PATCH 12/14] runtime: look again for Ps in system calls while
+Subject: [PATCH 12/22] runtime: look again for Ps in system calls while
  stopping the world
 
 stopTheWorldWithSema takes the P of each goroutine in a system call
 once, right after it sets sched.gcwaiting, and then only waits for the
-other Ps to stop themselves. Two interleavings leave a P held by a
-goroutine in a system call after that one look:
+other Ps to stop themselves. Two interleavings leave a P with a
+goroutine in a system call after that one look.
 
   - reentersyscall reads sched.gcwaiting before it switches the
     goroutine to _Gsyscall. If the stopping thread sets gcwaiting and
-    looks at the P in between, it sees a _Grunning goroutine and
-    skips the P, and the goroutine enters the system call with it.
-  - setBlockOnExitSyscall fails if another thread holds the
-    goroutine's scan bit at that moment, for example sysmon's retake,
-    which may then leave the P where it is.
+    looks at the P in between, it sees a _Grunning goroutine and skips
+    the P, and the goroutine enters the system call with it.
 
-Nothing else takes such a P before the system call returns: preemptall
-skips goroutines in system calls, and sysmon, which could retake it,
-sleeps while gcwaiting is set (up to forcegcperiod/2, or until the next
-timer). The stop lasts as long as the system call. If the call waits
-for another goroutine of the same process, such as a read from a pipe
-that goroutine writes, the program stops until sysmon wakes: for 60 s,
-or for about 1 s when a runtime timer is due.
+  - setBlockOnExitSyscall fails if another thread holds the scan bit of
+    the goroutine at that moment, for example sysmon's retake, which may
+    then leave the P where it is.
 
-Before the _Psyscall state was removed, reentersyscall published
-_Psyscall before it read gcwaiting and the stopping thread took a
-_Psyscall P with a CAS, which closed both windows.
+Nothing else takes such a P before the system call returns. preemptall
+skips goroutines in system calls, and sysmon sleeps while gcwaiting is
+set. The stop lasts as long as the system call. If the call waits for
+another goroutine of the same process, such as a read from a pipe that
+the goroutine writes, the program stops until sysmon wakes.
 
-After each 100us timeout of the wait, try setBlockOnExitSyscall on
+After each 100 us timeout of the wait, try setBlockOnExitSyscall on
 every P again, under sched.lock as in the first look. The extra wait is
 then bounded by about one timeout, and the change is off the fast path.
 
-This is not a change for QNX: it is golang/go#81759, reported against
-go1.26 and go1.27 and open when this was written, with the unmodified
-release stalling on linux/amd64. Upstream change 840845 proposes the
-same remedy for the master branch, where this loop has since changed,
-and extends it to forEachP. This patch is written for go1.27.4 and
-changes stopTheWorldWithSema only; forEachP has the same two windows,
-but there sysmon stays awake and retakes the P within its usual bound.
-The patch is kept apart from the port, as the last of the series, so
-that it can be dropped when the release has a fix.
+This is not a change for QNX. It is golang/go#81759, reported against
+go1.26 and go1.27, and upstream change 840845 proposes the same remedy
+for the master branch. This patch is written for go1.27.4 and changes
+stopTheWorldWithSema only. It is kept apart from the port so that it can
+be dropped when the release has a fix.
 
-It is carried here because QNX makes the defect worse. A system call
-on QNX is a message, and its server may be a goroutine of the same
-process: a program that opens a path it serves itself. The stop then
-waits for an answer that only a stopped goroutine can give.
+It is carried here because the case is common on QNX. A system call is a
+message, and its server may be a goroutine of the same process, as in a
+program that opens a path it serves itself. The stop then waits for an
+answer that only a stopped goroutine can give.
 
-qnx/tests/stwsyscall of qnx8-go reproduces the stall with the
-unmodified release on Linux; scripts/stw-check.sh runs it with the
-release and with this series, on Linux and on a QNX 8.0 target, and
-evidence/<arch>/stwsyscall.txt holds the result.
+qnx/tests/stwsyscall of qnx8-go reproduces the stall with the unmodified
+release on Linux. scripts/stw-check.sh runs it with the release and with
+this series, on Linux and on a QNX 8.0 target.
 
 diff --git a/src/runtime/proc.go b/src/runtime/proc.go
-index db396451d3..38c3b0daa6 100644
+index 030147bce5..35273011ad 100644
 --- a/src/runtime/proc.go
 +++ b/src/runtime/proc.go
-@@ -1707,6 +1707,34 @@ func stopTheWorldWithSema(reason stwReason) worldStop {
+@@ -1707,6 +1707,37 @@ func stopTheWorldWithSema(reason stwReason) worldStop {
  				noteclear(&sched.stopnote)
  				break
  			}
 +			// A P may be held by a goroutine that is now in a system
-+			// call although the loop above did not take it: the
-+			// goroutine read sched.gcwaiting in reentersyscall before
-+			// we set it and switched to _Gsyscall after we looked at
-+			// its P, or setBlockOnExitSyscall failed because another
-+			// thread (for example sysmon's retake) held the
-+			// goroutine's scan bit for a moment. preemptall skips
-+			// goroutines in system calls, and sysmon, which could
-+			// retake the P, sleeps while sched.gcwaiting is set, so
-+			// without another look the stop lasts as long as the
-+			// system call, which may wait for a goroutine of this
-+			// process that cannot run until the world starts again.
++			// call although the loop above did not take it. This
++			// happens in two cases:
++			//   - The goroutine read sched.gcwaiting in reentersyscall
++			//     before we set it, and switched to _Gsyscall after we
++			//     looked at its P.
++			//   - setBlockOnExitSyscall failed because another thread,
++			//     for example sysmon's retake, held the goroutine's
++			//     scan bit for a moment.
++			// preemptall skips goroutines in system calls. sysmon
++			// could retake the P, but it sleeps while sched.gcwaiting
++			// is set. Without another look, the stop lasts as long as
++			// the system call. That call may wait for a goroutine of
++			// this process that cannot run until the world starts
++			// again.
 +			lock(&sched.lock)
 +			if sched.stopwait > 0 {
 +				for _, pp := range allp {

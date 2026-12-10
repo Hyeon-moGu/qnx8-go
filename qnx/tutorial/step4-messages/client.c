@@ -5,7 +5,7 @@
  */
 
 /*
- * hubclient: a C client of the sensor hub (hubmsg.h).
+ * hubclient is a C client of the sensor hub (hubmsg.h).
  *
  *   hubclient set NAME VALUE   sets a sensor, prints the new reading
  *   hubclient get NAME         prints a reading
@@ -71,7 +71,7 @@ static int watch(int coid, const char *name, long n)
 	w.type = HUB_MSG_WATCH;
 	memcpy(w.name, name, strlen(name));
 	SIGEV_PULSE_INIT(&w.event, self, SIGEV_PULSE_PRIO_INHERIT, HUB_PULSE_CHANGED, 0);
-	w.event.sigev_notify |= SIGEV_FLAG_UPDATEABLE; /* the value: the update count */
+	w.event.sigev_notify |= SIGEV_FLAG_UPDATEABLE; /* the value is the update count */
 	/* QNX 8.0 delivers only an event registered for the server. */
 	if (MsgRegisterEvent(&w.event, coid) == -1) {
 		fprintf(stderr, "hubclient: MsgRegisterEvent: %s\n", strerror(errno));

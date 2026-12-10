@@ -101,7 +101,7 @@ func start(t *testing.T, h *testHandler) (*resmgr.Server, string) {
 
 func startTrace(t *testing.T, h *testHandler, tr *tracer) (*resmgr.Server, string) {
 	t.Helper()
-	path := fmt.Sprintf("/dev/m7-rmtest-%d", os.Getpid())
+	path := fmt.Sprintf("/dev/qnx8go-rmtest-%d", os.Getpid())
 	var opts *resmgr.Options
 	if tr != nil {
 		opts = &resmgr.Options{Trace: tr.add}
@@ -197,7 +197,7 @@ func TestOS(t *testing.T) {
 		t.Error(err)
 	}
 
-	// Errors the protocol defines, and the Handler's own.
+	// Errors that the protocol defines, and an error from the Handler.
 	if _, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0); !errors.Is(err, syscall.EEXIST) {
 		t.Errorf("O_EXCL open = %v, want EEXIST", err)
 	}
@@ -207,11 +207,11 @@ func TestOS(t *testing.T) {
 	if _, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0); !errors.Is(err, syscall.EINVAL) {
 		t.Errorf("open refused by the Handler = %v, want EINVAL", err)
 	}
-	// chmod is accepted, as by the C framework's defaults, and changes
-	// nothing, since the Handler does not keep it (no AttrSetter). unlink
-	// reaches the server, which answers ENOSYS; the C library then tries
-	// the next server for the path (the one of /dev), so the caller sees
-	// that server's answer.
+	// chmod is accepted, as the C framework's defaults accept it. It
+	// changes nothing, since the Handler does not keep it (no AttrSetter).
+	// unlink reaches the server, which answers ENOSYS. The C library then
+	// tries the next server for the path, the one of /dev, so the caller
+	// sees that server's answer.
 	tr.take()
 	errChmod := os.Chmod(path, 0600)
 	errRemove := os.Remove(path)
@@ -267,7 +267,7 @@ func TestDup(t *testing.T) {
 	}
 }
 
-// TestTools runs the target's own programs on the path.
+// TestTools runs the target's shell tools on the path.
 func TestTools(t *testing.T) {
 	h := &testHandler{data: []byte("line one\nline two\n"), modTime: time.Now()}
 	_, path := start(t, h)
@@ -298,10 +298,10 @@ func TestTools(t *testing.T) {
 	waitCloses(t, h, h.opens.Load())
 }
 
-// TestHelperProcess is not a test: TestClientDies runs the test binary as
-// a client process with M7_RESMGR_HELPER set.
+// TestHelperProcess is not a test. TestClientDies runs the test binary as
+// a client process with QNX8GO_RESMGR_HELPER set.
 func TestHelperProcess(t *testing.T) {
-	path := os.Getenv("M7_RESMGR_HELPER")
+	path := os.Getenv("QNX8GO_RESMGR_HELPER")
 	if path == "" {
 		t.Skip("helper process only")
 	}
@@ -312,13 +312,13 @@ func TestHelperProcess(t *testing.T) {
 	}
 	fmt.Println("open")
 	buf := make([]byte, 1)
-	f.Read(buf) // blocks if the handler blocks; otherwise returns
+	f.Read(buf) // blocks if the handler blocks, and returns otherwise
 	time.Sleep(time.Hour)
 }
 
 func helper(t *testing.T, path string) (*exec.Cmd, chan error) {
 	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperProcess$")
-	cmd.Env = append(os.Environ(), "M7_RESMGR_HELPER="+path)
+	cmd.Env = append(os.Environ(), "QNX8GO_RESMGR_HELPER="+path)
 	stdout, _ := cmd.StdoutPipe()
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -332,8 +332,8 @@ func helper(t *testing.T, path string) (*exec.Cmd, chan error) {
 	return cmd, done
 }
 
-// TestClientDies kills a client that has the path open: the disconnect
-// pulse closes its File.
+// TestClientDies kills a client that has the path open. The disconnect
+// pulse must close its File.
 func TestClientDies(t *testing.T) {
 	h := &testHandler{data: []byte("x")}
 	_, path := start(t, h)
@@ -344,9 +344,9 @@ func TestClientDies(t *testing.T) {
 	waitCloses(t, h, 1)
 }
 
-// TestUnblock kills a client that waits in read(): the kernel keeps the
-// killed process until the server replies, the unblock pulse cancels
-// the read, and the client goes away.
+// TestUnblock kills a client that waits in read(). The kernel keeps the
+// killed process until the server replies. The unblock pulse cancels the
+// read, and the client goes away.
 func TestUnblock(t *testing.T) {
 	h := &testHandler{block: true, reading: make(chan struct{}, 1)}
 	_, path := start(t, h)
@@ -370,7 +370,7 @@ func TestUnblock(t *testing.T) {
 // TestCloseServer closes the Server while a client waits in read().
 func TestCloseServer(t *testing.T) {
 	h := &testHandler{block: true, reading: make(chan struct{}, 1)}
-	path := fmt.Sprintf("/dev/m7-rmtest-%d", os.Getpid())
+	path := fmt.Sprintf("/dev/qnx8go-rmtest-%d", os.Getpid())
 	srv, err := resmgr.Register(path, h, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -411,13 +411,13 @@ func TestCloseServer(t *testing.T) {
 	f.Close()
 }
 
-// TestRegisterTwice checks that the path cannot be registered as a
+// TestRegisterAgain checks that the path cannot be registered as a
 // directory below itself and that a second Server on the same path
 // still works after the first is closed.
 func TestRegisterAgain(t *testing.T) {
 	h := &testHandler{data: []byte("a")}
 	for i := 0; i < 3; i++ {
-		path := fmt.Sprintf("/dev/m7-rmtest-%d", os.Getpid())
+		path := fmt.Sprintf("/dev/qnx8go-rmtest-%d", os.Getpid())
 		srv, err := resmgr.Register(path, h, nil)
 		if err != nil {
 			t.Fatal(err)

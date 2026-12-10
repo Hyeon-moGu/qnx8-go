@@ -1,25 +1,29 @@
 // sysblock measures how quickly the scheduler gives the P of a goroutine
-// that blocks in a system call to the other goroutines, for system calls
-// that do not go through the network poller (regular files, pipes and
-// devices opened without O_NONBLOCK, message passing).
+// that blocks in a system call to the other goroutines. The system calls
+// measured do not go through the network poller. Such calls are those on
+// regular files, pipes and devices opened without O_NONBLOCK, and message
+// passing.
 //
-//   - block: N goroutines each call syscall.Read on the read end of a pipe
-//     made with syscall.Pipe, called directly so that the descriptor stays
-//     blocking. Reported are the time from starting the first goroutine
-//     until the last one has entered the call, the time from the first of N
-//     one-byte writes until the last reader has returned, and the number of
-//     threads the process created. All readers share one pipe because QNX
-//     limits a process to 1000 descriptors by default.
+//   - block: N goroutines each call syscall.Read on the read end of a
+//     pipe. The pipe is made with syscall.Pipe directly, so that the
+//     descriptor stays blocking. The program reports the time from
+//     starting the first goroutine until the last one has entered the
+//     call. It also reports the time from the first of N one-byte writes
+//     until the last reader has returned, and the number of threads the
+//     process created. All readers share one pipe because QNX limits a
+//     process to 1000 descriptors by default.
 //   - latency: a goroutine starts another goroutine, which goes to the run
-//     queue of its own P, and at once blocks in syscall.Read. Reported is
-//     the time until the other goroutine runs, 20 times: once with the other
-//     Ps idle, once with every other P kept busy by a CPU-bound goroutine
-//     (then only the P of the blocked goroutine can run it; not measured
-//     when there are more Ps than CPUs). Before sample k the goroutine
-//     spins for k*50 us, so that the 20 samples start at evenly spread
-//     points of a 1 ms clock tick instead of all just after one.
-//   - call cost: one-byte writes to /dev/null, the cost of a short call
-//     through the same entry point.
+//     queue of the first goroutine's P. The first goroutine then blocks
+//     immediately in syscall.Read. The program reports the time until the
+//     other goroutine runs, over 20 samples. It measures once with the
+//     other Ps idle and once with every other P kept busy by a CPU-bound
+//     goroutine. In the busy case only the P of the blocked goroutine can
+//     run the new one. The busy case is not measured when there are more
+//     Ps than CPUs. Before sample k the goroutine spins for k*50 us, so
+//     that the 20 samples start at evenly spread points of a 1 ms clock
+//     tick instead of all just after one.
+//   - call cost: one-byte writes to /dev/null, which give the cost of a
+//     short call through the same entry point.
 //
 // "sysblock idle" instead reports the CPU time used in 30 s by the process
 // doing nothing but receive from a ticker once a second.
@@ -102,7 +106,7 @@ func block(n int) {
 		}()
 	}
 	<-all
-	// The last reader recorded its time just before entering read; give
+	// The last reader recorded its time just before entering read. Give
 	// it time to get there.
 	time.Sleep(20 * time.Millisecond)
 	threads = pprof.Lookup("threadcreate").Count() - threads
@@ -172,8 +176,8 @@ func latency(busy bool) {
 		what, len(d), ms(sum/time.Duration(len(d))), ms(d[len(d)/2]), ms(d[0]), ms(d[len(d)-1]))
 }
 
-// callcost reports what one short call through the blocking entry point
-// costs: a one-byte write to /dev/null.
+// callcost reports the cost of one short call through the blocking entry
+// point, a one-byte write to /dev/null.
 func callcost() {
 	fd, err := syscall.Open("/dev/null", syscall.O_WRONLY, 0)
 	if err != nil {

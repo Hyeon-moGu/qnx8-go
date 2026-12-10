@@ -16,8 +16,9 @@ import (
 	"github.com/Hyeon-moGu/qnx8-go/qnx/tutorial/hub"
 )
 
-// TestServe runs Serve on a channel of its own (no name is attached) and
-// talks to it as a client would: messages with Send, a pulse.
+// TestServe runs Serve on a channel that the test creates, with no name
+// attached. It talks to Serve as a client would, with messages through
+// Send and with pulses.
 func TestServe(t *testing.T) {
 	ch, err := neutrino.NewChannel(neutrino.ServerFlags)
 	if err != nil {
@@ -67,7 +68,7 @@ func TestServe(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// Pulses are not answered: wait until all three have been handled.
+	// Pulses are not answered, so wait until all three have been handled.
 	for i := 0; ; i++ {
 		if r, ok := st.Get(EventsSensor); ok && r.Value == 6 {
 			break
@@ -95,9 +96,12 @@ func TestEventSize(t *testing.T) {
 }
 
 // TestWatch watches a sensor from this process with an event registered
-// for any server, and changes the sensor three times: through the store
-// as HTTP or /dev/hub would, with a message, and through the store again
-// after the watch's client connection was closed.
+// for any server. It changes the sensor three times:
+//
+//   - through the store, as HTTP or /dev/hub would
+//   - with a message
+//   - through the store again, after the client connection of the watch
+//     was closed
 func TestWatch(t *testing.T) {
 	ch, err := neutrino.NewChannel(neutrino.ServerFlags)
 	if err != nil {
@@ -157,7 +161,7 @@ func TestWatch(t *testing.T) {
 	if v := next(); v != 2 {
 		t.Errorf("second change, by a message: pulse value %d, want update 2", v)
 	}
-	st.Set("other", 1) // another sensor: no pulse
+	st.Set("other", 1) // another sensor, so no pulse
 	conn.Close()       // the watch goes with the client's last connection
 	time.Sleep(100 * time.Millisecond)
 	st.Set("setpoint", 22)

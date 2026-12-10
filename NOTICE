@@ -5,18 +5,18 @@ This repository is licensed under the BSD 3-Clause license (see LICENSE).
 The patches in patches/ modify The Go Programming Language source code,
 https://go.googlesource.com/go (mirror: https://github.com/golang/go),
 Copyright 2009 The Go Authors, BSD 3-Clause license
-(https://go.dev/LICENSE). The upstream tree is not included here; it is
+(https://go.dev/LICENSE). The upstream tree is not included here. It is
 fetched at the version recorded in UPSTREAM.
 
-Prior art consulted (no code imported so far; any imported code will be
-listed here and kept in separate, marked patches):
+Prior art consulted. No code has been imported so far. Any imported code
+will be listed here and kept in separate, marked patches.
 
   - go-qnx, a Go port for QNX Neutrino 6.5 / BlackBerry 10 (32-bit),
     https://github.com/XIAZY/go-qnx
   - qnx65-armv7-toolchain, https://github.com/luka-dev/qnx65-armv7-toolchain
 
 patches/x-sys/ modifies golang.org/x/sys, https://go.googlesource.com/sys,
-Copyright 2009 The Go Authors, BSD 3-Clause license; the tree is fetched
+Copyright 2009 The Go Authors, BSD 3-Clause license. The tree is fetched
 at the version recorded in UPSTREAM.
 
 patches/showcase/ holds patches to two third-party projects, used to show
@@ -29,13 +29,14 @@ that they build and run on QNX OS 8.0 with this port:
     madvise, the file grown to the mapping size, and the mapping kept
     current on qnx.
 
-Each of these patches is offered under the licence of the project it
+Each of these patches is offered under the license of the project it
 applies to. mochi-mqtt v2.7.9 (MIT License) and grpc-go v1.85.0 (Apache
-License 2.0) are used unmodified. scripts/m8-fetch.sh fetches the four at
-the commits pinned in qnx/showcase/VERSIONS, and the go command fetches
-the client libraries named in qnx/showcase/go.mod. No source of these
-projects is distributed here beyond the context lines of the patches.
+License 2.0) are used unmodified. scripts/showcase-fetch.sh fetches the
+four at the commits pinned in qnx/showcase/VERSIONS, and the go command
+fetches the client libraries named in qnx/showcase/go.mod. No source of
+these projects is distributed here beyond the context lines of the
+patches.
 
 QNX is a trademark of BlackBerry Limited. This project is not affiliated
 with or endorsed by BlackBerry or QNX. No QNX SDP files are distributed in
-this repository; building requires your own QNX SDP 8.0 installation.
+this repository. Building requires your own QNX SDP 8.0 installation.

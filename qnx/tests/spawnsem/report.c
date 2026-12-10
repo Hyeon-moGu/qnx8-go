@@ -1,5 +1,5 @@
-/* Helper for spawnsem: "report FILE" writes the blocked-signal state of
- * SIGUSR1 and whether descriptors 0-2 are open to FILE; "block PROG ARGS"
+/* Helper for spawnsem. "report FILE" writes the blocked-signal state of
+ * SIGUSR1 and whether descriptors 0-2 are open to FILE. "block PROG ARGS"
  * blocks SIGUSR1 and execs PROG, so that PROG starts with it blocked. */
 #include <fcntl.h>
 #include <signal.h>

@@ -1,23 +1,23 @@
 #!/usr/bin/env bash
 # Regenerate the machine-generated files of the qnx port of
-# golang.org/x/sys/unix from the QNX SDP 8.0 headers, in the x/sys checkout
-# ($QNX8GO_WORK/x-sys), for $QNX_ARCH:
+# golang.org/x/sys/unix from the QNX SDP 8.0 headers, for $QNX_ARCH.
+# Usage: scripts/xsys-gen.sh [types|errors|syscall|all]   (default all)
+# Environment: QNX_ARCH, QNX_SDP, QNX8GO_WORK (see lib.sh)
+#
+# The files are written in the x/sys checkout ($QNX8GO_WORK/x-sys):
 #
 #   unix/ztypes_qnx_$GOARCH.go    cgo -godefs types_qnx.go | mkpost.go
 #   unix/zerrors_qnx_$GOARCH.go   mkerrors.sh (runs a program on the target)
 #   unix/zsyscall_qnx_$GOARCH.go  mksyscall.go -qnx -libc
 #   unix/zsyscall_qnx_$GOARCH.s   mkasm.go
 #
-# The commands are the ones unix/mkall.sh prints (mkall.sh -n) for
-# GOOS=qnx, run with the SDP compiler as CC and scripts/qnx-run.sh as
-# GORUN. Afterwards every libc function the generated code binds is
-# checked against the dynamic symbols (nm -D) of the SDP library it is
-# bound to.
+# The commands are the ones that unix/mkall.sh -n prints for GOOS=qnx. They
+# run with the SDP compiler as CC and scripts/qnx-run.sh as GORUN.
+# Afterwards every libc function the generated code binds is checked
+# against the dynamic symbols (nm -D) of the SDP library it is bound to.
 #
-# Requires the SDP environment, the patched toolchain and (for errors) a
-# running target.
-# Usage: scripts/xsys-gen.sh [types|errors|syscall|all]   (default all)
-# Environment: QNX_ARCH, QNX_SDP, QNX8GO_WORK (see lib.sh)
+# The script needs the SDP environment and the patched toolchain. The
+# errors step also needs a running target.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
@@ -49,7 +49,7 @@ for c in "${cmds[@]}"; do
 	bash -o pipefail -c "$c"
 done
 
-# mkerrors.sh exits 0 even when cgo rejects a constant; a complete file
+# mkerrors.sh exits 0 even when cgo rejects a constant. A complete file
 # ends with the signal table.
 if [ "$what" = errors ] || [ "$what" = all ]; then
 	grep -q '^var signalList = ' "zerrors_qnx_$goarch.go" ||

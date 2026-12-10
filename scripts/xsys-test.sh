@@ -1,25 +1,25 @@
 #!/usr/bin/env bash
-# Run the tests of golang.org/x/sys (packages unix and cpu) on the QNX
+# Run the tests of golang.org/x/sys, packages unix and cpu, on the QNX
 # target.
-#
-# For each package: cross-compile the test binary in the x/sys checkout
-# ($QNX8GO_WORK/x-sys) with the patched toolchain (go test -c, GOOS=qnx),
-# run it on the target through scripts/qnx-run.sh with -test.v
-# -test.short, and save the full output to
-# evidence/$QNX_ARCH/x-sys/<import path with / as _>.txt. The summary goes
-# to SUMMARY.txt in the format of scripts/qnx-test.sh, then
-# scripts/evidence-slim.sh reduces the directory to the summary, SKIPS.txt
-# and the logs of packages that did not pass. Earlier results in the
-# directory are replaced.
-#
 # Usage: scripts/xsys-test.sh
 # Environment:
 #   QNX_ARCH, QNX8GO_WORK  see lib.sh
 #   QNX8GO_TEST_TIMEOUT  -test.timeout value (default 10m)
 #
+# For each package, the script cross-compiles the test binary in the x/sys
+# checkout ($QNX8GO_WORK/x-sys) with the patched toolchain (go test -c,
+# GOOS=qnx). It runs the binary on the target through scripts/qnx-run.sh
+# with -test.v -test.short. The full output goes to
+# evidence/$QNX_ARCH/x-sys/<import path with / as _>.txt. The summary goes
+# to SUMMARY.txt in the format of scripts/qnx-test.sh. Then
+# scripts/evidence-slim.sh reduces the directory to the summary, SKIPS.txt
+# and the logs of packages that did not pass. Earlier results in the
+# directory are replaced. Unlike a gate, the script writes there on any
+# boot of the target.
+#
 # A package is ok only if the binary exited 0 and printed its final PASS
-# line (tests run with -test.paniconexit0). Exits non-zero if a package
-# did not pass.
+# line. The tests run with -test.paniconexit0. The script exits non-zero if
+# a package did not pass.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
@@ -47,6 +47,7 @@ dirty=$(cd "$QNX8GO_GOROOT" && [ -n "$(git status --porcelain --untracked-files=
 xcommit=$(cd "$xsys" && git rev-parse HEAD)
 xdirty=$(cd "$xsys" && [ -n "$(git status --porcelain --untracked-files=no)" ] && echo " (dirty)")
 target=$(qnx_ssh uname -a)
+tinfo=$(qnx8go_target_header)
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -58,6 +59,7 @@ header() {
 	echo "# upstream: $(upstream_get tag), checkout $checkout$dirty"
 	echo "# x/sys: $(upstream_get xsys_tag) + patches/x-sys, checkout $xcommit$xdirty"
 	echo "# target: $target"
+	echo "$tinfo"
 	echo "# test binary args: $args"
 }
 
@@ -89,8 +91,8 @@ for pkg in golang.org/x/sys/unix golang.org/x/sys/cpu; do
 	[ $rc -eq 124 ] && echo "host timeout after ${hostlimit}s" >>"$log"
 	qnx_ssh "rm -f /data/var/dumper/$(basename "$bin").core" >/dev/null 2>&1 || true
 	echo "exit status: $rc" >>"$log"
-	# TestUname logs whole Utsname arrays, NUL padding included; keep
-	# the log text.
+	# TestUname logs whole Utsname arrays with their NUL padding. The NUL
+	# bytes are removed so that the log stays text.
 	sed -i 's/\x0//g' "$log"
 	qnx8go_scrub "$log"
 
@@ -109,11 +111,11 @@ for pkg in golang.org/x/sys/unix golang.org/x/sys/cpu; do
 done
 
 {
-	echo "# go test -short -v of golang.org/x/sys on QNX, one line per package (scripts/xsys-test.sh); [pass skip fail] count top-level tests"
+	echo "# go test -short -v of golang.org/x/sys on QNX, one line per package (scripts/xsys-test.sh). The [pass skip fail] counts are of top-level tests."
 	header
-	echo "# full logs are kept for packages that did not pass; skipped tests are listed in SKIPS.txt"
+	echo "# full logs are kept for packages that did not pass. Skipped tests are listed in SKIPS.txt."
 	printf '%s\n' "${summary[@]}"
 } >"$out/SUMMARY.txt"
 printf '%s\n' "${summary[@]}"
-"$here/evidence-slim.sh" "$out"
+"$here/evidence-slim.sh" "$out" || { echo "evidence-slim.sh failed with exit status $?"; failed=1; }
 exit $failed

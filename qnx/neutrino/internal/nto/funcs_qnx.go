@@ -11,16 +11,20 @@ import (
 	"unsafe"
 )
 
-// The wrappers below decode the result of the kernel calls (the _r forms,
-// which do not use errno) into a value and an error number, 0 for
-// success. The sign of the error number is not the same for all of them
-// on QNX 8.0 (facts.c, "r-convention"): the calls that return a value
-// (ChannelCreate_r, ConnectAttach_r, MsgSend_r, MsgReceive_r,
-// MsgReceivePulse_r, MsgRead_r, MsgWrite_r) and MsgReply_r return -errno,
-// while ChannelDestroy_r, ConnectDetach_r, MsgError_r, MsgSendPulse_r and
-// MsgInfo_r return +errno. Functions declared in C to return int are
-// truncated to 32 bits: the upper half of the result register is not
-// defined for them.
+// The wrappers below decode the result of a kernel call into a value and
+// an error number, 0 for success. The kernel calls are the _r forms, which
+// do not use errno. The sign of the error number is not the same for all
+// of them on QNX 8.0 (facts.c, "r-convention"):
+//
+//   - MsgReply_r and the calls that return a value return -errno. The
+//     calls that return a value are ChannelCreate_r, ConnectAttach_r,
+//     MsgSend_r, MsgReceive_r, MsgReceivePulse_r, MsgRead_r and
+//     MsgWrite_r.
+//   - ChannelDestroy_r, ConnectDetach_r, MsgError_r, MsgSendPulse_r and
+//     MsgInfo_r return +errno.
+//
+// Functions declared in C to return int are truncated to 32 bits, because
+// the upper half of the result register is not defined for them.
 
 // val decodes the result of a call that returns a value or -errno.
 func val(r int64) (int64, syscall.Errno) {
@@ -73,8 +77,9 @@ func ConnectDetach(coid int32) syscall.Errno {
 	return eok(int32(c.Do()))
 }
 
-// MsgSend is MsgSend_r(coid, smsg, slen, rmsg, rlen), with signals in mask
-// blocked and, if tflags is not 0, a TimerTimeout of ntime nanoseconds.
+// MsgSend is MsgSend_r(coid, smsg, slen, rmsg, rlen) with signals in mask
+// blocked. If tflags is not 0, a TimerTimeout of ntime nanoseconds is
+// armed first.
 func MsgSend(coid int32, smsg unsafe.Pointer, slen int, rmsg unsafe.Pointer, rlen int, mask *Sigset, tflags uint32, ntime uint64) (int64, syscall.Errno) {
 	c := Call{Fn: libc_MsgSend_r_trampoline_addr, Mask: mask, TFlags: uintptr(tflags), NTime: ntime}
 	c.Args[0] = uintptr(coid)
@@ -164,11 +169,12 @@ func MsgInfoOf(rcvid int64, info *MsgInfo) syscall.Errno {
 }
 
 // The vectored forms take an array of Iovec, whose Base fields point to Go
-// memory. The array is passed in a Ptrs slot, which keeps it (and through
-// its typed Base pointers the buffers) alive and lets the stack copier
-// adjust it before the call; during the call the goroutine is in a system
-// call and its stack does not move. MsgSendv_r, MsgReplyv_r, MsgReadv_r and
-// MsgWritev_r return -errno (facts.c, "r-convention").
+// memory. The array is passed in a Ptrs slot. This keeps the array alive,
+// and through its typed Base pointers the buffers too. It also lets the
+// stack copier adjust the array before the call. During the call the
+// goroutine is in a system call and its stack does not move. MsgSendv_r,
+// MsgReplyv_r, MsgReadv_r and MsgWritev_r return -errno (facts.c,
+// "r-convention").
 
 // MsgSendv is MsgSendv_r(coid, siov, sparts, riov, rparts), with the
 // options of MsgSend.
@@ -214,9 +220,9 @@ func MsgWritev(rcvid int64, iov *Iovec, parts int, offset int) (int64, syscall.E
 
 // The event calls return +errno (facts.c, "r-convention"). They do not
 // block, but they are made with signals blocked all the same, like the
-// name and path calls below: if one of them ever returned EINTR, it would
-// be open whether the event had been registered or delivered, and the
-// caller could neither retry nor give up safely.
+// name and path calls below. If one of them ever returned EINTR, it would
+// be open whether the event had been registered or delivered. The caller
+// could then neither retry nor give up safely.
 
 // MsgDeliverEvent is MsgDeliverEvent_r(rcvid, event).
 func MsgDeliverEvent(rcvid int64, ev *Sigevent) syscall.Errno {
@@ -227,8 +233,8 @@ func MsgDeliverEvent(rcvid int64, ev *Sigevent) syscall.Errno {
 }
 
 // MsgRegisterEvent is MsgRegisterEvent_r(event, coid). On success the
-// kernel has rewritten *ev into the registered form (SIGEV_FLAG_HANDLE
-// set, a handle in place of the connection ID).
+// kernel has rewritten *ev into the registered form. That form has
+// SIGEV_FLAG_HANDLE set and a handle in place of the connection ID.
 func MsgRegisterEvent(ev *Sigevent, coid int32) syscall.Errno {
 	c := Call{Fn: libc_MsgRegisterEvent_r_trampoline_addr, Mask: &BlockSignals}
 	c.Ptrs[0] = unsafe.Pointer(ev)
@@ -244,13 +250,13 @@ func MsgUnregisterEvent(ev *Sigevent) syscall.Errno {
 }
 
 // The C library functions below report errors in errno, which callHelper
-// reads right after the call. They are called with signals blocked: they
-// send messages to the process manager internally, and an EINTR there
-// would leave it open whether the name or path was registered.
+// reads right after the call. They are called with signals blocked,
+// because they send messages to the process manager internally. An EINTR
+// there would leave it open whether the name or path was registered.
 
 // NameAttachTo is name_attach(NULL, path, flags). It returns the
-// name_attach_t pointer as a number (the structure is C memory; read it
-// with Memcpy), or 0 and the error.
+// name_attach_t pointer as a number, or 0 and the error. The structure is
+// C memory, so read it with Memcpy.
 func NameAttachTo(path *byte, flags uint32) (uintptr, syscall.Errno) {
 	c := Call{Fn: libc_name_attach_trampoline_addr, Mask: &BlockSignals}
 	c.Ptrs[1] = unsafe.Pointer(path)
@@ -307,9 +313,9 @@ func Close(fd int32) syscall.Errno {
 	return minusOne(int32(c.Do()), c.Errno)
 }
 
-// PthreadSelf is pthread_self(): the ID of the calling thread (on QNX the
-// same number as gettid). It is only meaningful for a goroutine locked
-// to its thread.
+// PthreadSelf is pthread_self(), the ID of the calling thread. On QNX it
+// is the same number as gettid. It is only meaningful for a goroutine
+// locked to its thread.
 func PthreadSelf() int32 {
 	c := Call{Fn: libc_pthread_self_trampoline_addr}
 	return int32(c.Do())
@@ -323,10 +329,11 @@ func PthreadKill(tid int32, sig syscall.Signal) syscall.Errno {
 	return eok(int32(c.Do()))
 }
 
-// SchedGet is SchedGet_r(pid, tid, param): it fills in *p for thread tid
-// of process pid (0 and 0: the calling thread) and returns the scheduling
-// policy, or -errno (TestSched). p.Curpriority is the priority the thread
-// runs at, which differs from p.Priority while it has inherited another.
+// SchedGet is SchedGet_r(pid, tid, param). It fills in *p for thread tid
+// of process pid, where 0 and 0 mean the calling thread. It returns the
+// scheduling policy, or -errno (TestSched). p.Curpriority is the priority
+// the thread runs at. It differs from p.Priority while the thread has
+// inherited another priority.
 func SchedGet(pid, tid int32, p *SchedParam) (int32, syscall.Errno) {
 	c := Call{Fn: libc_SchedGet_r_trampoline_addr}
 	c.Args[0] = uintptr(pid)
@@ -344,6 +351,61 @@ func SchedSet(pid, tid, policy int32, p *SchedParam) syscall.Errno {
 	c.Args[2] = uintptr(policy)
 	c.Ptrs[3] = unsafe.Pointer(p)
 	return eok(int32(c.Do()))
+}
+
+// ConnectClientInfo is ConnectClientInfo_r(scoid, info, ngroups). info
+// points to a ClientInfo with room for ngroups groups in its grouplist.
+// The call returns EOK, or an error number of either sign.
+func ConnectClientInfo(scoid int32, info unsafe.Pointer, ngroups int32) syscall.Errno {
+	c := Call{Fn: libc_ConnectClientInfo_r_trampoline_addr}
+	c.Args[0] = uintptr(scoid)
+	c.Ptrs[1] = info
+	c.Args[2] = uintptr(ngroups)
+	return eok(int32(c.Do()))
+}
+
+// ConnectClientInfoAble is ConnectClientInfoAble(scoid, NULL, 0, able, n).
+// It fills in the flags of the n abilities at able. An ability is held if
+// its flags are 1 afterwards. It is not an _r form, so a result of -1 sets
+// errno.
+func ConnectClientInfoAble(scoid int32, able *ClientAble, n int32) syscall.Errno {
+	c := Call{Fn: libc_ConnectClientInfoAble_trampoline_addr}
+	c.Args[0] = uintptr(scoid)
+	c.Ptrs[3] = unsafe.Pointer(able)
+	c.Args[4] = uintptr(n)
+	r := int32(c.Do())
+	if r == -1 {
+		return syscall.Errno(c.Errno)
+	}
+	return eok(r)
+}
+
+// ConnectDupFd is ConnectDupFd_r(op, dstpid, handle, srvpid, info). It
+// returns EOK or +errno (TestDupVerify).
+func ConnectDupFd(op int32, dstpid *int64, handle *uint64, srvpid *int32, info *MsgInfoHdr) syscall.Errno {
+	c := Call{Fn: libc_ConnectDupFd_r_trampoline_addr}
+	c.Args[0] = uintptr(op)
+	c.Ptrs[1] = unsafe.Pointer(dstpid)
+	c.Ptrs[2] = unsafe.Pointer(handle)
+	c.Ptrs[3] = unsafe.Pointer(srvpid)
+	c.Ptrs[4] = unsafe.Pointer(info)
+	return eok(int32(c.Do()))
+}
+
+// ProcmgrAbilityLookup is procmgr_ability_lookup(name). It returns the ID
+// of the ability, which it creates if it does not exist yet, or -1 and
+// the error.
+func ProcmgrAbilityLookup(name *byte) (int32, syscall.Errno) {
+	c := Call{Fn: libc_procmgr_ability_lookup_trampoline_addr, Mask: &BlockSignals}
+	c.Ptrs[0] = unsafe.Pointer(name)
+	r := int32(c.Do())
+	if r < 0 {
+		if c.Errno != 0 {
+			return -1, syscall.Errno(c.Errno)
+		}
+		return -1, syscall.Errno(-r)
+	}
+	return r, 0
 }
 
 // minusOne returns errno if r is -1, else 0.

@@ -48,8 +48,8 @@ var (
 const publishStall = 15 * time.Second
 
 const (
-	clusterStream = "M8R3"
-	clusterKV     = "m8ckv"
+	clusterStream = "QNXR3"
+	clusterKV     = "qnxckv"
 )
 
 type node struct {
@@ -216,7 +216,7 @@ jetstream {
   max_file_store: 2GB
 }
 cluster {
-  name: M8C
+  name: QNXC
   listen: 127.0.0.1:%d
   routes: [nats-route://127.0.0.1:6251, nats-route://127.0.0.1:6252, nats-route://127.0.0.1:6253]
 }
@@ -261,7 +261,7 @@ cluster {
 			}
 		})
 	}
-	fmt.Printf("# cluster M8C: servers S1-S3, client ports 4251-4253, routes 6251-6253, monitoring 8251-8253, stores and logs in %s\n", dir)
+	fmt.Printf("# cluster QNXC: servers S1-S3, client ports 4251-4253, routes 6251-6253, monitoring 8251-8253, stores and logs in %s\n", dir)
 	for _, n := range nodes {
 		n.start()
 	}
@@ -295,13 +295,13 @@ cluster {
 	defer nc1.Close()
 	js1.DeleteStream(ctx, clusterStream)
 	// The reply to the create request can be lost while the routes of a
-	// cluster just formed are still exchanging interest (seen on Linux as
-	// well): the request then times out although the stream was created.
-	// Creating it again with the same configuration is harmless; the
-	// result line counts such timeouts.
+	// newly formed cluster are still exchanging interest. The request then
+	// times out although the stream was created. Linux behaves the same.
+	// Creating the stream again with the same configuration is harmless,
+	// and the result line counts such timeouts.
 	createTimeouts := 0
 	for {
-		_, err = js1.CreateStream(ctx, jetstream.StreamConfig{Name: clusterStream, Subjects: []string{"m8c.>"},
+		_, err = js1.CreateStream(ctx, jetstream.StreamConfig{Name: clusterStream, Subjects: []string{"qnxc.>"},
 			Storage: jetstream.FileStorage, Replicas: 3, Duplicates: 5 * time.Minute})
 		if err == nil {
 			break
@@ -345,7 +345,7 @@ cluster {
 	})
 	start := time.Now()
 	for i := 1; i <= n; i++ {
-		f, err := js1.PublishAsync("m8c.m", check.Payload(uint64(i), jsSize), jetstream.WithMsgID(strconv.Itoa(i)),
+		f, err := js1.PublishAsync("qnxc.m", check.Payload(uint64(i), jsSize), jetstream.WithMsgID(strconv.Itoa(i)),
 			jetstream.WithStallWait(30*time.Second))
 		if err != nil {
 			check.Fatal("cluster-publish", err)
@@ -394,9 +394,9 @@ cluster {
 		nc.Close()
 	}
 
-	// Fail-over: SIGKILL the stream leader while a client on another
-	// server publishes, one message at a time, retrying with the same
-	// message ID until it is acked.
+	// Fail-over. Kill the stream leader with SIGKILL while a client on
+	// another server publishes. The client sends one message at a time
+	// and retries with the same message ID until it is acked.
 	oldLeader, _ := streamLeader(js1, clusterStream)
 	victim := byName[oldLeader]
 	if victim == nil {
@@ -432,7 +432,7 @@ cluster {
 		begin := time.Now()
 		for {
 			pctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-			a, err := jsp.Publish(pctx, "m8c.m", check.Payload(uint64(i), jsSize), jetstream.WithMsgID(strconv.Itoa(i)))
+			a, err := jsp.Publish(pctx, "qnxc.m", check.Payload(uint64(i), jsSize), jetstream.WithMsgID(strconv.Itoa(i)))
 			cancel()
 			if err == nil {
 				now := time.Now()
@@ -517,7 +517,7 @@ cluster {
 		return after != "" && after != before
 	})
 	pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	a, perr := jsp.Publish(pctx, "m8c.m", check.Payload(uint64(n+m+1), jsSize), jetstream.WithMsgID(strconv.Itoa(n+m+1)))
+	a, perr := jsp.Publish(pctx, "qnxc.m", check.Payload(uint64(n+m+1), jsSize), jetstream.WithMsgID(strconv.Itoa(n+m+1)))
 	cancel()
 	var aseq uint64
 	if perr == nil {
@@ -546,9 +546,9 @@ cluster {
 	check.Result("cluster-shutdown", clean, "SIGTERM to all three:%s", res)
 }
 
-// watchProgress calls the check name a stall when the value f returns has
-// not changed for idle; f also describes the state for the message. The
-// returned function ends the watch.
+// watchProgress calls the check name a stall when the value that f returns
+// has not changed for idle. f also returns a description of the state for
+// the message. The returned function ends the watch.
 func watchProgress(name string, idle time.Duration, f func() (int64, string)) (stop func()) {
 	done := make(chan struct{})
 	go func() {
@@ -577,11 +577,16 @@ func watchProgress(name string, idle time.Duration, f func() (int64, string)) (s
 }
 
 // diagnose records what the servers and this process are doing after a
-// failure, while the servers keep running as they were: their monitoring
-// data and this process's goroutines (a), the same 20 s later (b), then
-// with the servers' tracing switched on by a configuration reload for 20 s
-// (c); last the servers' goroutines, which a SIGQUIT makes them write to
-// their stderr (DIR/sN.err) as they exit.
+// failure, while the servers keep running as they were. It saves these in
+// turn:
+//
+//   - snapshot a: the monitoring data of the servers and the goroutines
+//     of this process
+//   - snapshot b: the same, 20 s later
+//   - snapshot c: the same, after the tracing of the servers has been on
+//     for 20 s. A configuration reload switches the tracing on.
+//   - the goroutines of the servers, which a SIGQUIT makes them write to
+//     their stderr as they exit (DIR/sN.err)
 func diagnose(dir string, nodes []*node) {
 	dd := filepath.Join(dir, "diag")
 	os.MkdirAll(dd, 0o755)
@@ -623,8 +628,14 @@ func diagnose(dir string, nodes []*node) {
 	stamp("done")
 }
 
-// snapshot saves /varz, /connz, /routez, /jsz and /raftz of each running
-// server and the goroutines of this process, as DIR/TAG-*.
+// snapshot saves the goroutines of this process and these monitoring
+// pages of each running server as DIR/TAG-*:
+//
+//   - /varz
+//   - /connz
+//   - /routez
+//   - /jsz
+//   - /raftz
 func snapshot(dd, tag string, nodes []*node) {
 	c := http.Client{Timeout: 5 * time.Second}
 	for _, n := range nodes {
@@ -650,12 +661,12 @@ func snapshot(dd, tag string, nodes []*node) {
 }
 
 // kvFailover puts 600 keys into an R3 bucket while a watcher of all keys
-// on another server follows them, kills the bucket's stream leader in the
-// middle, and checks that the watcher saw every acked put in order. Each
-// put goes to a key of its own: the bucket keeps one value per key, so
-// with a single key the values replaced while the watcher's consumer is
-// being recreated after the fail-over are gone from the stream, and a
-// watcher can only see the current one (the same on Linux).
+// on another server follows them. It kills the stream leader of the bucket
+// in the middle and checks that the watcher saw every acked put in order.
+// Each put goes to a separate key, because the bucket keeps one value per
+// key. With a single key, the values replaced while the consumer of the
+// watcher is recreated after the fail-over are gone from the stream. A
+// watcher can then see only the current value. Linux behaves the same.
 func kvFailover(ctx context.Context, nodes []*node, byName map[string]*node) {
 	const puts, killAfter = 600, 200
 	ncA, jsA := connectTo(nodes[0], "cluster-kv-admin")
@@ -740,7 +751,7 @@ func kvFailover(ctx context.Context, nodes []*node, byName map[string]*node) {
 		return len(seen) > 0 && seen[len(seen)-1] == puts
 	})
 	mu.Lock()
-	// Every acked value must appear, in increasing order; a value may
+	// Every acked value must appear, in increasing order. A value may
 	// appear twice when a put was retried after its ack was lost.
 	missing, outOfOrder, repeats, lastV := 0, 0, 0, 0
 	for _, v := range seen {

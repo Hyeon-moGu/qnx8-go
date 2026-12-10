@@ -7,7 +7,7 @@ set -euo pipefail
 
 pidfile=$QNX8GO_IMAGE_DIR/output/qemu.pid
 if [ ! -f "$pidfile" ]; then
-    echo "no pidfile; target not running"
+    echo "target not running (no pidfile)"
     exit 0
 fi
 pid=$(cat "$pidfile")

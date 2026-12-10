@@ -1,0 +1,224 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Tue, 1 Dec 2026 12:02:00 +0000
+Subject: [PATCH 02/22] cmd/link, cmd/internal/obj: write ELF executables for
+ qnx
+
+QNX 8.0 executables are ordinary ELF64 files. These points differ from
+the other ELF ports. Each was compared with the output of the QNX SDP
+8.0 compiler and run on QNX 8.0.
+
+  - PT_INTERP is /usr/lib/ldqnx-64.so.2 on both architectures.
+
+  - x86_64 thread-local storage is variant II. %fs holds the thread
+    pointer and initial-exec variables live at negative offsets, so g is
+    reached at -8(FS), like Linux.
+
+  - aarch64 thread-local storage is variant I with a 16-byte TCB at
+    TPIDR_EL0. That is what the R_ARM64_TLS_LE handling of the arm64
+    linker already assumes.
+
+  - System calls go through libc (UsesLibc), so text may reference
+    dynamic imports directly, like OpenBSD and Solaris.
+
+  - Executables have DF_BIND_NOW and DF_1_NOW, as the SDP compiler's
+    output has. With lazy binding the first call of a libc function from
+    a signal handler would run the dynamic resolver on the signal stack.
+
+When the linker runs on QNX, it writes its output without mmap. An
+executable that was written through a shared writable mapping cannot be
+started for a moment after munmap and close. posix_spawn fails with
+ETXTBSY, while the same bytes written with write(2) start immediately
+(qnx/tests/facts/gotool-etxtbsy.c of qnx8-go). So on qnx the linker uses
+the in-heap output buffer of the systems without mmap support. The image
+is built in memory and written with write(2) when the output is closed.
+QNX charges a mapping in full when it is made, so the heap buffer costs
+no more memory. An error from the write, such as a full file system, is
+returned to the caller.
+
+diff --git a/src/cmd/internal/obj/x86/asm6.go b/src/cmd/internal/obj/x86/asm6.go
+index 64617303b5..d0c1d30b0c 100644
+--- a/src/cmd/internal/obj/x86/asm6.go
++++ b/src/cmd/internal/obj/x86/asm6.go
+@@ -2563,6 +2563,7 @@ func prefixof(ctxt *obj.Link, a *obj.Addr) int {
+ 				objabi.Hfreebsd,
+ 				objabi.Hnetbsd,
+ 				objabi.Hopenbsd,
++				objabi.Hqnx,
+ 				objabi.Hsolaris:
+ 				return 0x64 // FS
+ 
+diff --git a/src/cmd/link/internal/amd64/obj.go b/src/cmd/link/internal/amd64/obj.go
+index 3a6141b909..1afa539551 100644
+--- a/src/cmd/link/internal/amd64/obj.go
++++ b/src/cmd/link/internal/amd64/obj.go
+@@ -66,6 +66,9 @@ func Init() (*sys.Arch, ld.Arch) {
+ 			LinuxdynldMusl: "/lib/ld-musl-x86_64.so.1",
+ 			Freebsddynld:   "/libexec/ld-elf.so.1",
+ 			Openbsddynld:   "/usr/libexec/ld.so",
++			// Program interpreter of QNX 8.0 x86_64 executables, as found
++			// in the PT_INTERP of qcc output (readelf -l).
++			Qnxdynld:       "/usr/lib/ldqnx-64.so.2",
+ 			Netbsddynld:    "/libexec/ld.elf_so",
+ 			Dragonflydynld: "/usr/libexec/ld-elf.so.2",
+ 			Solarisdynld:   "/lib/amd64/ld.so.1",
+@@ -107,6 +110,7 @@ func archinit(ctxt *ld.Link) {
+ 		objabi.Hnetbsd,    /* netbsd */
+ 		objabi.Hopenbsd,   /* openbsd */
+ 		objabi.Hdragonfly, /* dragonfly */
++		objabi.Hqnx,       /* qnx */
+ 		objabi.Hsolaris:   /* solaris */
+ 		ld.Elfinit(ctxt)
+ 
+diff --git a/src/cmd/link/internal/arm64/obj.go b/src/cmd/link/internal/arm64/obj.go
+index 3d358155ba..f29a79d842 100644
+--- a/src/cmd/link/internal/arm64/obj.go
++++ b/src/cmd/link/internal/arm64/obj.go
+@@ -66,6 +66,7 @@ func Init() (*sys.Arch, ld.Arch) {
+ 
+ 			Freebsddynld:   "/usr/libexec/ld-elf.so.1",
+ 			Openbsddynld:   "/usr/libexec/ld.so",
++			Qnxdynld:       "/usr/lib/ldqnx-64.so.2", // PT_INTERP of qcc output (readelf -l)
+ 			Netbsddynld:    "/libexec/ld.elf_so",
+ 			Dragonflydynld: "XXX",
+ 			Solarisdynld:   "XXX",
+@@ -96,7 +97,8 @@ func archinit(ctxt *ld.Link) {
+ 	case objabi.Hlinux, /* arm64 elf */
+ 		objabi.Hfreebsd,
+ 		objabi.Hnetbsd,
+-		objabi.Hopenbsd:
++		objabi.Hopenbsd,
++		objabi.Hqnx:
+ 		ld.Elfinit(ctxt)
+ 		ld.HEADR = ld.ELFRESERVE
+ 		if *ld.FlagRound == -1 {
+diff --git a/src/cmd/link/internal/ld/asmb.go b/src/cmd/link/internal/ld/asmb.go
+index 2088e13be1..604f234845 100644
+--- a/src/cmd/link/internal/ld/asmb.go
++++ b/src/cmd/link/internal/ld/asmb.go
+@@ -111,6 +111,7 @@ func asmb2(ctxt *Link) {
+ 		objabi.Hlinux,
+ 		objabi.Hnetbsd,
+ 		objabi.Hopenbsd,
++		objabi.Hqnx,
+ 		objabi.Hsolaris:
+ 		asmbElf(ctxt)
+ 	}
+diff --git a/src/cmd/link/internal/ld/data.go b/src/cmd/link/internal/ld/data.go
+index 4a27db5a42..64ac6fa2e1 100644
+--- a/src/cmd/link/internal/ld/data.go
++++ b/src/cmd/link/internal/ld/data.go
+@@ -251,8 +251,8 @@ func (st *relocSymState) relocsym(s loader.Sym, P []byte) {
+ 		}
+ 
+ 		// We need to be able to reference dynimport symbols when linking against
+-		// shared libraries, and AIX, Darwin, OpenBSD and Solaris always need it.
+-		if !target.IsAIX() && !target.IsDarwin() && !target.IsSolaris() && !target.IsOpenbsd() && rs != 0 && rst == sym.SDYNIMPORT && !target.IsDynlinkingGo() && !ldr.AttrSubSymbol(rs) {
++		// shared libraries, and AIX, Darwin, OpenBSD, QNX and Solaris always need it.
++		if !target.IsAIX() && !target.IsDarwin() && !target.IsSolaris() && !target.IsOpenbsd() && !target.IsQnx() && rs != 0 && rst == sym.SDYNIMPORT && !target.IsDynlinkingGo() && !ldr.AttrSubSymbol(rs) {
+ 			if !(target.IsPPC64() && target.IsExternal() && ldr.SymName(rs) == ".TOC.") {
+ 				st.err.Errorf(s, "unhandled relocation for %s (type %d (%s) rtype %d (%s))", ldr.SymName(rs), rst, rst, rt, sym.RelocName(target.Arch, rt))
+ 			}
+diff --git a/src/cmd/link/internal/ld/elf.go b/src/cmd/link/internal/ld/elf.go
+index 949ca6a3f6..bd53219e9f 100644
+--- a/src/cmd/link/internal/ld/elf.go
++++ b/src/cmd/link/internal/ld/elf.go
+@@ -152,6 +152,7 @@ type ELFArch struct {
+ 	Openbsddynld   string
+ 	Dragonflydynld string
+ 	Solarisdynld   string
++	Qnxdynld       string
+ 
+ 	Reloc1    func(*Link, *OutBuf, *loader.Loader, loader.Sym, loader.ExtReloc, int, int64) bool
+ 	RelocSize uint32 // size of an ELF relocation record, must match Reloc1.
+@@ -1858,6 +1859,9 @@ func asmbElf(ctxt *Link) {
+ 
+ 			case objabi.Hsolaris:
+ 				interpreter = thearch.ELF.Solarisdynld
++
++			case objabi.Hqnx:
++				interpreter = thearch.ELF.Qnxdynld
+ 			}
+ 		}
+ 
+diff --git a/src/cmd/link/internal/ld/main.go b/src/cmd/link/internal/ld/main.go
+index 19ed197a20..a3399258f2 100644
+--- a/src/cmd/link/internal/ld/main.go
++++ b/src/cmd/link/internal/ld/main.go
+@@ -243,6 +243,13 @@ func Main(arch *sys.Arch, theArch Arch) {
+ 	if ctxt.HeadType == objabi.Hunknown {
+ 		ctxt.HeadType.Set(buildcfg.GOOS)
+ 	}
++	if ctxt.HeadType == objabi.Hqnx {
++		// Bind all libc functions at load time, as qcc does. Its output
++		// has DF_BIND_NOW and DF_1_NOW. With lazy binding the first call
++		// of a libc function from a signal handler would run the dynamic
++		// resolver on the signal stack.
++		*flagBindNow = true
++	}
+ 
+ 	if !*flagAslr && ctxt.BuildMode != BuildModeCShared {
+ 		Errorf("-aslr=false is only allowed for -buildmode=c-shared")
+diff --git a/src/cmd/link/internal/ld/outbuf_mmap.go b/src/cmd/link/internal/ld/outbuf_mmap.go
+index e92a06dcb2..9ad4d809fb 100644
+--- a/src/cmd/link/internal/ld/outbuf_mmap.go
++++ b/src/cmd/link/internal/ld/outbuf_mmap.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix
++//go:build unix && !qnx
+ 
+ package ld
+ 
+diff --git a/src/cmd/link/internal/ld/outbuf_nommap.go b/src/cmd/link/internal/ld/outbuf_nommap.go
+index ee63ca18fb..228700891b 100644
+--- a/src/cmd/link/internal/ld/outbuf_nommap.go
++++ b/src/cmd/link/internal/ld/outbuf_nommap.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !unix && !windows
++//go:build (!unix && !windows) || qnx
+ 
+ package ld
+ 
+diff --git a/src/cmd/link/internal/ld/sym.go b/src/cmd/link/internal/ld/sym.go
+index 6ae110602e..a6a5c8a676 100644
+--- a/src/cmd/link/internal/ld/sym.go
++++ b/src/cmd/link/internal/ld/sym.go
+@@ -83,6 +83,7 @@ func (ctxt *Link) computeTLSOffset() {
+ 		objabi.Hnetbsd,
+ 		objabi.Hopenbsd,
+ 		objabi.Hdragonfly,
++		objabi.Hqnx,
+ 		objabi.Hsolaris:
+ 		/*
+ 		 * ELF uses TLS offset negative from FS.
+diff --git a/src/cmd/link/internal/ld/target.go b/src/cmd/link/internal/ld/target.go
+index d0ce99f3e9..f77c88a251 100644
+--- a/src/cmd/link/internal/ld/target.go
++++ b/src/cmd/link/internal/ld/target.go
+@@ -176,6 +176,11 @@ func (t *Target) IsOpenbsd() bool {
+ 	return t.HeadType == objabi.Hopenbsd
+ }
+ 
++func (t *Target) IsQnx() bool {
++	t.mustSetHeadType()
++	return t.HeadType == objabi.Hqnx
++}
++
+ func (t *Target) IsFreebsd() bool {
+ 	t.mustSetHeadType()
+ 	return t.HeadType == objabi.Hfreebsd
+@@ -198,7 +203,7 @@ func (t *Target) IsBigEndian() bool {
+ func (t *Target) UsesLibc() bool {
+ 	t.mustSetHeadType()
+ 	switch t.HeadType {
+-	case objabi.Haix, objabi.Hdarwin, objabi.Hopenbsd, objabi.Hsolaris, objabi.Hwindows:
++	case objabi.Haix, objabi.Hdarwin, objabi.Hopenbsd, objabi.Hqnx, objabi.Hsolaris, objabi.Hwindows:
+ 		// platforms where we use libc for syscalls.
+ 		return true
+ 	}

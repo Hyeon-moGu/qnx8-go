@@ -3,14 +3,21 @@
 //
 //	grpccheck [-hello ADDR] [-route ADDR] [-tls -ca FILE] -db FILE all
 //
-// Unary: N SayHello calls, each reply checked, with the latency
-// distribution, and GetFeature for every feature of the database. Server
-// streaming: ListFeatures over a rectangle, compared with the database.
-// Client streaming: RecordRoute over 1,000 points, the point and feature
-// counts checked. Bidirectional: RouteChat over 10 rounds at 10 locations
-// of its own, every note that comes back checked. With -tls the route_guide
-// connection uses TLS and -hello is not used. Each check prints one line
-// ending in PASS or FAIL; the exit status is 1 if any check failed.
+// It checks these calls:
+//
+//   - Unary: N SayHello calls with every reply checked and the latency
+//     distribution reported. Then GetFeature for every feature of the
+//     database.
+//   - Server streaming: ListFeatures over a rectangle, compared with the
+//     database.
+//   - Client streaming: RecordRoute over 1,000 points, with the point and
+//     feature counts checked.
+//   - Bidirectional: RouteChat over 10 rounds at 10 locations that no
+//     other run uses. Every note that comes back is checked.
+//
+// With -tls the route_guide connection uses TLS and -hello is not used.
+// Each check prints one line ending in PASS or FAIL. The exit status is 1
+// if any check failed.
 package main
 
 import (
@@ -191,7 +198,7 @@ func routeGuide(db []feature) {
 			p = &rg.Point{Latitude: f.Location.Latitude, Longitude: f.Location.Longitude}
 			known++
 		} else {
-			// Off the grid of the database: odd coordinates.
+			// Odd coordinates lie off the grid of the database.
 			p = &rg.Point{Latitude: int32(r.IntN(180000000)-90000000) | 1, Longitude: int32(r.IntN(360000000)-180000000) | 1}
 		}
 		if err := rs.Send(p); err != nil {
@@ -206,7 +213,7 @@ func routeGuide(db []feature) {
 		"1000 points sent, %d of them features: summary %d points, %d features, distance %d m", known, sum.GetPointCount(),
 		sum.GetFeatureCount(), sum.GetDistance())
 
-	// Bidirectional: in round k, a note at each of 10 locations; the
+	// Bidirectional: in round k, send a note at each of 10 locations. The
 	// server answers with all k notes at that location so far.
 	chat, err := c.RouteChat(ctx)
 	if err != nil {

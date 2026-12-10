@@ -13,8 +13,8 @@ import (
 )
 
 // The vectored forms of Send, Reply, Read and Write take the message in
-// several buffers (an iov_t array in C): the kernel gathers the parts in
-// order, or scatters into them, so that a header and a payload need not be
+// several buffers, like an iov_t array in C. The kernel gathers the parts
+// in order, or scatters into them. A header and a payload then need not be
 // copied into one buffer first. Up to maxStackParts parts are passed
 // without allocating.
 
@@ -48,10 +48,10 @@ func first(v []nto.Iovec) *nto.Iovec {
 
 // SendV is Send with the message gathered from the parts of msg and the
 // reply scattered into the parts of reply, in order (MsgSendv). It
-// returns the status the server gave; the reply fills the parts one after
+// returns the status the server gave. The reply fills the parts one after
 // another, up to their total size. Signals are blocked on the thread for
-// the duration of the call, for the reasons given at Send: MsgSendv
-// blocks exactly as MsgSend does.
+// the duration of the call, for the reasons given at Send, because
+// MsgSendv blocks exactly as MsgSend does.
 func (c *Connection) SendV(msg, reply [][]byte) (int, error) {
 	if c.closed.Load() {
 		return 0, closedErr("send")
@@ -69,9 +69,10 @@ func (c *Connection) SendV(msg, reply [][]byte) (int, error) {
 }
 
 // ReplyV is Reply with the reply data gathered from parts (MsgReplyv).
-// status must not be negative (see Reply). MsgReplyv, like MsgReply, does
-// not block: the client is waiting for the reply, so the kernel copies the
-// data at once; it is called, as Reply is, without blocking signals.
+// status must not be negative (see Reply). MsgReplyv does not block, like
+// MsgReply. The client is waiting for the reply, so the kernel copies the
+// data immediately. ReplyV calls it without blocking signals, as Reply
+// does.
 func (r ReceiveID) ReplyV(status int, parts [][]byte) error {
 	if status < 0 {
 		return errnoErr("MsgReplyv", syscall.EINVAL)
@@ -84,11 +85,11 @@ func (r ReceiveID) ReplyV(status int, parts [][]byte) error {
 	return nil
 }
 
-// ReadV is Read into several buffers (MsgReadv): it copies message bytes
-// from offset off of the client's message into the parts in order and
+// ReadV is Read into several buffers (MsgReadv). It copies message bytes
+// from offset off of the client's message into the parts in order. It
 // returns the number of bytes copied, 0 at the end of the message. Like
-// MsgRead it does not block (the client waits for the reply and its
-// message stays where it is).
+// MsgRead it does not block, because the client waits for the reply and
+// its message stays where it is.
 func (r ReceiveID) ReadV(parts [][]byte, off int) (int, error) {
 	var a [maxStackParts]nto.Iovec
 	v := iovecs(&a, parts)
@@ -99,9 +100,9 @@ func (r ReceiveID) ReadV(parts [][]byte, off int) (int, error) {
 	return int(n), nil
 }
 
-// WriteV is Write from several buffers (MsgWritev): it copies the parts,
-// in order, into the client's reply buffer at offset off, truncated to
-// the buffer, and returns the number of bytes copied. It does not block.
+// WriteV is Write from several buffers (MsgWritev). It copies the parts in
+// order into the client's reply buffer at offset off, truncated to the
+// buffer. It returns the number of bytes copied. It does not block.
 func (r ReceiveID) WriteV(parts [][]byte, off int) (int, error) {
 	var a [maxStackParts]nto.Iovec
 	v := iovecs(&a, parts)

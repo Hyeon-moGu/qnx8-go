@@ -1,36 +1,39 @@
-// roundtrip measures a request/reply exchange (32 bytes out, "+OK\r\n"
-// back) between two goroutines of one process through the network poller,
-// and the same exchange where the poller is not on both ends of it:
+// roundtrip measures a request and reply exchange between two goroutines
+// of one process through the network poller. The request is 32 bytes and
+// the reply is "+OK\r\n". It also measures the same exchange where the
+// poller is not on both ends of it.
 //
 //	roundtrip [-n N] [-d DURATION] [-cpuprofile FILE] [-trace FILE] [mode]
 //
-// Modes (one end is the client, which times each round trip; the other end,
-// the server, reads a request and writes the reply):
+// One end is the client, which times each round trip. The other end is
+// the server, which reads a request and writes the reply. The modes are:
 //
-//   - goroutines: a TCP connection on 127.0.0.1, both ends goroutines;
-//     run once with the default GOMAXPROCS and once with GOMAXPROCS=1;
-//   - locked: the same, each goroutine locked to its OS thread;
-//   - child: the server end in a child process (the same program);
-//   - raw: no network poller: blocking sockets of package syscall, each end
-//     a goroutine locked to its thread;
-//   - pipe: two pipes (os.Pipe), one per direction, both ends goroutines;
-//   - unix: a Unix stream socket, both ends goroutines;
-//   - pairs1, pairs4, pairs16, pairs64: that many TCP connections at once,
-//     each with its own two goroutines, for DURATION; reports round trips
-//     per second over all connections and the distribution of the round
-//     trip time. A connection that makes no progress for 5 s is reported
-//     as stuck (with the goroutine stacks) and the program exits with
-//     status 3; a missed wake-up shows this way;
-//   - stream: no round trips but a bulk transfer, in which the reader
-//     almost always finds data: one goroutine writes 64 KB at a time to a
-//     TCP connection for DURATION while another reads with a 64 KB buffer;
-//     reports MB per second and the CPU time per MB; run once with the
-//     default GOMAXPROCS and once with GOMAXPROCS=1;
+//   - goroutines: a TCP connection on 127.0.0.1, both ends goroutines. It
+//     runs once with the default GOMAXPROCS and once with GOMAXPROCS=1.
+//   - locked: the same, each goroutine locked to its OS thread.
+//   - child: the server end in a child process that runs the same program.
+//   - raw: no network poller. Each end is a goroutine locked to its thread
+//     that uses blocking sockets of package syscall.
+//   - pipe: two pipes (os.Pipe), one per direction, both ends goroutines.
+//   - unix: a Unix stream socket, both ends goroutines.
+//   - pairs1, pairs4, pairs16, pairs64: that many TCP connections at the
+//     same time, each with two goroutines, for DURATION. The mode reports
+//     round trips per second over all connections and the distribution of
+//     the round trip time. A connection that makes no progress for 5 s is
+//     reported as stuck with the goroutine stacks, and the program exits
+//     with status 3. A missed wake-up shows this way.
+//   - stream: a bulk transfer instead of round trips, in which the reader
+//     almost always finds data. One goroutine writes 64 KB at a time to a
+//     TCP connection for DURATION while another reads with a 64 KB buffer.
+//     The mode reports MB per second and the CPU time per MB. It runs once
+//     with the default GOMAXPROCS and once with GOMAXPROCS=1.
 //   - idle: 16 TCP connections with a goroutine blocked in Read on each
-//     end, for 30 s; reports the CPU time the process used meanwhile.
+//     end, for 30 s. The mode reports the CPU time the process used
+//     meanwhile.
 //
-// The round-trip result lines end with the CPU time (user and system) the
-// process used per round trip; in child mode, that of the parent alone.
+// The round-trip result lines end with the CPU time (user and system) that
+// the process used per round trip. In child mode, that is the time of the
+// parent alone.
 //
 // Without a mode, every mode except idle runs, each in a new process, and
 // the command line of each run is printed before its result.
@@ -117,7 +120,7 @@ func cpuTime() time.Duration {
 var cpu time.Duration
 
 // measure starts the profiler and the tracer if asked, runs f, and stops
-// them; it sets cpu.
+// them. It sets cpu.
 func measure(f func()) {
 	c0 := cpuTime()
 	defer func() { cpu = cpuTime() - c0 }()
@@ -242,9 +245,9 @@ func childMode() {
 	report("child", d, total)
 }
 
-// rawMode is the exchange without the network poller: blocking sockets
-// made with package syscall, each end a goroutine locked to its OS thread
-// that blocks in read(2).
+// rawMode is the exchange without the network poller. It uses blocking
+// sockets made with package syscall. Each end is a goroutine locked to its
+// OS thread that blocks in read(2).
 func rawMode() {
 	ls, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_STREAM, 0)
 	check(err)
@@ -315,8 +318,8 @@ func (fd rawConn) Write(b []byte) (int, error) {
 
 func (fd rawConn) Close() error { return syscall.Close(int(fd)) }
 
-// pairsMode runs n connections at once for *dflag and watches that every
-// one of them makes progress.
+// pairsMode runs n connections at the same time for *dflag and watches
+// that every one of them makes progress.
 func pairsMode(n int) {
 	const stuckAfter = 5 * time.Second
 	type pair struct {
@@ -429,7 +432,7 @@ func idleMode() {
 }
 
 // streamMode measures a bulk transfer, where the reader almost always
-// finds data: one goroutine writes 64 KB at a time to a TCP connection on
+// finds data. One goroutine writes 64 KB at a time to a TCP connection on
 // 127.0.0.1 for *dflag while another reads it with a 64 KB buffer.
 func streamMode() {
 	c, s := tcpPair()

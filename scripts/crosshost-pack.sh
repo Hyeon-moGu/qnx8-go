@@ -1,40 +1,42 @@
 #!/usr/bin/env bash
-# Build the Go toolchain of $QNX8GO_WORK/go for another host (Windows or
-# macOS) and assemble a GOROOT for that host, so that programs for GOOS=qnx
-# can be built there without the QNX SDP and without a C compiler.
+# Build the Go toolchain of $QNX8GO_WORK/go for another host, Windows or
+# macOS, and assemble a GOROOT for that host. Programs for GOOS=qnx can then
+# be built there without the QNX SDP and without a C compiler.
+# Usage: scripts/crosshost-pack.sh [--no-build] <goos/goarch> <outdir>
+#   <goos/goarch>  windows/amd64, darwin/arm64 or darwin/amd64
+#   --no-build     use the binaries that go install left last time
+# Environment: QNX8GO_WORK (see lib.sh)
+#   GOCACHE  passed to go install
 #
-# The toolchain is cross-compiled with the Linux toolchain of the checkout
-# (scripts/build-go.sh must have run), with the flags that cmd/dist uses for
-# release builds:
+# The toolchain is cross-compiled with the Linux toolchain of the checkout,
+# so scripts/build-go.sh must have run. The build uses the flags that
+# cmd/dist uses for release builds:
 #   GOOS=<goos> GOARCH=<goarch> CGO_ENABLED=0 \
 #   GOFLAGS='-trimpath -ldflags=-w -gcflags=cmd/...=-dwarf=false' go install cmd
-# which leaves bin/<goos>_<goarch>/{go,gofmt}[.exe] and
+# The command leaves bin/<goos>_<goarch>/{go,gofmt}[.exe] and
 # pkg/tool/<goos>_<goarch>/ in the checkout. The GOROOT for the host holds:
 #   bin/go, bin/gofmt          the host binaries (.exe on Windows)
-#   pkg/tool/<goos>_<goarch>/  compile, link, asm, vet, cgo, ...
+#   pkg/tool/<goos>_<goarch>/  compile, link, asm, vet, cgo and the others
 #   pkg/include/               headers for assembly files
 #   src/                       the whole source tree without .git
 #   lib/time/zoneinfo.zip, lib/fips140/
 #   go.env, VERSION, LICENSE, PATENTS
-#   .qnx8go-crosshost          marker: host platform and the checkout commit
+#   .qnx8go-crosshost          marker with the host platform and the
+#                              checkout commit
 #
-# src/ contains files that make.bash generated (git ignores them). They are
-# listed and checked: in this Go version they depend only on the version and
-# on the environment of make.bash (CC, CXX, PKG_CONFIG, GO_LDSO,
-# GOEXPERIMENT, CGO_ENABLED, ...), not on the host platform or the GOROOT
-# path (cmd/dist writes runtime.GOOS and runtime.GOARCH into
-# internal/buildcfg, and cmd/go finds GOROOT from its own executable). The
-# script stops if one of them contains the build host's GOROOT, home
-# directory or GOHOSTOS, because the copy would then be wrong for the host.
+# src/ contains files that make.bash generated, which git ignores. They are
+# listed and checked. In this Go version they depend only on the version
+# and on the environment of make.bash, such as CC, CXX, PKG_CONFIG,
+# GO_LDSO, GOEXPERIMENT and CGO_ENABLED. They do not depend on the host
+# platform or the GOROOT path. cmd/dist writes runtime.GOOS and
+# runtime.GOARCH into internal/buildcfg, and cmd/go finds GOROOT from the
+# path of its executable. The script stops if one of the files contains the
+# GOROOT, home directory or GOHOSTOS of the build host, because the copy
+# would then be wrong for the host.
 #
 # The output directory is replaced. It must not exist, be empty, or hold the
-# marker file of an earlier run.
-#
-# Usage: scripts/crosshost-pack.sh [--no-build] <goos/goarch> <outdir>
-#   <goos/goarch>  windows/amd64 | darwin/arm64 | darwin/amd64
-#   --no-build     use the binaries that go install left last time
-# Environment: QNX8GO_WORK (see lib.sh); GOCACHE (passed to go install).
-# Host paths in the output are shown with the home directory as /home/user.
+# marker file of an earlier run. Host paths in the output are shown with
+# the home directory as /home/user.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
@@ -61,9 +63,9 @@ hgoarch=${plat#*/}
 scrub() { sed -e "s#$HOME/#/home/user/#g" -e "s#$HOME\$#/home/user#g"; }
 
 go=$QNX8GO_GOROOT/bin/go
-[ -x "$go" ] || { echo "no host toolchain at $(echo "$go" | scrub); run scripts/build-go.sh" >&2; exit 2; }
+[ -x "$go" ] || { echo "no host toolchain at $(echo "$go" | scrub). Run scripts/build-go.sh." >&2; exit 2; }
 if [ -e "$out" ] && [ ! -f "$out/.qnx8go-crosshost" ] && [ -n "$(ls -A "$out")" ]; then
-	echo "refusing to replace $(echo "$out" | scrub): not empty and not made by this script" >&2
+	echo "refusing to replace $(echo "$out" | scrub), which is not empty and was not made by this script" >&2
 	exit 2
 fi
 
@@ -89,7 +91,8 @@ for f in "$bin/go$exe" "$bin/gofmt$exe" "$tool/compile$exe" "$tool/link$exe" "$t
 done
 "$go" version -m "$bin/go$exe" | grep -E '^\s+build\s' | sed 's/^\s*/#   bin\/go /'
 
-# Generated sources: what make.bash wrote that git does not track.
+# Generated sources are the files that make.bash wrote and git does not
+# track.
 echo "# generated files in src/ (untracked, written by cmd/dist):"
 gen=$(cd "$QNX8GO_GOROOT" && git ls-files --others --ignored --exclude-standard src)
 bad=0
@@ -101,7 +104,7 @@ for f in $gen; do
 	echo "#   $f $(sha256sum "$p" | cut -c1-16) ${host:-host-independent}"
 	[ -z "$host" ] || bad=1
 done
-[ $bad -eq 0 ] || { echo "generated files embed the build host; regenerate them for $plat" >&2; exit 1; }
+[ $bad -eq 0 ] || { echo "generated files embed the build host. Regenerate them for $plat." >&2; exit 1; }
 
 rm -rf "$out"
 mkdir -p "$out/bin" "$out/pkg/tool" "$out/lib/time"

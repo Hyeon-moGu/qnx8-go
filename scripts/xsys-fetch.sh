@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Fetch the pinned golang.org/x/sys (xsys_repo, xsys_tag, xsys_commit in
-# UPSTREAM: the version the pinned Go tree vendors) into $QNX8GO_WORK/x-sys.
-# Idempotent; fails if the tag does not resolve to the pinned commit.
+# Fetch the pinned golang.org/x/sys into $QNX8GO_WORK/x-sys. The pin is
+# xsys_repo, xsys_tag and xsys_commit in UPSTREAM, the version that the
+# pinned Go tree vendors. The script is idempotent. It fails if the tag does
+# not resolve to the pinned commit.
 # Usage: scripts/xsys-fetch.sh
 # Environment: QNX8GO_WORK (see lib.sh)
 set -euo pipefail

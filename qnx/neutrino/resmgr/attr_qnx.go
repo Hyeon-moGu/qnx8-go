@@ -8,6 +8,7 @@ package resmgr
 
 import (
 	"context"
+	"encoding/binary"
 	"fmt"
 	"os"
 	"syscall"
@@ -28,13 +29,13 @@ const (
 )
 
 // Attr is a change of a path's attributes, as chmod(2), chown(2) and
-// utime(2) make it: only the fields that Set names are meaningful.
+// utime(2) make it. Only the fields that Set names are meaningful.
 type Attr struct {
 	Set  AttrMask
 	Mode os.FileMode // the new permission bits (os.ModePerm)
-	// The new owner; -1 leaves one of them as it is, as with chown(2).
+	// The new owner. A field set to -1 keeps its value, as with chown(2).
 	UID, GID int
-	// The new times; a zero Time leaves that time as it is
+	// The new times. A zero Time leaves that time as it is
 	// (utimensat's UTIME_OMIT). utime(path, NULL) and touch set both to
 	// the present time.
 	Atime, Mtime time.Time
@@ -42,13 +43,16 @@ type Attr struct {
 
 // An AttrSetter is a Handler that keeps what chmod, chown and utime set,
 // and reports it in later stats (Info). Without one, the Server accepts
-// the three calls and changes nothing, so that the programs that make
-// them as a matter of course (touch, cp -p, mv between directories, which
-// copies) work; the C framework's defaults accept them too, and keep the
-// change in the attribute structure (qnx/tests/neutrino/dirfacts.c, run
-// as root). The Server does not check the client's permission; an
-// AttrSetter may refuse a change with an error (os.ErrPermission,
-// syscall.EPERM, ...).
+// the three calls and changes nothing. Programs that make these calls as
+// a matter of course thus keep working. They include touch, cp -p, and
+// mv between directories, which copies. The C framework's defaults also
+// accept the calls, and they keep the change in the attribute structure
+// (qnx/tests/neutrino/dirfacts.c, run as root).
+//
+// The Server checks that the client may make the change before it calls
+// SetAttr, unless Options.NoAccessCheck is set ("Permissions" in the
+// package documentation). An AttrSetter may also refuse a change, with an
+// error such as os.ErrPermission or syscall.EPERM.
 type AttrSetter interface {
 	SetAttr(ctx context.Context, a Attr) error
 }
@@ -74,9 +78,9 @@ func decodeAttr(msg []byte, now time.Time) (Attr, string, bool) {
 		return a, fmt.Sprintf("chown uid=%d gid=%d", c.Uid, c.Gid), true
 	case nto.IO_UTIME, nto.IO_UTIME64:
 		// futimens sends _IO_UTIME in the 40-byte form of _io_utime64
-		// (dirfacts.c), whose fields overlap those of _io_utime (iomsg.h):
-		// the length tells them apart. utime and utimensat of a path send
-		// the 16-byte form, with 32-bit seconds.
+		// (dirfacts.c). Its fields overlap those of _io_utime (iomsg.h),
+		// so the length tells the two forms apart. utime and utimensat of
+		// a path send the 16-byte form, with 32-bit seconds.
 		var u64 nto.IoUtime64
 		if len(msg) < int(size(&u64)) {
 			var u nto.IoUtime
@@ -115,21 +119,41 @@ func utime64(s, ns int64, now time.Time) time.Time {
 	return time.Unix(s, ns)
 }
 
-// setAttr answers a chmod, chown or utime message (msg, through a
-// descriptor or combined with a connect message) for the path that
-// resolve finds: the Handler keeps the change if it is an AttrSetter;
-// otherwise it is accepted and nothing changes.
-func (s *Server) setAttr(rcvid neutrino.ReceiveID, msg []byte, resolve func(ctx context.Context) (Handler, uint64, error), inPath string) {
+// setAttr answers a chmod, chown or utime message m for the path that
+// resolve finds. The message msg comes through a descriptor or combined
+// with a connect message. The Server first checks that the client may
+// make the change (client.mayChange). If the Handler is an AttrSetter, it
+// keeps the change. Otherwise the change is accepted and nothing changes.
+func (s *Server) setAttr(m *neutrino.Message, msg []byte, resolve func(ctx context.Context) (Handler, uint64, error), inPath string) {
+	rcvid, scoid := m.RcvID, m.Info.SCOID
 	a, what, ok := decodeAttr(msg, time.Now())
 	if !ok {
 		rcvid.Error(syscall.EINVAL)
 		return
 	}
+	// The C framework reads the cur_flag of _io_utime, at offset 4, from
+	// both forms of the message. In _io_utime64 that field is always 0.
+	now := a.Set == AttrTimes && binary.NativeEndian.Uint32(msg[4:8]) != 0
 	s.start(rcvid, func(ctx context.Context) reply {
 		h, _, err := resolve(ctx)
 		if err != nil {
 			s.tracef("%s%s: %s", what, inPath, errName(err))
 			return fail(errnoOf(err))
+		}
+		if s.checks {
+			info, err := h.Stat(ctx)
+			if err != nil {
+				return fail(errnoOf(err))
+			}
+			c, err := clientOf(scoid, false)
+			if err != nil {
+				return fail(errnoOf(err))
+			}
+			_, isDir := h.(DirHandler)
+			if e := c.mayChange(a, now, info, isDir || info.Mode&os.ModeDir != 0); e != 0 {
+				s.tracef("%s%s: %s (uid %d, owner %d)", what, inPath, errName(e), c.uid, info.UID)
+				return fail(e)
+			}
 		}
 		as, keeps := h.(AttrSetter)
 		if !keeps {

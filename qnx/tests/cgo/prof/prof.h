@@ -5,10 +5,10 @@
 
 // A job is one C-created thread that calls into Go.
 struct job {
-	int gen;        // generation; 0 for the thread with a timer of its own
+	int gen;        // generation, 0 for the thread that creates a timer itself
 	int thr;        // index within the generation
-	int own;        // 1: create a CPU-time timer of its own before calling Go
-	int own_err;    // its timer_create result: 0 or errno
+	int own;        // 1 to create a CPU-time timer on the thread before calling Go
+	int own_err;    // result of its timer_create, 0 or errno
 	long cpu_ms;    // CPU time to burn in Go
 	int64_t cpu_ns; // CPU time the thread spent in the call into Go
 	unsigned tid;   // pthread_self() of the thread

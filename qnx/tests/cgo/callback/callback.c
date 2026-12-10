@@ -1,4 +1,4 @@
-// C side of the callback program: each function calls back into the Go
+// C side of the callback program. Each function calls back into the Go
 // functions exported in main.go, on the thread it runs on.
 
 #include <pthread.h>
@@ -28,8 +28,8 @@ long allocvia(int n, int gcEvery) {
 	return s;
 }
 
-// fact returns n!, computing (n-1)! through goFact, which calls fact
-// again: Go and C frames alternate n times.
+// fact returns n! and computes (n-1)! through goFact, which calls fact
+// again. Go and C frames alternate n times.
 long fact(int n) {
 	if (n <= 1)
 		return 1;

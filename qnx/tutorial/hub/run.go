@@ -10,11 +10,11 @@ import (
 	"sync"
 )
 
-// Run runs the parts of a program, each function in a goroutine of its
-// own, and waits until all of them have returned. Each part runs until
-// its context is cancelled, then cleans up and returns. The context is
-// cancelled when ctx is (for example by SIGTERM) or as soon as one part
-// returns, so that a part that fails takes the whole program down in an
+// Run runs the parts of a program, each function in a separate goroutine,
+// and waits until all of them have returned. Each part runs until its
+// context is cancelled, then cleans up and returns. The context is
+// cancelled when ctx is, for example by SIGTERM, or as soon as one part
+// returns. So a part that fails takes the whole program down in an
 // orderly way instead of leaving it half-running. Run returns the errors
 // of the parts, joined.
 func Run(ctx context.Context, parts ...func(context.Context) error) error {

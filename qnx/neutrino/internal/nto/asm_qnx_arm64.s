@@ -8,12 +8,12 @@
 #include "go_asm.h"
 
 // callHelper(c *Call) is called by runtime·syscall6X on the system stack
-// with the C calling convention (AAPCS64): R0 = c. See call_qnx.go. It
-// returns the result of c.Fn in R0.
+// with the C calling convention (AAPCS64), so R0 holds c. See
+// call_qnx.go. It returns the result of c.Fn in R0.
 //
-// Frame (32 bytes, keeping RSP 16-byte aligned): FP and LR at 0(RSP),
-// R19 (callee-saved; it holds c across the calls) at 16(RSP), the result
-// at 24(RSP).
+// The frame is 32 bytes, which keeps RSP 16-byte aligned. It holds FP
+// and LR at 0(RSP), R19 at 16(RSP) and the result at 24(RSP). R19 is
+// callee-saved, and it holds c across the calls.
 TEXT callHelper<>(SB),NOSPLIT|NOFRAME,$0
 	SUB	$32, RSP
 	STP	(R29, R30), (RSP)
@@ -88,8 +88,9 @@ done:
 GLOBL	·callHelperAddr(SB), RODATA, $8
 DATA	·callHelperAddr(SB)/8, $callHelper<>(SB)
 
-// Trampolines: the address of each is stored in libc_NAME_trampoline_addr
-// (call_qnx.go) and passed to callHelper as Call.Fn.
+// The address of each trampoline below is stored in
+// libc_NAME_trampoline_addr (call_qnx.go) and passed to callHelper as
+// Call.Fn.
 
 TEXT libc_ChannelCreate_r_trampoline<>(SB),NOSPLIT,$0-0
 	JMP	libc_ChannelCreate_r(SB)
@@ -255,3 +256,23 @@ TEXT libc_SchedSet_r_trampoline<>(SB),NOSPLIT,$0-0
 	JMP	libc_SchedSet_r(SB)
 GLOBL	·libc_SchedSet_r_trampoline_addr(SB), RODATA, $8
 DATA	·libc_SchedSet_r_trampoline_addr(SB)/8, $libc_SchedSet_r_trampoline<>(SB)
+
+TEXT libc_ConnectClientInfo_r_trampoline<>(SB),NOSPLIT,$0-0
+	JMP	libc_ConnectClientInfo_r(SB)
+GLOBL	·libc_ConnectClientInfo_r_trampoline_addr(SB), RODATA, $8
+DATA	·libc_ConnectClientInfo_r_trampoline_addr(SB)/8, $libc_ConnectClientInfo_r_trampoline<>(SB)
+
+TEXT libc_ConnectClientInfoAble_trampoline<>(SB),NOSPLIT,$0-0
+	JMP	libc_ConnectClientInfoAble(SB)
+GLOBL	·libc_ConnectClientInfoAble_trampoline_addr(SB), RODATA, $8
+DATA	·libc_ConnectClientInfoAble_trampoline_addr(SB)/8, $libc_ConnectClientInfoAble_trampoline<>(SB)
+
+TEXT libc_ConnectDupFd_r_trampoline<>(SB),NOSPLIT,$0-0
+	JMP	libc_ConnectDupFd_r(SB)
+GLOBL	·libc_ConnectDupFd_r_trampoline_addr(SB), RODATA, $8
+DATA	·libc_ConnectDupFd_r_trampoline_addr(SB)/8, $libc_ConnectDupFd_r_trampoline<>(SB)
+
+TEXT libc_procmgr_ability_lookup_trampoline<>(SB),NOSPLIT,$0-0
+	JMP	libc_procmgr_ability_lookup(SB)
+GLOBL	·libc_procmgr_ability_lookup_trampoline_addr(SB), RODATA, $8
+DATA	·libc_procmgr_ability_lookup_trampoline_addr(SB)/8, $libc_procmgr_ability_lookup_trampoline<>(SB)

@@ -53,15 +53,17 @@ func setThreadPriority(prio int) error {
 
 // TestServerPriority checks the priority of a thread that receives a
 // message from a sender of another priority. On a channel made with
-// ServerFlags it keeps its own priority. On one made without
-// ChannelFixedPriority (ChannelUnblock|ChannelDisconnect) it runs at the
-// sender's after the receive, higher or lower than its own, until its next
-// receive, so that in a Go program every goroutine the scheduler runs on it
-// meanwhile would run at that priority (TestPriorityClients shows it).
+// ServerFlags, the thread keeps its priority. On one made with
+// ChannelUnblock|ChannelDisconnect, which lacks ChannelFixedPriority, it
+// runs at the priority of the sender after the receive. That priority may
+// be higher or lower than the one it had, and it lasts until the next
+// receive. In a Go program, every goroutine that the scheduler runs on the
+// thread meanwhile would run at that priority (TestPriorityClients shows
+// it).
 //
 // Both the receiving and the sending goroutine stay locked to their
-// threads until they end, so that the threads, with the priorities they
-// were given, end with them.
+// threads until they end. The threads then end with them, together with
+// the priorities they were given.
 func TestServerPriority(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -84,7 +86,7 @@ func TestServerPriority(t *testing.T) {
 			before := make(chan obs, len(deltas))
 			after := make(chan obs, len(deltas))
 			go func() {
-				runtime.LockOSThread() // never unlocked: see above
+				runtime.LockOSThread() // never unlocked (see above)
 				buf := make([]byte, 64)
 				var m neutrino.Message
 				for range deltas {
@@ -110,7 +112,7 @@ func TestServerPriority(t *testing.T) {
 				prio := b.before + d
 				sent := make(chan error)
 				go func() {
-					runtime.LockOSThread() // never unlocked: see above
+					runtime.LockOSThread() // never unlocked (see above)
 					if err := setThreadPriority(prio); err != nil {
 						sent <- err
 						return
@@ -141,18 +143,20 @@ func TestServerPriority(t *testing.T) {
 	}
 }
 
-// TestPriorityClients is an experiment, run when -prioclient is given: C
-// client processes at different priorities send one message each to a Go
-// server goroutine, which is not locked to a thread. After each receive
-// the server records the priority of the thread it runs on, replies, and
-// then yields to another goroutine (GOMAXPROCS is 1 for the test, so that
-// goroutine runs on the same thread), which records the priority it runs
-// at; the server records its thread's priority again before it receives
-// the next message. This is done on a channel made with ServerFlags, on
-// one made with ChannelUnblock|ChannelDisconnect, on the channel of Attach
-// (name_attach), and again on one made with ServerFlags, whose receiving
-// goroutine may now run on a thread that kept a priority it inherited
-// before.
+// TestPriorityClients is an experiment that runs when -prioclient is
+// given. C client processes at different priorities send one message each
+// to a Go server goroutine, which is not locked to a thread. After each
+// receive, the server records the priority of the thread it runs on and
+// replies. It then yields to another goroutine, which records the priority
+// it runs at. GOMAXPROCS is 1 for the test, so that goroutine runs on the
+// same thread. The server records the priority of its thread again before
+// it receives the next message. This is done on four channels:
+//
+//   - a channel made with ServerFlags
+//   - a channel made with ChannelUnblock|ChannelDisconnect
+//   - the channel of Attach (name_attach)
+//   - again a channel made with ServerFlags, whose receiving goroutine may
+//     now run on a thread that kept a priority it inherited before
 func TestPriorityClients(t *testing.T) {
 	if *prioClient == "" {
 		t.Skip("no -prioclient")

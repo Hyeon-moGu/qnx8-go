@@ -1,37 +1,38 @@
 # Build programs for GOOS=qnx on native Windows with a GOROOT assembled by
 # scripts/crosshost-pack.sh, and show what the build needs from the host.
+# Usage: powershell -NoProfile -ExecutionPolicy Bypass -File crosshost-check.ps1
+#          -GoRoot <dir> -Repo <dir> -OutDir <dir>
 #
-# The script runs in Windows PowerShell 5.1, not in WSL. In its own process
-# it clears every GO*, CGO*, QNX* variable and CC/CXX, sets PATH to the
-# GOROOT's bin directory only, and sets
+# The script runs in Windows PowerShell 5.1, not in WSL. It changes only
+# the environment of its process. It clears every GO*, CGO* and QNX*
+# variable as well as CC and CXX, and sets PATH to the bin directory of the
+# GOROOT only. Then it sets
 #   CGO_ENABLED=0 GOENV=off GOPROXY=off GOTOOLCHAIN=local GOWORK=off
 #   GOCACHE, GOPATH, GOTMPDIR under the output directory
 #   CC=does-not-exist CXX=does-not-exist
-# GOROOT stays unset: go.exe finds it from its own location. The output
-# directory is expected to be new, so the build cache starts empty and every
-# package is compiled with CC pointing to a program that does not exist.
+# GOROOT stays unset, because go.exe finds it from its location. The output
+# directory is expected to be new. The build cache then starts empty, and
+# every package is compiled with CC pointing to a program that does not
+# exist.
 #
 # Steps:
-#   env    the environment above; no qcc, q++, gcc, clang, cc, ld in PATH;
-#          QNX_HOST and QNX_TARGET unset
-#   go     go version; go env (host windows/amd64, GOROOT = the directory given)
-#   build  for qnx/amd64 and qnx/arm64: qnx/hello/{println,fmt,httpself}
-#          (go build -trimpath -o ... main.go), go build std, go vet std;
-#          SHA-256 of each executable
-#   inputs go build -a -x of hello-httpself for qnx/amd64: every program the
-#          build executed, and every source directory (go list -deps) is
-#          inside the GOROOT or the repository; the rebuilt executable has
-#          the same SHA-256
+#   env    the environment above. PATH has no qcc, q++, gcc, clang, cc or
+#          ld, and QNX_HOST and QNX_TARGET are unset.
+#   go     go version, then go env. The host must be windows/amd64 and
+#          GOROOT the directory given.
+#   build  for qnx/amd64 and qnx/arm64, qnx/hello/{println,fmt,httpself}
+#          with go build -trimpath -o ... main.go, then go build std and go
+#          vet std. The SHA-256 of each executable is printed.
+#   inputs go build -a -x of hello-httpself for qnx/amd64. Every program
+#          the build executed and every source directory (go list -deps)
+#          must be inside the GOROOT or the repository. The rebuilt
+#          executable must have the same SHA-256.
 #
-# The user profile path and the account name are rewritten in everything
-# printed (to C:\Users\user and user). The executables are left in
-# <OutDir>\bin\qnx_<goarch>\, their hashes in <OutDir>\hashes.txt
-# ("<goarch> <name> <sha256>" per line).
-#
-# Usage: powershell -NoProfile -ExecutionPolicy Bypass -File crosshost-check.ps1
-#          -GoRoot <dir> -Repo <dir> -OutDir <dir>
-# The last line is "# result: PASS" or "# result: FAIL (<steps>)"; the exit
-# status is 0 or 1.
+# The user profile path and the account name are rewritten to
+# C:\Users\user and user in everything printed. The executables are left in
+# <OutDir>\bin\qnx_<goarch>\, and their hashes in <OutDir>\hashes.txt, one
+# "<goarch> <name> <sha256>" line each. The last line is "# result: PASS"
+# or "# result: FAIL (<steps>)", and the exit status is 0 or 1.
 param(
     [Parameter(Mandatory = $true)][string]$GoRoot,
     [Parameter(Mandatory = $true)][string]$Repo,
@@ -256,8 +257,9 @@ foreach ($k in @($progsRun.Keys | Sort-Object)) {
     if (-not $inside) { Add-Failure 'inputs' }
 }
 if ($progsRun.Count -eq 0) { Add-Failure 'inputs' }
-# The other -x lines are steps that go.exe performs itself (shown in shell
-# syntax) and the contents of here-documents (import configs); skip those.
+# The other -x lines are steps that go.exe performs itself, shown in shell
+# syntax, and the contents of here-documents such as import configs. The
+# loop below names the steps and skips the here-documents.
 $other = @{}
 $inDoc = $false
 foreach ($l in $xlog) {
@@ -302,7 +304,7 @@ if ($leak.Count -ne 0) {
     Add-Failure 'privacy'
     Say '# privacy: the account name is still present in the output'
 } else {
-    Say '# privacy: user profile path rewritten; account name absent from the output'
+    Say '# privacy: user profile path rewritten, account name absent from the output'
 }
 if ($Failed.Count -eq 0) {
     Say '# result: PASS'

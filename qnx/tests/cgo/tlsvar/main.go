@@ -1,14 +1,19 @@
 // Command tlsvar checks C thread-local variables next to the Go runtime's
-// own thread-local slot for g on QNX. The C objects (tls1.c, tls2.c)
-// define initialized and zero __thread variables, one aligned to 64
-// bytes. The program finds in its own ELF file where the C linker put
-// them and runtime.tlsg (amd64) or runtime.tls_g (arm64), checks that
-// those offsets from the thread pointer are the ones the C code sees and
-// that g's slot overlaps none of them, then runs goroutines locked to
-// threads, each of which checks the initial values in its thread, writes
-// its own values, does Go work (allocation, scheduling, collections) and
-// checks that its values and the word in g's slot are unchanged. It
-// prints one line per check and exits with status 1 if any check failed.
+// thread-local slot for g on QNX. The C objects (tls1.c, tls2.c) define
+// initialized and zero __thread variables, one aligned to 64 bytes.
+//
+// The program reads its ELF file to find where the C linker put these
+// variables and runtime.tlsg (amd64) or runtime.tls_g (arm64). It checks
+// that those offsets from the thread pointer are the ones the C code
+// sees, and that g's slot overlaps none of them. Then it runs goroutines
+// locked to threads. Each goroutine does the following:
+//   - checks the initial values in its thread
+//   - writes its own values
+//   - does allocation, scheduling and collections in Go
+//   - checks that its values and the word in g's slot are unchanged
+//
+// It prints one line per check and exits with status 1 if any check
+// failed.
 package main
 
 /*
@@ -79,10 +84,11 @@ func main() {
 	// executable, from its offset in the TLS segment.
 	tpoff := func(v uint64) int64 {
 		if runtime.GOARCH == "amd64" {
-			// TLS variant II: the block ends at the thread pointer.
+			// In TLS variant II, the block ends at the thread pointer.
 			return int64(v) - int64(alignUp(tls.Memsz, tls.Align))
 		}
-		// TLS variant I: a 16-byte TCB, then the block, aligned.
+		// In TLS variant I, a 16-byte TCB comes first, then the aligned
+		// block.
 		return int64(alignUp(16, tls.Align) + v)
 	}
 
@@ -128,8 +134,9 @@ func main() {
 
 	// The main goroutine keeps its thread, so that no worker below runs
 	// on a thread where C has already written its variables. The
-	// workers are locked to threads, in two waves: a goroutine that exits
-	// locked ends its thread, so the second wave runs on new threads.
+	// workers are locked to threads and run in two waves. A goroutine
+	// that exits locked ends its thread, so the second wave runs on new
+	// threads.
 	runtime.LockOSThread()
 	const workers, rounds = 8, 20
 	var firstCalls, firstOK, badValues, badSlot atomic.Int64

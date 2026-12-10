@@ -20,8 +20,10 @@ the same layouts from C and TestLayout compares them on the target.
 package nto
 
 /*
+#include <devctl.h>
 #include <dirent.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <sched.h>
 #include <signal.h>
 #include <stddef.h>
@@ -33,14 +35,15 @@ package nto
 #include <sys/neutrino.h>
 #include <sys/netmgr.h>
 #include <sys/pathmgr.h>
+#include <sys/procmsg.h>
 #include <sys/stat.h>
 #include <sys/uio.h>
 #include <sys/dcmd_chr.h>
 #include <sys/dcmd_all.h>
 #include <sys/iomgr.h>
 
-// The members of struct sigevent that are in unions, which cgo turns into
-// byte arrays: their offsets, for the code that reads and writes them.
+// cgo turns the unions of struct sigevent into byte arrays. The Go code
+// reads and writes the members of those unions at these offsets.
 enum {
 	sigev_notify_off   = offsetof(struct sigevent, sigev_notify),
 	sigev_coid_off     = offsetof(struct sigevent, sigev_coid),
@@ -72,7 +75,7 @@ type NameAttach C.name_attach_t
 type Sigset C.sigset_t
 
 // Sigevent is struct sigevent (sys/siginfo.h). Its members after
-// sigev_notify are in unions; they are reached with the SIGEV_*_OFF
+// sigev_notify are in unions. They are reached with the SIGEV_*_OFF
 // offsets below.
 type Sigevent C.struct_sigevent
 
@@ -81,8 +84,21 @@ type Sigevent C.struct_sigevent
 type Iovec C.struct_iovec
 
 // Dirent is struct dirent, the record a directory read
-// (_IO_XTYPE_READDIR) returns; d_name follows at DIRENT_NAME_OFF.
+// (_IO_XTYPE_READDIR) returns. d_name follows at DIRENT_NAME_OFF.
 type Dirent C.struct_dirent
+
+// ClientInfo is struct _client_info, which ConnectClientInfo_r fills in.
+// Its cred.grouplist has room for NGROUPS_MAX groups. ConnectClientInfo_r
+// writes as many groups as it is asked for, up to the number the process
+// has, so a caller that wants them all passes a larger buffer.
+type ClientInfo C.struct__client_info
+
+// CredInfo is struct _cred_info, the IDs of a client.
+type CredInfo C.struct__cred_info
+
+// ClientAble is struct _client_able, one ability that
+// ConnectClientInfoAble checks.
+type ClientAble C.struct__client_able
 
 // Resource-manager messages (sys/iomsg.h) and replies.
 
@@ -103,6 +119,7 @@ type IoChown C.struct__io_chown
 type Utimbuf32 C.struct___utimbuf32
 type IoUtime C.struct__io_utime
 type IoUtime64 C.struct__io_utime64
+type IoPathconf C.struct__io_pathconf
 
 // Stat is struct stat, which on QNX 8.0 64-bit targets is the
 // _STAT_FORM_T64_2008 layout (sys/stat.h).
@@ -138,6 +155,14 @@ const (
 	NTO_SIDE_CHANNEL   = C._NTO_SIDE_CHANNEL
 	ND_LOCAL_NODE      = C.ND_LOCAL_NODE
 	NTO_MI_UNBLOCK_REQ = C._NTO_MI_UNBLOCK_REQ
+
+	// Client information (ConnectClientInfo_r, ConnectDupFd_r).
+	NTO_CI_UNABLE      = C._NTO_CI_UNABLE
+	NTO_CI_LOADER      = C._NTO_CI_LOADER
+	NTO_CI_FULL_GROUPS = C._NTO_CI_FULL_GROUPS
+	NGROUPS_MAX        = C.NGROUPS_MAX
+	PROC_NGROUPS_MAX   = C._PROC_NGROUPS_MAX
+	NTO_DUPFD_VERIFY   = C._NTO_DUPFD_VERIFY
 
 	// Timeouts (TimerTimeout).
 	NTO_TIMEOUT_RECEIVE = C._NTO_TIMEOUT_RECEIVE
@@ -203,8 +228,10 @@ const (
 	IO_CONNECT_READLINK      = C._IO_CONNECT_READLINK
 	IO_CONNECT_LINK          = C._IO_CONNECT_LINK
 	IO_CONNECT_EXTRA_RENAME  = C._IO_CONNECT_EXTRA_RENAME
+	IO_PATHCONF              = C._IO_PATHCONF
 	IO_FLAG_RD               = C._IO_FLAG_RD
 	IO_FLAG_WR               = C._IO_FLAG_WR
+	IO_FLAG_EX               = C._IO_FLAG_EX
 	IO_FLAG_MASK             = C._IO_FLAG_MASK
 	IO_XTYPE_NONE            = C._IO_XTYPE_NONE
 	IO_XTYPE_OFFSET          = C._IO_XTYPE_OFFSET
@@ -219,6 +246,31 @@ const (
 	DCMD_CHR_ISATTY          = C.DCMD_CHR_ISATTY
 	DCMD_ALL_GETFLAGS        = C.DCMD_ALL_GETFLAGS
 	DCMD_ALL_SETFLAGS        = C.DCMD_ALL_SETFLAGS
+
+	// The direction bits of a devctl command (devctl.h). The size of the
+	// data is in the bits above DEVDIR_CMD_MASK and below the direction.
+	DEVDIR_TO       = C.DEVDIR_TO
+	DEVDIR_FROM     = C.DEVDIR_FROM
+	DEVDIR_CMD_MASK = C.DEVDIR_CMD_MASK
+
+	// Limits (limits.h).
+	LINK_MAX    = C.LINK_MAX
+	SYMLOOP_MAX = C.SYMLOOP_MAX
+
+	// pathconf(2) names (confname.h).
+	PC_LINK_MAX           = C._PC_LINK_MAX
+	PC_NO_TRUNC           = C._PC_NO_TRUNC
+	PC_CHOWN_RESTRICTED   = C._PC_CHOWN_RESTRICTED
+	PC_ASYNC_IO           = C._PC_ASYNC_IO
+	PC_PRIO_IO            = C._PC_PRIO_IO
+	PC_SYNC_IO            = C._PC_SYNC_IO
+	PC_SYMLOOP_MAX        = C._PC_SYMLOOP_MAX
+	PC_LINK_DIR           = C._PC_LINK_DIR
+	PC_ALLOC_SIZE_MIN     = C._PC_ALLOC_SIZE_MIN
+	PC_REC_INCR_XFER_SIZE = C._PC_REC_INCR_XFER_SIZE
+	PC_REC_MAX_XFER_SIZE  = C._PC_REC_MAX_XFER_SIZE
+	PC_REC_MIN_XFER_SIZE  = C._PC_REC_MIN_XFER_SIZE
+	PC_REC_XFER_ALIGN     = C._PC_REC_XFER_ALIGN
 
 	// I/O notification (sys/iomgr.h).
 	NOTIFY_ACTION_TRANARM = C._NOTIFY_ACTION_TRANARM
@@ -254,6 +306,7 @@ const (
 	O_EXCL      = C.O_EXCL
 	O_TRUNC     = C.O_TRUNC
 	O_DIRECTORY = C.O_DIRECTORY
+	O_REALIDS   = C.O_REALIDS
 	S_IFMT      = C.S_IFMT
 	S_IFREG     = C.S_IFREG
 	S_IFCHR     = C.S_IFCHR

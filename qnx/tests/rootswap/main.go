@@ -1,11 +1,13 @@
 // Rootswap shows what os.Root reaches when a directory inside the root is
-// replaced while the Root is in use. Layout: R/sub/f holds "inside",
-// out/f holds "outside" (out is not below R).
-//  1. root = os.OpenRoot(R), sub = root.OpenRoot("sub"); R/sub is renamed
-//     away and replaced by a symbolic link to ../out; sub.Open("f");
-//  2. the link is replaced by a new real directory R/sub; sub.Open("f");
-//  3. a race: one goroutine swaps R/sub between a real directory and a
-//     symbolic link to ../out, two others call root.Open("sub/f") for the
+// replaced while the Root is in use. R/sub/f holds "inside", and out/f
+// holds "outside". out is not below R. The program runs three steps:
+//  1. root = os.OpenRoot(R) and sub = root.OpenRoot("sub"). R/sub is
+//     renamed away and replaced by a symbolic link to ../out. Then
+//     sub.Open("f") runs.
+//  2. The link is replaced by a new real directory R/sub, and
+//     sub.Open("f") runs again.
+//  3. A race. One goroutine swaps R/sub between a real directory and a
+//     symbolic link to ../out. Two others call root.Open("sub/f") for the
 //     given time and count what they read.
 //
 // Usage: rootswap [seconds]
@@ -79,8 +81,9 @@ func main() {
 		read(func() (*os.File, error) { return sroot.Open("f") }))
 	sroot.Close()
 
-	// The race. R/sub is a real directory (f holds "inside"); R/dir and
-	// R/lnk hold the other two states while they are not at R/sub.
+	// The race. R/sub is a real directory, and its f holds "inside".
+	// R/dir and R/lnk hold the other two states while they are not at
+	// R/sub.
 	must(os.WriteFile(filepath.Join(sub, "f"), []byte("inside"), 0o644))
 	must(os.Symlink("../out", filepath.Join(R, "lnk")))
 	dir, lnk := filepath.Join(R, "dir"), filepath.Join(R, "lnk")

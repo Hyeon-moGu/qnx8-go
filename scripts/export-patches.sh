@@ -10,7 +10,7 @@ commit=$(upstream_get commit)
 cd "$QNX8GO_GOROOT"
 
 if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
-    echo "uncommitted changes in $QNX8GO_GOROOT; commit them first" >&2
+    echo "uncommitted changes in $QNX8GO_GOROOT. Commit them first." >&2
     exit 1
 fi
 

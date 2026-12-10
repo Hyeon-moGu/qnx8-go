@@ -99,7 +99,8 @@ func TestRoundTrip(t *testing.T) {
 			if err != nil || n != 744 || rest[0] != byte(256%251) || rest[743] != byte(999%251) {
 				t.Errorf("Read = %d, %v", n, err)
 			}
-			// Reply in two parts: MsgWrite at offset 4, then MsgReply at 0.
+			// Reply in two parts, with MsgWrite at offset 4, then MsgReply
+			// at 0.
 			if n, err := m.Write([]byte("tail"), 4); n != 4 || err != nil {
 				t.Errorf("Write = %d, %v", n, err)
 			}
@@ -198,12 +199,12 @@ func TestTimeout(t *testing.T) {
 			t.Errorf("ReceiveTimeout(%v) = %v after %v", d, err, el)
 		}
 	}
-	// A pending pulse is returned at once even with a zero timeout.
+	// A pending pulse is returned immediately even with a zero timeout.
 	co.SendPulse(neutrino.SenderPriority, 1, 0)
 	if _, err := ch.ReceiveTimeout(buf, &m, 0); err != nil || !m.IsPulse() {
 		t.Errorf("ReceiveTimeout(0) with a pulse queued = %v", err)
 	}
-	// Nobody receives: the message is not delivered.
+	// Nobody receives, so the message is not delivered.
 	t0 := time.Now()
 	_, err := co.SendTimeout([]byte("lost"), nil, 50*time.Millisecond)
 	if el := time.Since(t0); !errors.Is(err, syscall.ETIMEDOUT) || el < 50*time.Millisecond || el > time.Second {
@@ -212,7 +213,7 @@ func TestTimeout(t *testing.T) {
 	if _, err := ch.ReceiveTimeout(buf, &m, 0); !errors.Is(err, syscall.ETIMEDOUT) {
 		t.Errorf("timed-out message was delivered: %v %+v", err, m)
 	}
-	// The server received it: with ChannelUnblock the timeout only
+	// The server received it. With ChannelUnblock the timeout only
 	// notifies the server, which replies when it wants to.
 	ch2, co2 := newPair(t, neutrino.ServerFlags)
 	defer ch2.Close()
@@ -273,7 +274,7 @@ func TestBlockedReceivers(t *testing.T) {
 			m.Reply(int(binary.NativeEndian.Uint32(buf[:n]))+1, nil)
 		}()
 	}
-	// Wait until the receivers are blocked in the kernel: each holds a
+	// Wait until the receivers are blocked in the kernel. Each holds a
 	// thread, so about N threads must have been created.
 	deadline := time.Now().Add(60 * time.Second)
 	for pprof.Lookup("threadcreate").Count()-threads0 < N-10 || inReceive.Load() < N {
@@ -477,8 +478,9 @@ func TestCloseWhileBlocked(t *testing.T) {
 				errs <- err
 			}()
 		}
-		// A sender SEND-blocked (nobody receives on ch2) and one
-		// REPLY-blocked (received on ch3, never replied).
+		// A sender SEND-blocked on ch2, where nobody receives. Another
+		// sender REPLY-blocked on ch3, where the message is received but
+		// never replied to.
 		ch2, co2 := newPair(t, 0)
 		ch3, co3 := newPair(t, 0)
 		go func() { _, err := co2.Send([]byte("a"), nil); errs <- err }()
@@ -498,8 +500,8 @@ func TestCloseWhileBlocked(t *testing.T) {
 		co2.Close()
 		co3.Close()
 		ch4.Close()
-		// Twelve calls see their own Close (ErrClosed); ch4's sender sees
-		// the server's channel go away (ESRCH).
+		// Twelve calls see their own Close and return ErrClosed. The
+		// sender on ch4 sees the server's channel go away and gets ESRCH.
 		var closed, gone int
 		for i := 0; i < 13; i++ {
 			select {
@@ -553,7 +555,7 @@ func TestCloseWhileBlocked(t *testing.T) {
 }
 
 func TestAttach(t *testing.T) {
-	name := fmt.Sprintf("m7-test-%d", os.Getpid())
+	name := fmt.Sprintf("qnx8go-test-%d", os.Getpid())
 	ch, err := neutrino.Attach(name)
 	if err != nil {
 		t.Fatal(err)
@@ -634,11 +636,11 @@ func TestAttach(t *testing.T) {
 }
 
 // TestSignalFlood runs round trips while another goroutine sends SIGURG
-// to the process as fast as it can and others spin, and checks that no
+// to the process as fast as it can and others spin. It checks that no
 // message is lost, duplicated or corrupted. Half of the clients use a
 // channel without ChannelUnblock, where an interrupted MsgSend would
-// return EINTR after delivery. Then, under the same flood, a control
-// client makes the same calls with signals not blocked, to show what Send
+// return EINTR after delivery. Then a control client makes the same calls
+// under the same flood with signals not blocked. It shows what Send
 // protects against.
 func TestSignalFlood(t *testing.T) {
 	if *floodTime <= 0 {
@@ -764,8 +766,9 @@ func TestSignalFlood(t *testing.T) {
 
 	cwg.Wait()
 
-	// Control, after the clients and under the same flood: raw MsgSend on
-	// chA with signals not blocked, for a third of the time.
+	// The control runs after the clients and under the same flood. It
+	// makes raw MsgSend calls on chA with signals not blocked, for a third
+	// of the time.
 	var ctlSent, ctlEINTR atomic.Int64
 	ctl, err := neutrino.Connect(neutrino.LocalNode, 0, chA.ID())
 	if err != nil {
@@ -859,8 +862,8 @@ func TestLatency(t *testing.T) {
 		N, float64(d[N/2])/1e3, float64(d[N*99/100])/1e3)
 }
 
-// TestCServer talks to the C server qnx/tests/neutrino/server.c, started
-// by scripts/m7-check.sh, through name_open.
+// TestCServer talks through name_open to the C server
+// qnx/tests/neutrino/server.c, which scripts/neutrino-check.sh starts.
 func TestCServer(t *testing.T) {
 	if *cServer == "" {
 		t.Skip("no -cserver")

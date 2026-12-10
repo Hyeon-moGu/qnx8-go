@@ -9,10 +9,10 @@ import (
 	"sync"
 )
 
-// A query as the responder saw it. The C library's stub resolver (QNX's
-// libsocket) sends no EDNS(0) record unless RES_USE_EDNS0 is set, which
-// is not its default; Go's resolver always sends one. So edns tells which
-// of the two sent a query.
+// query is a query as the responder saw it. The C library's stub resolver
+// (QNX's libsocket) sends no EDNS(0) record unless RES_USE_EDNS0 is set,
+// which is not its default. Go's resolver always sends one. So edns tells
+// which of the two sent a query.
 type query struct {
 	name string // lower case, with the final dot
 	typ  uint16
