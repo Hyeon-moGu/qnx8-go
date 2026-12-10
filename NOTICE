@@ -39,4 +39,6 @@ patches.
 
 QNX is a trademark of BlackBerry Limited. This project is not affiliated
 with or endorsed by BlackBerry or QNX. No QNX SDP files are distributed in
-this repository. Building requires your own QNX SDP 8.0 installation.
+this repository. The QEMU targets, the C programs and cgo need your own
+QNX SDP 8.0 installation. Building the Go toolchain and pure Go programs
+does not.
