@@ -1,0 +1,24 @@
+# Build the patched Go toolchain on a Linux host and cross-compile the Go
+# code of the repository for qnx/amd64 and qnx/arm64. No QNX SDP and no QNX
+# target are used. The steps are those of scripts/host-check.sh.
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  host-check:
+    name: host check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      # The image has everything the script needs: git, curl, python3,
+      # sha256sum and readelf. The bootstrap Go is downloaded by the script.
+      - name: scripts/host-check.sh
+        run: bash scripts/host-check.sh
