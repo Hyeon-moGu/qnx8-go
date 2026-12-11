@@ -82,9 +82,9 @@
 //     the child process sends _IO_DUP naming the connection of the parent.
 //
 // open(O_DIRECTORY) sends only a stat. The C library makes a directory
-// descriptor that has no open on the server (PORTING_NOTES, directory
-// descriptors). In a Go program, os.ReadDir lists a directory with
-// _IO_XTYPE_READDIR reads as above (TestDir). A read(2) of a directory
+// descriptor that has no open on the server (dirfacts.c). In a Go
+// program, os.ReadDir lists a directory with _IO_XTYPE_READDIR reads as
+// above (TestDir). A read(2) of a directory
 // descriptor, such as syscall.Read on a descriptor from syscall.Open,
 // fails with ENOSYS before any message reaches the server.
 //
@@ -212,10 +212,9 @@
 // registers (TestUnblockRace).
 //
 // The state of a client is dropped when its disconnect pulse arrives,
-// before its server connection is detached
-// (neutrino.Channel.SetManualDetach). A new client may get the same scoid
-// and be served by another receiving goroutine, but it cannot find the
-// old state. An open whose reply cannot be sent is undone. This happens
+// before its server connection is detached (see "Clients that go away" in
+// package neutrino). A new client with the same scoid cannot find the old
+// state. An open whose reply cannot be sent is undone. This happens
 // when the client went away while it waited.
 //
 // # Priorities
@@ -242,11 +241,13 @@
 // pathmgr_link needs root on QNX 8.0. As uid 1000, it fails with EPERM.
 // Every path is registered with PATHMGR_FLAG_SELF. Without that flag, an
 // open or stat of the path by the registering process does not reach the
-// process. A Handler must therefore not open a path it serves from inside
-// a request. A directory is registered with PATHMGR_FLAG_DIR too. The
-// handle given to pathmgr_link arrives in every connect message for the
-// path (facts.c, "pathmgr-handle"). This is how one channel serves
-// several paths. A path is removed by a close of its link ID, because
-// pathmgr_unlink fails with ENOSYS for it. Every path also disappears when
-// the process ends.
+// process (facts.c, "pathmgr"). With the flag such an open is a request
+// like any other. A Handler that opens a path it serves from inside a
+// request waits until another Serve goroutine answers it. A directory is
+// registered with
+// PATHMGR_FLAG_DIR too. The handle given to pathmgr_link arrives in every
+// connect message for the path (facts.c, "pathmgr-handle"). This is how
+// one channel serves several paths. A path is removed by a close of its
+// link ID, because pathmgr_unlink fails with ENOSYS for it. Every path
+// also disappears when the process ends.
 package resmgr

@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Fri, 11 Dec 2026 09:42:27 +0900
+Subject: [PATCH 4/4] ipv4: a larger receive buffer for a raw socket of a test
+ on qnx
+
+The IP subtests of TestPacketConnConcurrentReadWriteUnicast send 20 GRE
+packets of 43 bytes to a raw socket on 127.0.0.1 from 20 goroutines at
+once, and 20 readers wait for them without a deadline. On QNX OS 8.0 the
+default receive buffer of a raw socket holds 5 to 7 of these packets.
+When the readers fall behind, the other packets are dropped, and the
+test blocks until it times out. On the x86_64 target each of the two
+subtests blocked within 20 runs in a row. With a receive buffer of
+256 KiB, all 20 packets were queued in each of 10 runs, and the test
+passed 100 runs in a row.
+
+On qnx, set the receive buffer of the raw socket to 256 KiB.
+
+diff --git a/ipv4/readwrite_test.go b/ipv4/readwrite_test.go
+index 27becbc..3b191fa 100644
+--- a/ipv4/readwrite_test.go
++++ b/ipv4/readwrite_test.go
+@@ -377,6 +377,15 @@ func TestPacketConnConcurrentReadWriteUnicast(t *testing.T) {
+ 			t.Skipf("not supported on %s/%s: %v", runtime.GOOS, runtime.GOARCH, err)
+ 		}
+ 		defer c.Close()
++		if runtime.GOOS == "qnx" {
++			// The default receive buffer of a raw socket holds only 5
++			// to 7 of the 20 packets that the writers send at once. When
++			// the readers fall behind, packets are dropped, and a reader
++			// blocks until the test times out.
++			if err := c.(*net.IPConn).SetReadBuffer(1 << 18); err != nil {
++				t.Fatal(err)
++			}
++		}
+ 		p := ipv4.NewPacketConn(c)
+ 		t.Run("ToFrom", func(t *testing.T) {
+ 			testPacketConnConcurrentReadWriteUnicast(t, p, datagram, c.LocalAddr(), false)

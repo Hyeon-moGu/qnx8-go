@@ -11,13 +11,12 @@
 #                         30s on x86_64, 10s on aarch64le)
 #   NEUTRINO_TARGET_DIR   where the scratch directory is made on the target
 #                         (default /data/tmp)
-#   NEUTRINO_RESMGR_SKIP  a -test.skip pattern for the package resmgr step,
-#                         for tests that need a newer toolchain (default
-#                         none)
+#   NEUTRINO_RESMGR_SKIP  a -test.skip pattern for the package resmgr step
+#                         (default none)
 #
 # The script builds these programs for $QNX_ARCH:
-#   - the Go examples qnx/neutrino/examples/{msgserver,gostats,memdir}
-#   - the test binaries of qnx/neutrino/{internal/nto,.,resmgr}
+#   - the Go examples qnx/neutrino/examples/{msgserver,gostats,memdir,prioserver,periodic}
+#   - the test binaries of qnx/neutrino/{internal/nto,.,resmgr,sched,slog2,timer,memlock}
 #   - the Go programs qnx/tests/serverdeath/{goclient,goserver}
 #   - the C programs qnx/tests/neutrino/{facts,dirfacts,notifyfacts,
 #     pollclient,rmfacts,sizes,client,server}.c, qnx/tests/serverdeath/cserver.c
@@ -38,6 +37,29 @@
 #                                    send to a C framework server with
 #                                    notification, and what it stores
 #   nto.test -sizes=./sizes          Go and C structure layouts agree
+#   sched.test                       package sched as root, then as user
+#                                    1000 (on -u): priorities, runmasks, and
+#                                    the priorities of all threads while a
+#                                    locked goroutine runs at a raised one
+#   slog2.test                       package slog2 and its log/slog handler
+#                                    as root, then as user 1000, read back
+#                                    with slog2info
+#   prioserver                       a receive loop at FIFO 30 on a locked
+#                                    thread that logs to slog2, and its log
+#                                    read back with slog2info
+#   timer.test                       package timer as root, then as user
+#                                    1000: kernel timers that deliver
+#                                    pulses, tolerances and high-resolution
+#                                    timers, the lateness of a periodic
+#                                    timer, the cycle counter
+#   memlock.test                     package memlock as root, then as user
+#                                    1000: mlockall and munlockall, the
+#                                    memory in use, and a data limit
+#   periodic                         a periodic loop of 1 ms at FIFO 40 with
+#                                    locked memory and a high-resolution
+#                                    timer that logs to slog2, as root and as
+#                                    user 1000, and its log read back with
+#                                    slog2info
 #   neutrino.test                    package neutrino with a SIGURG flood,
 #                                    events and vectored messages
 #   neutrino.test                    C clients at priorities 6, 15 and 30
@@ -82,14 +104,18 @@
 #                                    second gostats stopped with SIGTERM.
 #
 # Finally the script checks that every server exited and that nothing the
-# run started or registered is left on the target. On exit, also after a
-# failure, every process started from the scratch directory is killed and
-# the directory removed. The exit status is non-zero if any step failed.
+# run started or registered is left on the target. The slog2 buffer sets
+# of the run are logs and stay until slogger2 removes them. On exit, also
+# after a failure, every process started from the scratch directory is
+# killed and the directory removed. The exit status is non-zero if any
+# step failed.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
 qnx_sdp_env
 
+# floodmin is the least number of round trips TestSignalFlood must make, a
+# floor against a stall and not a speed check. 0 means no minimum.
 case "$QNX_ARCH" in
 	x86_64)    goarch=amd64; variant=gcc_ntox86_64; flood=${NEUTRINO_FLOOD:-30s}; floodmin=300000; stress=${NEUTRINO_STRESS:-30s} ;;
 	aarch64le) goarch=arm64; variant=gcc_ntoaarch64le; flood=${NEUTRINO_FLOOD:-10s}; floodmin=0; stress=${NEUTRINO_STRESS:-10s} ;;
@@ -102,6 +128,8 @@ tmp=$(mktemp -d)
 rdir=${NEUTRINO_TARGET_DIR:-/data/tmp}/neutrinocheck.$$
 progs="neutrino-msgserver neutrino-gostats neutrino-memdir neutrino-cserver neutrino-client neutrino-facts neutrino-dirfacts neutrino-notifyfacts neutrino-pollclient neutrino-sizes neutrino-nto.test neutrino-neutrino.test neutrino-resmgr.test neutrino-rmfacts"
 progs="$progs neutrino-sdclient neutrino-sdgoserver neutrino-sdcserver neutrino-prioclient"
+progs="$progs neutrino-prioserver neutrino-sched.test neutrino-slog2.test"
+progs="$progs neutrino-periodic neutrino-timer.test neutrino-memlock.test"
 cdir=/dev/nto2-neutrino-cdir
 godir=/dev/nto2-neutrino-godir
 fail=0
@@ -177,9 +205,15 @@ echo "# build (host)"
 	"$go" build -trimpath -o "$tmp/neutrino-msgserver" ./examples/msgserver
 	"$go" build -trimpath -o "$tmp/neutrino-gostats" ./examples/gostats
 	"$go" build -trimpath -o "$tmp/neutrino-memdir" ./examples/memdir
+	"$go" build -trimpath -o "$tmp/neutrino-prioserver" ./examples/prioserver
+	"$go" build -trimpath -o "$tmp/neutrino-periodic" ./examples/periodic
 	"$go" test -c -trimpath -o "$tmp/neutrino-nto.test" ./internal/nto
 	"$go" test -c -trimpath -o "$tmp/neutrino-neutrino.test" .
 	"$go" test -c -trimpath -o "$tmp/neutrino-resmgr.test" ./resmgr
+	"$go" test -c -trimpath -o "$tmp/neutrino-sched.test" ./sched
+	"$go" test -c -trimpath -o "$tmp/neutrino-slog2.test" ./slog2
+	"$go" test -c -trimpath -o "$tmp/neutrino-timer.test" ./timer
+	"$go" test -c -trimpath -o "$tmp/neutrino-memlock.test" ./memlock
 )
 (
 	cd "$sdsrc"
@@ -197,6 +231,29 @@ qcc -V"$variant" -Wall -Wextra -Werror -o "$tmp/neutrino-prioclient" "$QNX8GO_RO
 for p in $progs; do
 	echo "#   $p: $(file -b "$tmp/$p" | cut -d, -f1-2)"
 done
+# The Go linker records libslog2.so.1 as needed only by programs that use
+# package slog2. Packages timer and memlock need libc.so.6 only.
+needed() { readelf -d "$tmp/$1" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' | tr '\n' ' '; }
+for p in neutrino-prioserver neutrino-slog2.test neutrino-msgserver neutrino-sched.test neutrino-timer.test neutrino-memlock.test neutrino-periodic; do
+	echo "#   $p needs: $(needed "$p")"
+done
+case "$(needed neutrino-prioserver)/$(needed neutrino-msgserver)" in
+*libslog2.so.1*/*libslog2.so.1*) ok=0 ;;
+*libslog2.so.1*/*) ok=1 ;;
+*) ok=0 ;;
+esac
+if [ "$ok" = 1 ]; then
+	echo "# ok: libslog2.so.1 is needed by the program that uses package slog2, not by msgserver"
+else
+	echo "# FAIL: libslog2.so.1 is not needed by prioserver, or needed by msgserver"
+	fail=1
+fi
+if [ "$(needed neutrino-timer.test)/$(needed neutrino-memlock.test)" = "libc.so.6 /libc.so.6 " ]; then
+	echo "# ok: the tests of packages timer and memlock need libc.so.6 only"
+else
+	echo "# FAIL: the tests of packages timer and memlock need more than libc.so.6"
+	fail=1
+fi
 # The commands run on both directory servers, whose outputs are compared.
 cat >"$tmp/neutrino-dircmds" <<'EOF'
 d=$1
@@ -219,6 +276,71 @@ step "./neutrino-facts"
 step "./neutrino-dirfacts"
 step "./neutrino-notifyfacts ./neutrino-resmgr.test"
 step "./neutrino-nto.test -test.v -sizes=./neutrino-sizes"
+
+echo
+echo "# thread scheduling (package sched): as root, then as user 1000 through on -u"
+step "./neutrino-sched.test -test.v"
+expect "uid 0: PriorityRange\(FIFO\) = 1, 253" "root: priorities 1 to 253"
+expect "uid 1000: PriorityRange\(FIFO\) = 1, 63" "user 1000: priorities 1 to 63"
+expect "uid 1000: Set\(FIFO, 64\): SchedSet: operation not permitted" "user 1000: priority 64 fails with EPERM"
+expect "^--- PASS: TestRunMask" "single CPUs and all CPUs are accepted as runmask, others fail with EINVAL and change nothing"
+expect "^--- PASS: TestRuntimeThreads" "only the locked thread runs at the raised priority and on one CPU, every other thread and every thread created meanwhile at the start values"
+expect "^--- PASS: TestStopTheWorld" "garbage collections complete while a locked goroutine at a raised FIFO priority loops"
+expect "^--- PASS: TestUnprivileged" "the tests pass as user 1000"
+
+echo
+echo "# slog2 (package slog2) and its log/slog handler, read back with slog2info: as root, then as user 1000"
+step "./neutrino-slog2.test -test.v"
+expect "^--- PASS: TestReadBack" "each severity, two buffers, codes and verbosity as slog2info shows them"
+expect "^--- PASS: TestSlogtest" "the handler passes testing/slogtest, and slog2info shows the text of each record"
+expect "^--- PASS: TestConcurrent" "8 goroutines wrote 200 messages each through one handler, every message arrived once"
+expect "^--- PASS: TestUnprivileged" "the tests pass as user 1000"
+
+echo
+echo "# examples/prioserver: the receive loop at FIFO 30 on a locked thread, logging through log/slog to slog2"
+step "./neutrino-prioserver -prio 30 -clients 4 -n 25 -v"
+expect "served 100 messages from 4 clients at FIFO priority 30 to 30" "the server thread received every message at priority 30"
+pid=$(sed -n 's/^prioserver: pid \([0-9]*\) .*/\1/p' "$tmp/out")
+step "slog2info -b prioserver -s > prioserver.slog; grep -c ' prioserver\.$pid .* message client_tid=' prioserver.slog; grep ' prioserver\.$pid ' prioserver.slog | sed -n '1,3p;\$p'"
+expect "^100$" "slog2info shows the 100 messages of the process"
+expect " prioserver\.$pid .* 0  6  message client_tid=[0-9]+ client_priority=[0-9]+ server_priority=30 cpu=[0-9]+$" "each logged with severity DEBUG1"
+expect " prioserver\.$pid .* 0  5  served messages=100 clients=4 server_policy=FIFO server_priority_lowest=30 server_priority_highest=30$" "and the summary with severity INFO"
+
+echo
+echo "# kernel timers that deliver pulses (package timer): as root, then as user 1000 through on -u"
+step "./neutrino-timer.test -test.v -duration 2s -tolerances none,10us,2ms"
+expect "^--- PASS: TestClock" "TickPeriod, the system page and clock_getres agree on the tick"
+expect "^--- PASS: TestCycles" "Cycles counts CyclesPerSecond per second of CLOCK_MONOTONIC"
+expect "^--- PASS: TestEvents" "timers on both clocks deliver their pulses, with registered and unregistered events"
+expect "uid 0: SetTolerance\(10µs\): <nil>; Status: tolerance 10µs, high resolution true" "root: a tolerance below the tick makes a high-resolution timer"
+expect "uid 1000: SetTolerance\(10µs\): timer_settime: operation not permitted" "user 1000: a high-resolution tolerance fails with EPERM"
+expect "^--- PASS: TestTolerance" "an armed timer refuses with EBUSY to become or stop being a high-resolution timer"
+expect "^--- PASS: TestHighResolution" "an interval of a quarter tick gives at most one pulse per tick, and more with a high-resolution tolerance"
+expect "uid 0, FIFO [0-9]+, tolerance 10us \(high resolution true\), interval 1ms for 2s: 2000 pulses" "the lateness of a periodic timer of 1 ms, logged for each tolerance"
+expect "^--- PASS: TestPastStart" "a periodic timer started in the past: one pulse, then one interval after the call, no overruns"
+expect "^--- PASS: TestPulsePriority" "the receiving thread runs at the priority of the pulse"
+expect "^--- PASS: TestUnprivileged" "the tests pass as user 1000"
+
+echo
+echo "# memory locking (package memlock): as root, then as user 1000 through on -u"
+step "./neutrino-memlock.test -test.v"
+expect "uid 0: LockAll\(MCL_CURRENT\|MCL_FUTURE\): <nil>" "root: mlockall succeeds"
+expect "^--- PASS: TestLockAll" "the memory in use does not change, the program allocates, starts threads and collects garbage"
+expect "^--- PASS: TestDataLimit" "under ulimit -d a locked program runs out of memory near the limit, as one that is not locked"
+expect "uid 1000: LockAll\(MCL_CURRENT\|MCL_FUTURE\): mlockall: operation not permitted" "user 1000: mlockall fails with EPERM"
+expect "^--- PASS: TestUnprivileged" "the tests pass as user 1000"
+
+echo
+echo "# examples/periodic: a periodic loop of 1 ms at FIFO 40 with locked memory and a high-resolution timer, logging to slog2"
+step "./neutrino-periodic -period 1ms -n 2000 -prio 40 -tolerance 10us"
+expect "^periodic: pid [0-9]+, 2000 ticks of 1ms at FIFO 40, tick period 1ms, tolerance 10µs \(high resolution true\), memory locked: yes; lateness min " "2000 ticks with locked memory on a high-resolution timer"
+pid=$(sed -n 's/^periodic: pid \([0-9]*\),.*/\1/p' "$tmp/out")
+step "slog2info -b periodic -s | grep ' periodic\.$pid '"
+expect " periodic\.$pid .* 0  5  started pid=$pid period=1ms tick=1ms tolerance=10µs high_resolution=true locked=yes$" "slog2info shows the start"
+expect " periodic\.$pid .* 0  5  done ticks=2000 late_min=" "and the lateness statistics"
+step "on -u 1000:1000 ./neutrino-periodic -period 1ms -n 2000 -prio 40"
+expect "^periodic: pid [0-9]+, 2000 ticks of 1ms at FIFO 40, tick period 1ms, tolerance 0s \(high resolution false\), memory locked: mlockall: operation not permitted; lateness min " "user 1000: the loop runs without the lock and without a tolerance"
+
 step "./neutrino-neutrino.test -test.v -flood=$flood -floodmin=$floodmin"
 
 echo

@@ -1,0 +1,11 @@
+module qnx8go/libs
+
+go 1.27.4
+
+require (
+	github.com/creack/pty v1.1.24
+	github.com/mattn/go-isatty v0.0.24
+	golang.org/x/net v0.65.0
+	golang.org/x/sys v0.51.0
+	golang.org/x/term v0.49.0
+)

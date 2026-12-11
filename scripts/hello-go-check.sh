@@ -2,7 +2,8 @@
 # Check that qnx/hello/{println,fmt} build with the patched toolchain and
 # run on the target. The output is everything needed for
 # evidence/$QNX_ARCH/hello-go.txt. The build uses -trimpath, GOOS=qnx and
-# CGO_ENABLED=0, with GOARCH amd64 or arm64 after QNX_ARCH.
+# CGO_ENABLED=0, with GOARCH amd64 or arm64 after QNX_ARCH. fmt is built
+# a second time with -buildmode=pie, as a position-independent executable.
 # Usage: scripts/hello-go-check.sh > evidence/$QNX_ARCH/hello-go.txt
 # Environment: QNX_ARCH, QNX8GO_WORK (see lib.sh)
 set -euo pipefail
@@ -43,4 +44,15 @@ for p in println fmt; do
 	echo "exit status: $prc"
 	[ $prc -eq 0 ] || rc=1
 done
+
+echo
+echo "\$ cd qnx/hello/fmt && GOOS=qnx GOARCH=$goarch CGO_ENABLED=0 go build -trimpath -buildmode=pie -o hello-fmt-pie ."
+(cd "$QNX8GO_ROOT/qnx/hello/fmt" && GOOS=qnx GOARCH=$goarch CGO_ENABLED=0 GO111MODULE=off "$go" build -trimpath -buildmode=pie -o "$tmp/hello-fmt-pie" .)
+echo "\$ file hello-fmt-pie"
+file "$tmp/hello-fmt-pie" | sed "s|$tmp/||"
+echo "\$ scripts/qnx-run.sh hello-fmt-pie"
+prc=0
+"$here/qnx-run.sh" "$tmp/hello-fmt-pie" 2>&1 || prc=$?
+echo "exit status: $prc"
+[ $prc -eq 0 ] || rc=1
 exit $rc

@@ -218,11 +218,10 @@ func MsgWritev(rcvid int64, iov *Iovec, parts int, offset int) (int64, syscall.E
 	return val(int64(c.Do()))
 }
 
-// The event calls return +errno (facts.c, "r-convention"). They do not
-// block, but they are made with signals blocked all the same, like the
-// name and path calls below. If one of them ever returned EINTR, it would
-// be open whether the event had been registered or delivered. The caller
-// could then neither retry nor give up safely.
+// The event calls return +errno (facts.c, "r-convention"). Like the name
+// and path calls below, they are made with signals blocked, so that an
+// EINTR cannot leave it open whether the event was registered or
+// delivered (see the documentation of package neutrino).
 
 // MsgDeliverEvent is MsgDeliverEvent_r(rcvid, event).
 func MsgDeliverEvent(rcvid int64, ev *Sigevent) syscall.Errno {
@@ -250,9 +249,9 @@ func MsgUnregisterEvent(ev *Sigevent) syscall.Errno {
 }
 
 // The C library functions below report errors in errno, which callHelper
-// reads right after the call. They are called with signals blocked,
-// because they send messages to the process manager internally. An EINTR
-// there would leave it open whether the name or path was registered.
+// reads right after the call. They are called with signals blocked, so
+// that an EINTR cannot leave it open whether the name or path was
+// registered.
 
 // NameAttachTo is name_attach(NULL, path, flags). It returns the
 // name_attach_t pointer as a number, or 0 and the error. The structure is
@@ -313,9 +312,8 @@ func Close(fd int32) syscall.Errno {
 	return minusOne(int32(c.Do()), c.Errno)
 }
 
-// PthreadSelf is pthread_self(), the ID of the calling thread. On QNX it
-// is the same number as gettid. It is only meaningful for a goroutine
-// locked to its thread.
+// PthreadSelf is pthread_self(), the ID of the calling thread. It is only
+// meaningful for a goroutine locked to its thread.
 func PthreadSelf() int32 {
 	c := Call{Fn: libc_pthread_self_trampoline_addr}
 	return int32(c.Do())
@@ -351,6 +349,52 @@ func SchedSet(pid, tid, policy int32, p *SchedParam) syscall.Errno {
 	c.Args[2] = uintptr(policy)
 	c.Ptrs[3] = unsafe.Pointer(p)
 	return eok(int32(c.Do()))
+}
+
+// ThreadCtl is ThreadCtl_r(cmd, data) for the calling thread. On QNX 8.0
+// ThreadCtl_r returns EOK or a positive error number, 22 for EINVAL
+// (TestThreadCtlErrno).
+func ThreadCtl(cmd int32, data unsafe.Pointer) syscall.Errno {
+	c := Call{Fn: libc_ThreadCtl_r_trampoline_addr}
+	c.Args[0] = uintptr(cmd)
+	c.Ptrs[1] = data
+	return eok(int32(c.Do()))
+}
+
+// SchedGetCpuNum is SchedGetCpuNum(), the number of the CPU that the
+// calling thread runs on.
+func SchedGetCpuNum() uint32 {
+	c := Call{Fn: libc_SchedGetCpuNum_trampoline_addr}
+	return uint32(c.Do())
+}
+
+// SchedGetPriorityMin is sched_get_priority_min(policy), which returns -1
+// and sets errno on error.
+func SchedGetPriorityMin(policy int32) (int32, syscall.Errno) {
+	c := Call{Fn: libc_sched_get_priority_min_trampoline_addr}
+	c.Args[0] = uintptr(policy)
+	r := int32(c.Do())
+	return r, minusOne(r, c.Errno)
+}
+
+// SchedGetPriorityMax is sched_get_priority_max(policy), which returns -1
+// and sets errno on error.
+func SchedGetPriorityMax(policy int32) (int32, syscall.Errno) {
+	c := Call{Fn: libc_sched_get_priority_max_trampoline_addr}
+	c.Args[0] = uintptr(policy)
+	r := int32(c.Do())
+	return r, minusOne(r, c.Errno)
+}
+
+// Sysconf is sysconf(name), which returns -1 and sets errno on error.
+func Sysconf(name int32) (int64, syscall.Errno) {
+	c := Call{Fn: libc_sysconf_trampoline_addr}
+	c.Args[0] = uintptr(name)
+	r := int64(c.Do())
+	if r == -1 {
+		return r, syscall.Errno(c.Errno)
+	}
+	return r, 0
 }
 
 // ConnectClientInfo is ConnectClientInfo_r(scoid, info, ngroups). info
@@ -393,8 +437,7 @@ func ConnectDupFd(op int32, dstpid *int64, handle *uint64, srvpid *int32, info *
 }
 
 // ProcmgrAbilityLookup is procmgr_ability_lookup(name). It returns the ID
-// of the ability, which it creates if it does not exist yet, or -1 and
-// the error.
+// of the ability, or -1 and the error.
 func ProcmgrAbilityLookup(name *byte) (int32, syscall.Errno) {
 	c := Call{Fn: libc_procmgr_ability_lookup_trampoline_addr, Mask: &BlockSignals}
 	c.Ptrs[0] = unsafe.Pointer(name)

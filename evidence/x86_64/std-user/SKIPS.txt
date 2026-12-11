@@ -1,0 +1,311 @@
+# skipped top-level tests: package, test, reason printed by the test
+archive/zip	TestZip64WriterCDGoldens	skipping in short mode; each golden replays a multi-GiB write
+archive/zip	TestOver65kFiles	skipping in short mode
+archive/zip	TestZip64	slow test; skipping
+archive/zip	TestZip64EdgeCase	slow test; skipping
+archive/zip	TestZip64DirectoryOffset	skipping in short mode
+archive/zip	TestZip64ManyRecords	skipping in short mode
+archive/zip	TestZip64LargeDirectory	skipping in short mode
+compress/flate	TestVeryLongSparseChunk	skipping sparse chunk during short test
+compress/flate	TestDeflateInflateString	skipping in short mode
+compress/gzip	TestGZIPFilesHaveZeroMTimes	skipping test on non-builder
+crypto/dsa	TestParameterGeneration	skipping parameter generation test in short mode
+crypto/dsa	TestDSAWycheproof	skipping test: no external network in -short mode
+crypto/ecdh	TestLinker	test requires running 'go build'
+crypto/ecdh	TestSecpECDHWycheproof	skipping test: no external network in -short mode
+crypto/ecdh	TestSecpECDHSPKIWycheproof	skipping test: no external network in -short mode
+crypto/ecdh	TestX25519ECDHWycheproof	skipping test: no external network in -short mode
+crypto/ecdsa	TestECDSAWycheproof	skipping test: no external network in -short mode
+crypto/ed25519	TestEd25519Wycheproof	skipping test: no external network in -short mode
+crypto/ed25519	TestEd25519Vectors	skipping test: no external network in -short mode
+crypto/elliptic	TestMarshalCompressed	skipping other curves on short test
+crypto/hkdf	TestHKDFWycheproof	skipping test: no external network in -short mode
+crypto/hmac	TestHMACWycheproof	skipping test: no external network in -short mode
+crypto/internal/cryptotest	TestChaCha20Poly1305Wycheproof	skipping test: no external network in -short mode
+crypto/internal/fips140/mldsa	TestAccumulated	skipping accumulated test in short mode
+crypto/internal/fips140test	TestACVP	skipping test: no external network in -short mode
+crypto/internal/fips140test	TestCMACWycheproof	skipping test: no external network in -short mode
+crypto/internal/sysrand	TestConcurrentRead	skipping in short mode
+crypto/internal/sysrand	TestReadError	skipping test in short mode
+crypto/mldsa	TestVerifyWycheproof	skipping test: no external network in -short mode
+crypto/mldsa	TestSignSeedWycheproof	skipping test: no external network in -short mode
+crypto/mldsa	TestMLDSASignSeedRandomizedWycheproof	skipping test: no external network in -short mode
+crypto/mldsa	TestMLDSANoSeedWycheproof	skipping test: no external network in -short mode
+crypto/mlkem	TestKeyGenWycheproof	skipping test: no external network in -short mode
+crypto/mlkem	TestMLKEMEncapsWycheproof	skipping test: no external network in -short mode
+crypto/mlkem	TestMLKEMDecapsWycheproof	skipping test: no external network in -short mode
+crypto/mlkem	TestMLKEMSemiExpandedDecapsWycheproof	skipping test: no external network in -short mode
+crypto/pbkdf2	TestWycheproof	skipping test: no external network in -short mode
+crypto/rand	TestReadError	skipping test in short mode
+crypto/rsa	TestTinyKeyGeneration	skipping in short mode
+crypto/rsa	TestRSAOAEPDecryptWycheproof	skipping test: no external network in -short mode
+crypto/rsa	TestRSAPKCS1DecryptWycheproof	skipping test: no external network in -short mode
+crypto/rsa	TestRSAPKCS1SignaturesWycheproof	skipping test: no external network in -short mode
+crypto/rsa	TestRSAPSSSignaturesWycheproof	skipping test: no external network in -short mode
+crypto/sha3	TestCSHAKELargeS	skipping test in short mode.
+crypto/subtle	TestWithDataIndependentTiming	CPU does not support DIT
+crypto/subtle	TestDITPanic	CPU does not support DIT
+crypto/subtle	TestDITGoroutineInheritance	CPU does not support DIT
+crypto/tls	TestBogoSuite	skipping in short mode
+crypto/tls	TestGenerateCertificates	set -generate to regenerate certificates_test.go, or run without -short to check
+crypto/tls	TestHandshakeRace	skipping in -short mode
+crypto/tls	TestDowngradeCanary	skipping the rest of the checks in short mode
+crypto/tls	TestLinkerGC	skipping in short mode
+crypto/tls	TestDialTimeout	skipping in short mode
+crypto/tls	TestDeadlineOnWrite	skipping in short mode
+crypto/tls	TestConnReadNonzeroAndEOF	skipping in short mode
+crypto/tls	TestVerifyHostname	skipping test: no external network in -short mode
+crypto/tls	TestRealResumption	skipping test: no external network in -short mode
+crypto/x509	TestPlatformVerifier	only tested on windows and darwin
+crypto/x509	TestSystemVerify	skipping verify test using system APIs on "qnx"
+crypto/x509	TestPathologicalChains	skipping generation of a long chains of certificates in short mode
+crypto/x509	TestIssue51759	only affects darwin
+crypto/x509	TestImports	skipping in -short mode
+crypto/x509	TestX509Limbo	skipping test: no external network in -short mode
+crypto/x509	TestHybridPool	platform verifier not available on qnx
+debug/buildinfo	TestReadFile	test requires compiling and linking, which may be slow
+debug/elf	TestLargeNumberOfSegments	skipping slow test in short mode
+debug/elf	FuzzReader	Skipping in short mode
+debug/gosym	TestLineFromAline	no .gosymtab section
+debug/gosym	TestLineAline	no .gosymtab section
+debug/gosym	TestPCLine	skipping in short mode on non-Linux system amd64
+debug/gosym	TestSymVersion	no .gosymtab section
+debug/pe	TestBSSHasZeros	skipping windows only test
+debug/pe	TestDWARF	skipping windows only test
+debug/pe	TestBuildingWindowsGUI	skipping windows only test
+debug/pe	TestImportTableInUnknownSection	skipping Windows-only test
+debug/pe	FuzzReader	Skipping in short mode
+encoding/gob	TestFuzz	disabled; run with -gob.fuzz to enable
+encoding/gob	TestFuzzRegressions	disabled; run with -gob.fuzz to enable
+encoding/gob	TestFuzzOneByte	disabled; run with -gob.fuzz to enable
+encoding/gob	TestCountEncodeMallocs	skipping malloc count in short mode
+encoding/gob	TestCountDecodeMallocs	skipping malloc count in short mode
+encoding/json	TestTimeDurations	(no message)
+encoding/json/v2	TestFoldRune	(no message)
+encoding/json/v2	TestInline	(no message)
+encoding/json/v2	TestBenchmarkTextValue	(no message)
+encoding/xml	TestCVE202230633	test requires significant memory
+encoding/xml	TestDecodeElementRecursion	test requires significant memory
+fmt	TestCountMallocs	skipping malloc count in short mode
+go/internal/gccgoimporter	TestInstallationImporter	This test needs gccgo
+go/internal/gccgoimporter	TestObjImporter	This test needs gccgo
+go/internal/gcimporter	TestImportTypeparamTests	in short mode, skipping test that requires export data for all of std
+go/internal/gcimporter	TestImportStdLib	the imports can be expensive, and this test is especially slow when the build cache is empty
+go/internal/srcimporter	TestImportStdLib	skipping in -short mode
+go/internal/srcimporter	TestCgo	skipping test: no cgo
+go/parser	TestParseDepthLimit	test requires significant memory
+go/types	TestIssue59944	skipping test: no cgo
+go/types	TestStdlib	skipping in short mode
+go/types	TestStdTest	skipping in short mode
+go/types	TestStdFixed	skipping in short mode
+go/types	TestStdKen	skipping: GOROOT/test not present
+hash/maphash	TestSmhasherTwoNonzero	Skipping in short mode
+hash/maphash	TestSmhasherCyclic	Skipping in short mode
+hash/maphash	TestSmhasherSparse	Skipping in short mode
+hash/maphash	TestSmhasherPermutation	Skipping in short mode
+hash/maphash	TestSmhasherAvalanche	Skipping in short mode
+hash/maphash	TestSmhasherText	Skipping in short mode
+hash/maphash	TestSmhasherWindowed	Skipping in short mode
+html/template	TestMaxExecDepth	skipping in -short mode
+html/template	TestIssue31810	broken in html/template
+html/template	TestTemplateLookUp	broken on html/template
+image/gif	FuzzDecode	Skipping in short mode
+image/jpeg	FuzzDecode	Skipping in short mode
+image/png	TestDimensionOverflow	skipping tests which allocate large pixel buffers
+image/png	FuzzDecode	Skipping in short mode
+internal/coverage/cfile	TestCoverageApis	skipping test: too long for short mode
+internal/coverage/cfile	TestApisOnNocoverBinary	skipping test: too long for short mode
+internal/coverage/cfile	TestIssue56006EmitDataRaceCoverRunningGoroutine	skipping test: too long for short mode
+internal/coverage/cfile	TestIssue59563TruncatedCoverPkgAll	skipping test: too long for short mode
+internal/cpu	TestAllCapabilitiesDisabled	skipping test: GODEBUG=cpu.all=off not set
+internal/cpu	TestSSE3DebugOption	skipping test: GODEBUG=cpu.sse3=off not set
+internal/godebug	TestPanicNilRace	Skipping test intended for use with -race.
+internal/nettest	TestPacketConnWriteAddressErrors	TODO: figure out if these should be errors
+internal/reflectlite	TestAllocations	skipping malloc count in short mode
+internal/reflectlite	TestMirrorWithReflect	reflect and reflectlite are out of sync for now
+internal/runtime/atomic	TestUnaligned64	test only runs on 32-bit systems
+internal/runtime/gc/scan	TestExpandAVX512	no AVX512
+internal/runtime/gc/scan	TestFilterNilAVX512	AVX512 is required for TestFilterNilAVX512
+internal/runtime/gc/scan	TestScanSpanPackedAVX512	no AVX512
+internal/runtime/wasitest	TestNonblock	(no message)
+internal/runtime/wasitest	TestTCPEcho	(no message)
+internal/trace	TestMMUTrace	skipping in -short mode
+internal/trace	TestTraceCgoCallback	skipping test: no cgo
+internal/trace/testtrace	TestConvertDump	Set -convert to convert a trace text file
+internal/zstd	TestLargeXXHash	skipping expensive test in short mode
+internal/zstd	TestLarge	skipping expensive test in short mode
+internal/zstd	TestAlloc	skipping because zstd not found
+internal/zstd	FuzzDecompressor	skipping because zstd not found
+internal/zstd	FuzzReverse	skipping because zstd not found
+internal/zstd	FuzzXXHash	skipping because xxhsum not found
+log	TestCallDepth	skipping test in short mode
+log/slog	TestCallDepthConnection	skipping test in short mode
+log/syslog	TestNew	skipping syslog test during -short
+log/syslog	TestNewLogger	skipping syslog test during -short
+log/syslog	TestDial	skipping syslog test during -short
+math/big	TestLinkerGC	skipping in short mode
+math/rand	TestDefaultRace	skipping starting another executable in short mode
+math/rand/v2	TestUpdateExample	-update not given
+mime/multipart	TestReadForm_NonFileMaxMemory	skipping in -short mode
+net	TestConfHostLookupOrder	skipping test because cgo resolver not available
+net	TestAddrLookupOrder	skipping test because cgo resolver not available
+net	TestProhibitionaryDialArg	skipping test: no external network in -short mode
+net	TestDialerFallbackDelay	skipping test: no external network in -short mode
+net	TestDialerDualStack	skipping known flaky test without the -flaky flag; see golang.org/issue/13324
+net	TestDialCancel	skipping test: no external network in -short mode
+net	TestCancelAfterDial	avoiding time.Sleep
+net	TestDialClosedPortFailFast	skipping windows only test
+net	TestResolveGoogle	skipping test: no external network in -short mode
+net	TestDialGoogle	skipping test: no external network in -short mode
+net	TestPointToPointInterface	avoid external network
+net	TestInterfaceArrivalAndDeparture	avoid external network
+net	TestInterfaceArrivalAndDepartureZoneCache	avoid external network
+net	TestIPConnRemoteName	skipping ip:tcp test
+net	TestWildWildcardListener	skipping test: no external network in -short mode
+net	TestIPv4MulticastListener	skipping test: no external network in -short mode
+net	TestIPv6MulticastListener	skipping test: no external network in -short mode
+net	TestLookupGooglePublicDNSAddr	skipping test: no external network in -short mode
+net	TestLookupIPv6LinkLocalAddr	IPv6 is required
+net	TestLookupIPv6LinkLocalAddrWithZone	IPv6 is required
+net	TestLookupCNAME	skipping test: no external network in -short mode
+net	TestLookupGoogleHost	skipping test: no external network in -short mode
+net	TestLookupLongTXT	skipping known flaky test without the -flaky flag; see golang.org/issue/22857
+net	TestLookupGoogleIP	skipping test: no external network in -short mode
+net	TestDNSFlood	test disabled; use -dnsflood to enable
+net	TestLookupDotsWithLocalSource	skipping test: no external network in -short mode
+net	TestLookupDotsWithRemoteSource	skipping test: no external network in -short mode
+net	TestLookupContextCancel	skipping test: no external network in -short mode
+net	TestNilResolverLookup	skipping test: no external network in -short mode
+net	TestLookupHostCancel	skipping test: no external network in -short mode
+net	TestConcurrentPreferGoResolversDial	skipping test: no external network in -short mode
+net	TestLookupNullByte	skipping test: no external network in -short mode
+net	TestResolverLookupIP	skipping test: no external network in -short mode
+net	TestLookupNoData	skipping test: no external network in -short mode
+net	TestLookupNoSuchHost	skipping test: no external network in -short mode
+net	TestForceCgoDNS	cgo resolver not available
+net	TestIPConnSpecificMethods	skipping: ip4 not supported
+net	TestSendfileWithLargeFile	Skip it during short testing
+net	TestTCPListenerName	skipping test: no external network in -short mode
+net	TestIPv6LinkLocalUnicastTCP	skipping test: no external network in -short mode
+net	TestTCPBig	test disabled; use -tcpbig to enable
+net	TestTCPSpuriousConnSetupCompletion	skipping in short mode
+net	TestTCPSpuriousConnSetupCompletionWithCancel	skipping test: no external network in -short mode
+net	TestVariousDeadlines1Proc	skipping in short mode
+net	TestVariousDeadlines4Proc	skipping in short mode
+net	TestUDPConnLocalName	skipping test: no external network in -short mode
+net	TestIPv6LinkLocalUnicastUDP	skipping test: no external network in -short mode
+net	TestLookupGoogleSRV	(no message)
+net	TestLookupGmailNS	skipping test: no external network in -short mode
+net	TestLookupGmailTXT	skipping test: no external network in -short mode
+net	TestLookupGmailMX	skipping test: no external network in -short mode
+net/http	TestHeaderWriteSubsetAllocs	skipping alloc test in short mode
+net/http	TestWriteDeadlineEnforcedPerStream	skipping in short mode
+net/http	TestNoWriteDeadline	skipping in short mode
+net/http	TestRequestBodyTimeoutClosesConnection	skipping in -short mode
+net/http	TestTransportPoolConnHTTP2StrictMaxConcurrentRequests	skipped until h2_bundle.go includes support for StrictMaxConcurrentRequests
+net/http	TestTransportTLSHandshakeTimeout	skipping in short mode
+net/http	TestHandlerBodyClose	(no message)
+net/http	TestLinuxSendfile	skipping; linux-only test
+net/http/internal	TestChunkReaderAllocs	skipping in short mode
+net/http/internal/http2	TestTransportExternal	skipping external network test
+net/http/internal/http2	TestTransportFailureErrorForHTTP1Response	test is racy
+net/http/internal/http2	TestDialRaceResumesDial	https://go.dev/issue/77908: test fails when using an http.Transport
+net/http/internal/http2	TestExtendedConnectClientWithServerSupport	https://go.dev/issue/53208 -- net/http needs to support the :protocol header
+net/http/internal/http2	TestExtendedConnectClientWithoutServerSupport	https://go.dev/issue/53208 -- net/http needs to support the :protocol header
+net/http/pprof	TestDeltaProfileEmptyBase	skipping in -short mode
+net/rpc	TestCountMallocs	skipping malloc count in short mode
+net/rpc	TestCountMallocsOverHTTP	skipping malloc count in short mode
+os	TestExecutableOtherUser	the test starts itself as another user, which needs root
+os	TestNonPollable	skipping test with tight loops in short mode
+os	TestGetwdDeep	QNX limits paths to PATH_MAX: mkdir aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: filename too long
+os	TestGetwdDeepWithPWDSet	QNX limits paths to PATH_MAX: mkdir aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: filename too long
+os	TestReaddirNValues	test.short; skipping
+os	TestLargeWriteToConsole	skipping console-flooding test; enable with -large_write
+os	TestMkdirAllAtSlash	skipping non-hermetic test outside of Go builders
+os	TestReadDirFD	skipping on qnx: stat /dev/fd: no such file or directory
+os	TestRemoveAllLarge	skipping in short mode
+os	TestRemoveAllWithMoreErrorThanReqSize	skipping in short mode
+os	TestRemoveAllNoFcntl	skipping in short mode
+os	TestRootRenameAfterOpen	QNX does not track renamed directories
+os	TestStatConsole	skipping on non-Windows
+os	TestVariousDeadlines1Proc	skipping in short mode
+os	TestVariousDeadlines4Proc	skipping in short mode
+os	TestTTYClose	skipping because opening /dev/tty failed: open /dev/tty: no such device or address
+os	TestReadFileProc	(no message)
+os	TestDirFSReadFileProc	(no message)
+os/exec	TestExtraFiles	skipping test in short mode that would build a helper binary
+os/exec	TestCommandRelativeName	skipping; running test at root somehow
+os/signal	TestDetectNohup	cannot find nohup; skipping second half of test
+path	TestCleanMallocs	skipping malloc count in short mode
+path/filepath	TestWindowsGlob	skipping windows specific test
+path/filepath	TestClean	skipping malloc count in short mode
+reflect	TestAllocations	skipping malloc count in short mode
+reflect	TestAllocsInterfaceBig	skipping malloc count in short mode
+reflect	TestAllocsInterfaceSmall	skipping malloc count in short mode
+regexp	TestRE2Exhaustive	skipping TestRE2Exhaustive during short test
+runtime	TestCheckPtr	skipping test in -short mode
+runtime	TestCheckPtr2	skipping test in -short mode
+runtime	TestCoroCgoCallback	skipping test: no cgo
+runtime	TestConcurrentMapWrites	skipping without -run_concurrent_map_tests
+runtime	TestConcurrentMapReadWrite	skipping without -run_concurrent_map_tests
+runtime	TestConcurrentMapIterateWrite	skipping without -run_concurrent_map_tests
+runtime	TestPanicSystemstack	Skipping in short mode (GOTRACEBACK=crash is slow)
+runtime	TestDecorateMappings	decoratemappings is only supported on Linux
+runtime	TestExitHooks	skipping due to -short
+runtime	TestGcSys	skipping known-flaky test; golang.org/issue/37331
+runtime	TestPrintGC	Skipping in short mode
+runtime	TestMemoryLimit	stress test that takes time to run
+runtime	TestMemoryLimitNoGCPercent	stress test that takes time to run
+runtime	TestMemHash32Equality	skipping since AES hash implementation is used
+runtime	TestMemHash64Equality	skipping since AES hash implementation is used
+runtime	TestSmhasherTwoNonzero	Skipping in short mode
+runtime	TestSmhasherCyclic	Skipping in short mode
+runtime	TestSmhasherSparse	Skipping in short mode
+runtime	TestSmhasherPermutation	Skipping in short mode
+runtime	TestSmhasherAvalanche	Skipping in short mode
+runtime	TestSmhasherText	Skipping in short mode
+runtime	TestCollisions	Skipping in short mode
+runtime	TestMkmalloc	skipping test: no external network in -short mode
+runtime	TestMemmoveLarge0x180000	-short
+runtime	TestMemmoveOverlapLarge0x120000	-short
+runtime	TestPanicRecoverSpeed	This test is too flaky at the moment. But it does normally pass. Suggestions for making it less flaky are welcome.
+runtime	TestStopTheWorldDeadlock	skipping during short test
+runtime	TestPingPongHog	skipping in -short mode
+runtime	TestPreemptSplitBig	skipping in -short mode
+runtime	TestLockOSThreadVgetrandom	vgetrandom only relevant on Linux
+runtime	TestTraceSTW	skipping in -short mode
+runtime	TestTraceGCSTW	skipping in -short mode
+runtime	TestGdbPythonCgo	skipping test: no cgo
+runtime	TestGdbInfCallstack	skipping test: no cgo
+runtime	TestGdbCoreSignalBacktrace	Test only supported on Linux
+runtime	TestGdbCoreCrashThreadBacktrace	Test only supported on Linux
+runtime	TestLldbPython	skipping known flaky test without the -flaky flag; see golang.org/issue/31188
+runtime	TestSUID	unable to set permissions on "/data/var/tmp/go-build3976337731", likely no passwordless sudo/su: exit status 1
+runtime	TestSyscallArgs	skipping test: GOARCH=amd64
+runtime	TestUnsafePointTailCall	test not enabled for amd64
+runtime	TestGdbPanic	skipping: error executing gdb: exec: "gdb": executable file not found in $PATH
+runtime	TestGdbConst	skipping: error executing gdb: exec: "gdb": executable file not found in $PATH
+runtime	TestGdbAutotmpTypes	skipping: error executing gdb: exec: "gdb": executable file not found in $PATH
+runtime	TestGdbBacktrace	skipping: error executing gdb: exec: "gdb": executable file not found in $PATH
+runtime	TestGdbPython	skipping: error executing gdb: exec: "gdb": executable file not found in $PATH
+runtime	TestSmhasherWindowed	Skipping in short mode
+runtime/debug	TestSetGCPercent	skipping known flaky test without the -flaky flag; see golang.org/issue/20076
+runtime/pprof	TestMapping	skipping test: no cgo
+sort	TestSearchWrappersDontAlloc	skipping malloc count in short mode
+strconv	TestCountMallocs	skipping malloc count in short mode
+sync/atomic	TestUnaligned64	test only runs on 32-bit systems
+syscall	TestQNXChroot	chroot needs root
+syscall	TestForeground	Can't test Foreground. Couldn't open /dev/tty: open /dev/tty: no such device or address
+syscall	TestForegroundSignal	couldn't open /dev/tty: open /dev/tty: no such device or address
+syscall	TestRlimitRestored	skipping test because rlimit not adjusted at startup
+syscall	TestSpawnDirSearchOnly	the test starts a helper as another user, which needs root
+testing	TestBenchmarkBLoopCheapEarlyTerminate	B.Loop test needs to run for > 1s to saturate 1e9 iterations
+testing	TestBenchmark	skipping in short mode
+testing	TestRunParallel	skipping in short mode
+testing	TestTesting	skipping building a binary in short mode
+text/template	TestMaxExecDepth	skipping in -short mode
+text/template	TestLinkerGC	skipping in short mode
+time	TestMultiWakeupTicker	-short
+time	TestMultiWakeupTimer	-short
+time	TestCountMallocs	skipping malloc count in short mode
+weak	TestIssue69210	this is a stress test that takes seconds to run on its own

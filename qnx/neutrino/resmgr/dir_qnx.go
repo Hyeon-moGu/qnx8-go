@@ -32,8 +32,7 @@ type node struct {
 }
 
 // splitPath splits a connect message's path into its components and
-// drops empty ones and ".". A ".." removes the component before it. This
-// is rare because the C library resolves ".." before it sends a path.
+// drops empty ones and ".". A ".." removes the component before it.
 func splitPath(p string) []string {
 	var comps []string
 	for _, c := range strings.Split(p, "/") {
@@ -313,7 +312,7 @@ func (s *Server) open(ctx context.Context, l *link, comps []string, req *OpenReq
 		if req.Write {
 			return fail(syscall.EISDIR)
 		}
-		parentIno := n.ino // the link's parent is not ours, like the ".." of a mount point
+		parentIno := n.ino // the link's parent is served elsewhere, like ".." of a mount point
 		if len(comps) > 0 {
 			parentIno = l.inode(parentRel(n.rel))
 		}
@@ -355,7 +354,8 @@ func parentRel(rel string) string {
 // name.
 func (s *Server) entry(ctx context.Context, l *link, comps []string) (DirHandler, string, error) {
 	if len(comps) == 0 {
-		// The path is the link itself, and its directory is not ours.
+		// The path is the link itself, and its directory is not served
+		// here.
 		return nil, "", syscall.ENOSYS
 	}
 	parent, err := s.walk(ctx, l, comps[:len(comps)-1])

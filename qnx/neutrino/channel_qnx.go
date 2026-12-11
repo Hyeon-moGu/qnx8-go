@@ -44,12 +44,12 @@ func NewChannel(flags ChannelFlags) (*Channel, error) {
 // created. Clients find it with Open (name_open), from Go or C.
 //
 // name_attach makes the channel itself, with ChannelUnblock and
-// ChannelDisconnect but without ChannelFixedPriority. A goroutine that
-// receives on it runs at the priority of the client it received from,
-// until its next receive. So does any other goroutine that the scheduler
-// runs on that thread in the meantime (TestPriorityClients). A server that
-// must keep its priority uses NewChannel(ServerFlags) instead. Its clients
-// then connect by process and channel ID with Connect.
+// ChannelDisconnect (facts.c, "name-open") but without
+// ChannelFixedPriority. A goroutine that receives on it takes the priority
+// of the client (TestPriorityClients, and "Priorities" in the package
+// documentation). A server that must keep its priority uses
+// NewChannel(ServerFlags) instead. Its clients then connect by process and
+// channel ID with Connect.
 //
 // The channel also behaves like one made with ChannelCOIDDisconnect. When
 // a server that the process is connected to dies, Receive returns a
@@ -128,15 +128,11 @@ func (c *Channel) Close() error {
 //
 // Pulses from the kernel are returned like other pulses, after Receive has
 // done what the kernel requires of the server. For PulseDisconnect, it
-// detaches the server connection with ConnectDetach(scoid). Until that is
-// done, the scoid stays allocated (facts.c, "disconnect"). The scoid may
-// be given to a new client as soon as it is detached. A server that keeps
-// per-client state by scoid should therefore drop that state before it
-// receives again. A server that receives on several goroutines cannot
-// ensure that, so it detaches the connection itself (SetManualDetach).
-// PulseUnblock needs no action, because the client stays blocked until it
-// is replied to. An early reply lets the client go sooner, for example
-// ReceiveID(p.Value).Error(syscall.EINTR).
+// detaches the server connection with ConnectDetach(scoid), unless
+// SetManualDetach is in effect (see "Clients that go away" in the package
+// documentation). PulseUnblock needs no action, because the client stays
+// blocked until it is replied to. An early reply lets the client go
+// sooner, for example ReceiveID(p.Value).Error(syscall.EINTR).
 //
 // Receive does not allocate.
 func (c *Channel) Receive(buf []byte, m *Message) (int, error) {
@@ -241,16 +237,11 @@ func (c *Channel) kernelPulse(p *Pulse) {
 // SetManualDetach(true) makes Receive and ReceivePulse return
 // PulseDisconnect without detaching the server connection. The caller
 // must then call p.SCOID.Detach() itself, after it has dropped what it
-// keeps for that client.
-//
-// A server needs this when it receives on several goroutines at the same
-// time and keeps state per client, such as open files or rcvids for
-// DeliverEvent. Once the scoid is detached, the kernel may give it to a
-// new client immediately. Another goroutine may then receive the first
-// message of that client before the goroutine that got the pulse has
-// dropped the state of the old client. The new client would find that
-// state. Detaching only after the state is gone closes that window. A
-// server with a single receiving goroutine does not need it.
+// keeps for that client, such as open files or rcvids for DeliverEvent. A
+// server needs this when it receives on several goroutines at the same
+// time and keeps state per client (see "Clients that go away" in the
+// package documentation). A server with a single receiving goroutine does
+// not need it.
 func (c *Channel) SetManualDetach(manual bool) { c.manual.Store(manual) }
 
 // Detach detaches the server connection with ConnectDetach(scoid). It is

@@ -6,6 +6,7 @@
 # a pseudo-terminal as controlling terminal.
 # Usage: scripts/tty-check.sh > evidence/$QNX_ARCH/tty.txt
 # Environment: QNX_ARCH, QNX8GO_WORK (see lib.sh)
+#   QNX8GO_TEST_TIMEOUT  -test.timeout of each test binary (default 10m)
 #
 # The tests:
 #   syscall  TestForeground, TestForegroundSignal (SysProcAttr.Foreground

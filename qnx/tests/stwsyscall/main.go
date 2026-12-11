@@ -86,10 +86,6 @@ var (
 	maxExtend = flag.Duration("maxextend", 200*time.Second, "kill a child that runs this much longer than -dur")
 )
 
-// endExtra, if set by another file built with this one, adds fields to
-// the child's "end" line. It is used with instrumented runtimes.
-var endExtra func() string
-
 func main() {
 	flag.Parse()
 	if *child {
@@ -194,12 +190,8 @@ func runChild() {
 		}
 	}
 	el := time.Since(start)
-	extra := ""
-	if endExtra != nil {
-		extra = " " + endExtra()
-	}
-	fmt.Printf("end%s go=%s %s/%s GOMAXPROCS=%d NumCPU=%d mode=%s readers=%d secs=%.3f gcs=%d entries=%d stalls=%d longest_ms=%.3f stwstop_gc_max_ms=%s stwstop_other_max_ms=%s\n",
-		extra, runtime.Version(), runtime.GOOS, runtime.GOARCH, runtime.GOMAXPROCS(0), runtime.NumCPU(),
+	fmt.Printf("end go=%s %s/%s GOMAXPROCS=%d NumCPU=%d mode=%s readers=%d secs=%.3f gcs=%d entries=%d stalls=%d longest_ms=%.3f stwstop_gc_max_ms=%s stwstop_other_max_ms=%s\n",
+		runtime.Version(), runtime.GOOS, runtime.GOARCH, runtime.GOMAXPROCS(0), runtime.NumCPU(),
 		*mode, *readers, el.Seconds(), gcs, entries.Load(), stalls, float64(longest)/1e6,
 		histMax("/sched/pauses/stopping/gc:seconds"), histMax("/sched/pauses/stopping/other:seconds"))
 	os.Exit(0)

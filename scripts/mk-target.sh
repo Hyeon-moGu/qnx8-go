@@ -19,9 +19,8 @@ cd "$QNX8GO_IMAGE_DIR"
 
 # --ip=dhcp: QEMU user-mode networking hands out 10.0.2.15.
 # --data-size: room on /data for test binaries and Go test data.
-# --data-inodes: the default gives /data only 3072 inodes. That is too few
-#   for the copy of GOROOT/src that std-wide test runs use, which has about
-#   12,000 files.
+# --data-inodes: room for the copy of GOROOT/src that std-wide test runs
+#   use, which has about 12,000 files.
 mkqnximage --type=qemu --arch="$QNX_ARCH" \
     --hostname=qnx8go --ip=dhcp \
     --ram=2G --cpu=4 --data-size=4096 --data-inodes=65536 \

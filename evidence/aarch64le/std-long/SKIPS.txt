@@ -127,7 +127,6 @@ runtime	TestGdbAutotmpTypes	skipping: error executing gdb: exec: "gdb": executab
 runtime	TestGdbBacktrace	skipping: error executing gdb: exec: "gdb": executable file not found in $PATH
 runtime	TestGdbPython	skipping: error executing gdb: exec: "gdb": executable file not found in $PATH
 runtime/debug	TestSetGCPercent	skipping known flaky test without the -flaky flag; see golang.org/issue/20076
-runtime/pprof	TestCPUProfileMultithreadMagnitude	issue 35057 is only confirmed on Linux
 runtime/pprof	TestMapping	skipping test: no cgo
 sort	TestSearchWrappersDontAlloc	skipping; GOMAXPROCS>1
 strconv	TestCountMallocs	skipping; GOMAXPROCS>1

@@ -5,16 +5,20 @@
 //go:build ignore
 
 /*
-Input to cgo -godefs for the kernel and resource-manager interfaces of
-QNX OS 8.0, taken from the headers of the QNX Software Development
-Platform 8.0. scripts/gen-neutrino.sh runs, per architecture,
+Input to cgo -godefs for the kernel, resource-manager, scheduling, slog2,
+timer and memory-locking interfaces of QNX OS 8.0, taken from the headers
+of the QNX Software Development Platform 8.0. scripts/gen-neutrino.sh
+runs, per architecture,
 
 	GOOS=qnx GOARCH=amd64 CC=ntox86_64-gcc go tool cgo -godefs types_qnx.go
 	GOOS=qnx GOARCH=arm64 CC=ntoaarch64-gcc go tool cgo -godefs -- -fsigned-char types_qnx.go
 
 and writes ztypes_qnx_$GOARCH.go. Nothing in this package states a size,
-an offset or a constant value by hand; qnx/tests/neutrino/sizes.c prints
-the same layouts from C and TestLayout compares them on the target.
+an offset or a constant value by hand. qnx/tests/neutrino/sizes.c prints
+the same layouts from C, and TestLayout compares them on the target. The
+slog2 and runmask layouts come with their sizes and offsets from the C
+compiler, which TestLayoutSlog2 compares. So do the timer, clock and
+system page layouts, which TestLayoutTimer compares.
 */
 
 package nto
@@ -41,6 +45,10 @@ package nto
 #include <sys/dcmd_chr.h>
 #include <sys/dcmd_all.h>
 #include <sys/iomgr.h>
+#include <sys/slog2.h>
+#include <dlfcn.h>
+#include <sys/mman.h>
+#include <sys/syspage.h>
 
 // cgo turns the unions of struct sigevent into byte arrays. The Go code
 // reads and writes the members of those unions at these offsets.
@@ -52,6 +60,56 @@ enum {
 	sigev_code_off     = offsetof(struct sigevent, sigev_code),
 	sigev_priority_off = offsetof(struct sigevent, sigev_priority),
 	dirent_name_off    = offsetof(struct dirent, d_name),
+};
+
+// The layouts below are not printed by qnx/tests/neutrino/sizes.c.
+// TestLayoutSlog2 compares these numbers of the C compiler with the Go
+// types. struct _thread_runmask is only its int size member. The runmask
+// and the inherit mask follow it as arrays of unsigned.
+enum {
+	slog2_set_size          = sizeof(slog2_buffer_set_config_t),
+	slog2_set_num_off       = offsetof(slog2_buffer_set_config_t, num_buffers),
+	slog2_set_name_off      = offsetof(slog2_buffer_set_config_t, buffer_set_name),
+	slog2_set_verbosity_off = offsetof(slog2_buffer_set_config_t, verbosity_level),
+	slog2_set_config_off    = offsetof(slog2_buffer_set_config_t, buffer_config),
+	slog2_set_retries_off   = offsetof(slog2_buffer_set_config_t, max_retries),
+	slog2_buf_size          = sizeof(slog2_buffer_config_t),
+	slog2_buf_name_off      = offsetof(slog2_buffer_config_t, buffer_name),
+	slog2_buf_pages_off     = offsetof(slog2_buffer_config_t, num_pages),
+	slog2_handle_size       = sizeof(slog2_buffer_t),
+	thread_runmask_size     = sizeof(struct _thread_runmask),
+	runmask_word_size       = sizeof(unsigned),
+};
+
+// The layouts of packages timer and memlock, compared by TestLayoutTimer.
+// RTLD_DEFAULT is a pointer constant, ((void *) -2). The system page is
+// struct syspage_entry. Its member qtime tells where struct qtime_entry
+// lies in the page.
+enum {
+	rtld_default            = (long)RTLD_DEFAULT,
+	timer_t_size            = sizeof(timer_t),
+	clockid_t_size          = sizeof(clockid_t),
+	timespec_size           = sizeof(struct timespec),
+	timespec_nsec_off       = offsetof(struct timespec, tv_nsec),
+	itimerspec_size         = sizeof(struct itimerspec),
+	itimerspec_interval_off = offsetof(struct itimerspec, it_interval),
+	itimer_size             = sizeof(struct _itimer),
+	itimer_interval_off     = offsetof(struct _itimer, interval_nsec),
+	timer_info_size         = sizeof(struct _timer_info),
+	timer_info_otime_off    = offsetof(struct _timer_info, otime),
+	timer_info_flags_off    = offsetof(struct _timer_info, flags),
+	timer_info_clockid_off  = offsetof(struct _timer_info, clockid),
+	timer_info_overruns_off = offsetof(struct _timer_info, overruns),
+	timer_info_event_off    = offsetof(struct _timer_info, event),
+	clockperiod_size        = sizeof(struct _clockperiod),
+	syspage_qtime_off       = offsetof(struct syspage_entry, qtime),
+	syspage_info_size       = sizeof(syspage_entry_info),
+	syspage_info_size_off   = offsetof(syspage_entry_info, entry_size),
+	qtime_size              = sizeof(struct qtime_entry),
+	qtime_cps_off           = offsetof(struct qtime_entry, cycles_per_sec),
+	qtime_nsec_inc_off      = offsetof(struct qtime_entry, nsec_inc),
+	qtime_flags_off         = offsetof(struct qtime_entry, flags),
+	qtime_tick_cc_off       = offsetof(struct qtime_entry, tick_period_cc),
 };
 */
 import "C"
@@ -132,6 +190,41 @@ type Stat64_2008 C.struct___stat_t64_2008
 // SchedParam is struct sched_param (sched.h), of SchedGet and SchedSet.
 type SchedParam C.struct_sched_param
 
+// Slog2BufferSetConfig is slog2_buffer_set_config_t (sys/slog2.h), the
+// argument of slog2_register.
+type Slog2BufferSetConfig C.slog2_buffer_set_config_t
+
+// Slog2BufferConfig is slog2_buffer_config_t, one buffer of a buffer set.
+type Slog2BufferConfig C.slog2_buffer_config_t
+
+// Timers, clocks and the system page (time.h, sys/neutrino.h,
+// sys/syspage.h), for package timer.
+
+// Timespec is struct timespec.
+type Timespec C.struct_timespec
+
+// Itimerspec is struct itimerspec, of timer_settime and timer_gettime.
+type Itimerspec C.struct_itimerspec
+
+// Itimer is struct _itimer, two times in nanoseconds.
+type Itimer C.struct__itimer
+
+// TimerInfo is struct _timer_info, which TimerInfo_r fills in.
+type TimerInfo C.struct__timer_info
+
+// Clockperiod is struct _clockperiod, of ClockPeriod_r.
+type Clockperiod C.struct__clockperiod
+
+// Clockadjust is struct _clockadjust, a member of struct qtime_entry.
+type Clockadjust C.struct__clockadjust
+
+// SyspageEntryInfo is syspage_entry_info, where an entry lies in the
+// system page.
+type SyspageEntryInfo C.syspage_entry_info
+
+// QtimeEntry is struct qtime_entry, the time entry of the system page.
+type QtimeEntry C.struct_qtime_entry
+
 const (
 	// Channel flags (ChannelCreate).
 	NTO_CHF_FIXED_PRIORITY  = C._NTO_CHF_FIXED_PRIORITY
@@ -149,6 +242,91 @@ const (
 
 	// Scheduling (SchedSet): keep the policy.
 	SCHED_NOCHANGE = C.SCHED_NOCHANGE
+
+	// Scheduling policies (sched.h).
+	SCHED_FIFO     = C.SCHED_FIFO
+	SCHED_RR       = C.SCHED_RR
+	SCHED_OTHER    = C.SCHED_OTHER
+	SCHED_SPORADIC = C.SCHED_SPORADIC
+
+	// Runmasks (ThreadCtl) and the number of CPUs (sysconf).
+	NTO_TCTL_RUNMASK_GET_AND_SET_INHERIT = C._NTO_TCTL_RUNMASK_GET_AND_SET_INHERIT
+	SC_NPROCESSORS_CONF                  = C._SC_NPROCESSORS_CONF
+	THREAD_RUNMASK_SIZE                  = C.thread_runmask_size
+	RUNMASK_WORD_SIZE                    = C.runmask_word_size
+
+	// slog2 (sys/slog2.h).
+	SLOG2_MAX_BUFFERS       = C.SLOG2_MAX_BUFFERS
+	SLOG2_SHUTDOWN          = C.SLOG2_SHUTDOWN
+	SLOG2_CRITICAL          = C.SLOG2_CRITICAL
+	SLOG2_ERROR             = C.SLOG2_ERROR
+	SLOG2_WARNING           = C.SLOG2_WARNING
+	SLOG2_NOTICE            = C.SLOG2_NOTICE
+	SLOG2_INFO              = C.SLOG2_INFO
+	SLOG2_DEBUG1            = C.SLOG2_DEBUG1
+	SLOG2_DEBUG2            = C.SLOG2_DEBUG2
+	SLOG2_INVALID_VERBOSITY = C.SLOG2_INVALID_VERBOSITY
+	SLOG2_SET_SIZE          = C.slog2_set_size
+	SLOG2_SET_NUM_OFF       = C.slog2_set_num_off
+	SLOG2_SET_NAME_OFF      = C.slog2_set_name_off
+	SLOG2_SET_VERBOSITY_OFF = C.slog2_set_verbosity_off
+	SLOG2_SET_CONFIG_OFF    = C.slog2_set_config_off
+	SLOG2_SET_RETRIES_OFF   = C.slog2_set_retries_off
+	SLOG2_BUF_SIZE          = C.slog2_buf_size
+	SLOG2_BUF_NAME_OFF      = C.slog2_buf_name_off
+	SLOG2_BUF_PAGES_OFF     = C.slog2_buf_pages_off
+	SLOG2_HANDLE_SIZE       = C.slog2_handle_size
+
+	// Timers and clocks (time.h, sys/neutrino.h).
+	CLOCK_REALTIME           = C.CLOCK_REALTIME
+	TIMER_ABSTIME            = C.TIMER_ABSTIME
+	TIMER_TOLERANCE          = C.TIMER_TOLERANCE
+	TIMER_PRECISE            = C.TIMER_PRECISE
+	NTO_TIMER_SEARCH         = C._NTO_TIMER_SEARCH
+	NTO_TIMER_RESET_OVERRUNS = C._NTO_TIMER_RESET_OVERRUNS
+	NTO_TI_ACTIVE            = C._NTO_TI_ACTIVE
+	NTO_TI_ABSOLUTE          = C._NTO_TI_ABSOLUTE
+	NTO_TI_EXPIRED           = C._NTO_TI_EXPIRED
+	NTO_TI_TOD_BASED         = C._NTO_TI_TOD_BASED
+	NTO_TI_TARGET_PROCESS    = C._NTO_TI_TARGET_PROCESS
+	NTO_TI_REPORT_TOLERANCE  = C._NTO_TI_REPORT_TOLERANCE
+	NTO_TI_PRECISE           = C._NTO_TI_PRECISE
+	NTO_TI_TOLERANT          = C._NTO_TI_TOLERANT
+	NTO_TI_WAKEUP            = C._NTO_TI_WAKEUP
+	NTO_TI_PROCESS_TOLERANT  = C._NTO_TI_PROCESS_TOLERANT
+	NTO_TI_HIGH_RESOLUTION   = C._NTO_TI_HIGH_RESOLUTION
+	TIMER_T_SIZE             = C.timer_t_size
+	CLOCKID_T_SIZE           = C.clockid_t_size
+	TIMESPEC_SIZE            = C.timespec_size
+	TIMESPEC_NSEC_OFF        = C.timespec_nsec_off
+	ITIMERSPEC_SIZE          = C.itimerspec_size
+	ITIMERSPEC_INTERVAL_OFF  = C.itimerspec_interval_off
+	ITIMER_SIZE              = C.itimer_size
+	ITIMER_INTERVAL_OFF      = C.itimer_interval_off
+	TIMER_INFO_SIZE          = C.timer_info_size
+	TIMER_INFO_OTIME_OFF     = C.timer_info_otime_off
+	TIMER_INFO_FLAGS_OFF     = C.timer_info_flags_off
+	TIMER_INFO_CLOCKID_OFF   = C.timer_info_clockid_off
+	TIMER_INFO_OVERRUNS_OFF  = C.timer_info_overruns_off
+	TIMER_INFO_EVENT_OFF     = C.timer_info_event_off
+	CLOCKPERIOD_SIZE         = C.clockperiod_size
+
+	// The system page (sys/syspage.h) and dlsym (dlfcn.h).
+	RTLD_DEFAULT                  = C.rtld_default
+	SYSPAGE_QTIME_OFF             = C.syspage_qtime_off
+	SYSPAGE_INFO_SIZE             = C.syspage_info_size
+	SYSPAGE_INFO_SIZE_OFF         = C.syspage_info_size_off
+	QTIME_SIZE                    = C.qtime_size
+	QTIME_CPS_OFF                 = C.qtime_cps_off
+	QTIME_NSEC_INC_OFF            = C.qtime_nsec_inc_off
+	QTIME_FLAGS_OFF               = C.qtime_flags_off
+	QTIME_TICK_CC_OFF             = C.qtime_tick_cc_off
+	QTIME_FLAG_TICKLESS           = C.QTIME_FLAG_TICKLESS
+	QTIME_FLAG_GLOBAL_CLOCKCYCLES = C.QTIME_FLAG_GLOBAL_CLOCKCYCLES
+
+	// Memory locking (sys/mman.h).
+	MCL_CURRENT = C.MCL_CURRENT
+	MCL_FUTURE  = C.MCL_FUTURE
 
 	// Connection flags and indexes (ConnectAttach).
 	NTO_COF_CLOEXEC    = C._NTO_COF_CLOEXEC

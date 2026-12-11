@@ -1,10 +1,11 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Tue, 1 Dec 2026 12:08:00 +0000
-Subject: [PATCH 08/22] crypto, archive/tar, runtime/pprof, time: support qnx
+Subject: [PATCH 08/25] crypto, archive/tar, runtime/pprof, time: support qnx
 
   - crypto/internal/sysrand uses /dev/urandom on qnx. The QNX 8.0 libc
-    has no getrandom, getentropy or arc4random_buf.
+    has no getrandom, getentropy or arc4random_buf. The doc comment of
+    crypto/rand.Reader lists qnx with /dev/urandom.
 
   - crypto/x509 looks for CA certificates in /usr/ssl, the OPENSSLDIR of
     the OpenSSL in the QNX SDP 8.0, and then in /etc/ssl. The Unix
@@ -12,20 +13,24 @@ Subject: [PATCH 08/22] crypto, archive/tar, runtime/pprof, time: support qnx
     both.
 
   - archive/tar uses the Atim and Ctim fields of struct stat.
+    FileInfoHeader sets Devmajor and Devminor for a device file. The
+    minor number is in bits 0 to 9 of the device number and the major
+    number in bits 10 to 15, as the major and minor macros of the SDP
+    define them. TestFileInfoHeaderDevice compares the numbers with
+    those that ls -l prints.
 
   - runtime/pprof omits MaxRSS on qnx, because getrusage leaves
-    ru_maxrss at 0.
+    ru_maxrss at 0 (qnx/tests/facts/timers.c of qnx8-go).
 
   - time reads the local time zone as the C library does. The zone is
     in $TZ or, without that, in the configuration string _CS_TIMEZONE,
     which getconf and setconf show and set. The value names a zone
     file under /usr/share/zoneinfo, or it is a POSIX TZ string such as
-    JST-9 or EST5EDT4,M3.2.0/2,M11.1.0/2. The QNX SDP ships no zone
-    files, so the string is the usual form. A zone file comes first,
-    and after a leading colon the value names a file only.
-    /etc/localtime is not read on qnx. The Location for a TZ string is
-    built by the parser that the package has for the footer of zone
-    files. A set but empty $TZ is UTC.
+    JST-9 or EST5EDT4,M3.2.0/2,M11.1.0/2. A zone file comes first, and
+    after a leading colon the value names a file only. /etc/localtime
+    is not read on qnx. The Location for a TZ string is built by the
+    parser that the package has for the footer of zone files. A set but
+    empty $TZ is UTC.
 
 diff --git a/src/archive/tar/stat_actime1.go b/src/archive/tar/stat_actime1.go
 index c4c2480fee..3a16d2af52 100644
@@ -40,6 +45,84 @@ index c4c2480fee..3a16d2af52 100644
  
  package tar
  
+diff --git a/src/archive/tar/stat_qnx_test.go b/src/archive/tar/stat_qnx_test.go
+new file mode 100644
+index 0000000000..e416dc2b1d
+--- /dev/null
++++ b/src/archive/tar/stat_qnx_test.go
+@@ -0,0 +1,56 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package tar
++
++import (
++	"internal/testenv"
++	"os"
++	"strconv"
++	"strings"
++	"testing"
++)
++
++// TestFileInfoHeaderDevice checks the device numbers of character devices
++// on qnx against those that ls -l prints. /dev/ptyp0 has a minor number
++// above 255.
++func TestFileInfoHeaderDevice(t *testing.T) {
++	testenv.MustHaveExec(t)
++	n := 0
++	for _, name := range []string{"/dev/null", "/dev/zero", "/dev/ptyp0"} {
++		fi, err := os.Stat(name)
++		if err != nil {
++			t.Log(err)
++			continue
++		}
++		out, err := testenv.Command(t, "ls", "-l", name).Output()
++		if err != nil {
++			t.Fatalf("ls -l %s: %v", name, err)
++		}
++		// For example "crw-rw-rw-  1 root root 5, 512 2026-12-10 06:07 /dev/ptyp0".
++		f := strings.Fields(string(out))
++		if len(f) < 6 || !strings.HasSuffix(f[4], ",") {
++			t.Fatalf("ls -l %s: no device numbers in %q", name, out)
++		}
++		major, err1 := strconv.ParseInt(strings.TrimSuffix(f[4], ","), 10, 64)
++		minor, err2 := strconv.ParseInt(f[5], 10, 64)
++		if err1 != nil || err2 != nil {
++			t.Fatalf("ls -l %s: no device numbers in %q", name, out)
++		}
++		h, err := FileInfoHeader(fi, "")
++		if err != nil {
++			t.Fatal(err)
++		}
++		if h.Typeflag != TypeChar {
++			t.Errorf("%s: Typeflag %q, want %q", name, h.Typeflag, TypeChar)
++		}
++		if h.Devmajor != major || h.Devminor != minor {
++			t.Errorf("%s: Devmajor %d, Devminor %d, want %d, %d as ls -l prints", name, h.Devmajor, h.Devminor, major, minor)
++		}
++		n++
++	}
++	if n == 0 {
++		t.Skip("none of the character devices exists")
++	}
++}
+diff --git a/src/archive/tar/stat_unix.go b/src/archive/tar/stat_unix.go
+index 891a1a3b4a..f2c39b4d87 100644
+--- a/src/archive/tar/stat_unix.go
++++ b/src/archive/tar/stat_unix.go
+@@ -93,6 +93,11 @@ func statUnix(fi fs.FileInfo, h *Header, doNameLookups bool) error {
+ 			minor := uint32((dev & 0x000000ff) >> 0)
+ 			minor |= uint32((dev & 0xffff0000) >> 8)
+ 			h.Devmajor, h.Devminor = int64(major), int64(minor)
++		case "qnx":
++			// Copied from golang.org/x/sys/unix/dev_qnx.go.
++			major := uint32((dev >> 10) & 0x3f)
++			minor := uint32(dev & 0x3ff)
++			h.Devmajor, h.Devminor = int64(major), int64(minor)
+ 		default:
+ 			// TODO: Implement solaris (see https://golang.org/issue/8106)
+ 		}
 diff --git a/src/crypto/internal/sysrand/rand.go b/src/crypto/internal/sysrand/rand.go
 index 5f3977aadd..7618bc2d9b 100644
 --- a/src/crypto/internal/sysrand/rand.go
@@ -56,39 +139,48 @@ index 5f3977aadd..7618bc2d9b 100644
  var urandomFile *os.File
 diff --git a/src/crypto/internal/sysrand/rand_qnx.go b/src/crypto/internal/sysrand/rand_qnx.go
 new file mode 100644
-index 0000000000..f83b06df16
+index 0000000000..8240d83c93
 --- /dev/null
 +++ b/src/crypto/internal/sysrand/rand_qnx.go
-@@ -0,0 +1,12 @@
+@@ -0,0 +1,11 @@
 +// Copyright 2026 The Go Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style
 +// license that can be found in the LICENSE file.
 +
 +package sysrand
 +
-+// QNX OS 8.0 libc has no getrandom, getentropy or arc4random_buf. The
-+// random(8) service provides /dev/urandom, which is the documented source
-+// of cryptographically secure random numbers on QNX.
++// QNX OS 8.0 libc has no getrandom, getentropy or arc4random_buf. So read
++// uses /dev/urandom, which the random(8) service provides.
 +func read(b []byte) error {
 +	return urandomRead(b)
 +}
+diff --git a/src/crypto/rand/rand.go b/src/crypto/rand/rand.go
+index 018fe013ce..80ed2814bf 100644
+--- a/src/crypto/rand/rand.go
++++ b/src/crypto/rand/rand.go
+@@ -23,6 +23,7 @@ import (
+ //
+ //   - On Linux, FreeBSD, Dragonfly, and Solaris, Reader uses getrandom(2).
+ //   - On legacy Linux (< 3.17), Reader opens /dev/urandom on first use.
++//   - On QNX, Reader opens /dev/urandom on first use.
+ //   - On macOS, iOS, and OpenBSD Reader, uses arc4random_buf(3).
+ //   - On NetBSD, Reader uses the kern.arandom sysctl.
+ //   - On Windows, Reader uses the ProcessPrng API.
 diff --git a/src/crypto/x509/root_qnx.go b/src/crypto/x509/root_qnx.go
 new file mode 100644
-index 0000000000..427a022cf3
+index 0000000000..84f81bc84a
 --- /dev/null
 +++ b/src/crypto/x509/root_qnx.go
-@@ -0,0 +1,24 @@
+@@ -0,0 +1,22 @@
 +// Copyright 2026 The Go Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style
 +// license that can be found in the LICENSE file.
 +
 +package x509
 +
-+// QNX OS 8.0 ships no CA certificate bundle in its default target image.
-+// The OpenSSL in the QNX SDP 8.0 is configured with OPENSSLDIR "/usr/ssl"
-+// (strings in libcrypto.so.3), so look where it does. /etc/ssl is also
-+// tried, as it is on other systems. SSL_CERT_FILE and SSL_CERT_DIR
-+// override both.
++// The OpenSSL in the QNX SDP 8.0 is configured with OPENSSLDIR "/usr/ssl",
++// so look where it does. /etc/ssl is also tried, as it is on other
++// systems. SSL_CERT_FILE and SSL_CERT_DIR override both.
 +
 +// Possible certificate files; stop after finding one.
 +var certFiles = []string{
@@ -116,15 +208,16 @@ index 3f84b55f9f..e875781c29 100644
  package x509
  
 diff --git a/src/runtime/pprof/pprof_rusage.go b/src/runtime/pprof/pprof_rusage.go
-index aa429fb06a..55a16c476c 100644
+index aa429fb06a..e3159dc65a 100644
 --- a/src/runtime/pprof/pprof_rusage.go
 +++ b/src/runtime/pprof/pprof_rusage.go
-@@ -23,6 +23,9 @@ func addMaxRSS(w io.Writer) {
+@@ -23,6 +23,10 @@ func addMaxRSS(w io.Writer) {
  		rssToBytes = 1
  	case "illumos", "solaris":
  		rssToBytes = uintptr(syscall.Getpagesize())
 +	case "qnx":
-+		// QNX 8.0 does not fill in ru_maxrss, which is always 0.
++		// getrusage on QNX 8.0 leaves ru_maxrss at 0
++		// (qnx/tests/facts/timers.c in qnx8-go).
 +		return
  	default:
  		panic("unsupported OS")
@@ -443,10 +536,10 @@ index 0000000000..212d910528
 +}
 diff --git a/src/time/zoneinfo_tzstring.go b/src/time/zoneinfo_tzstring.go
 new file mode 100644
-index 0000000000..ddf3b8210e
+index 0000000000..009582e036
 --- /dev/null
 +++ b/src/time/zoneinfo_tzstring.go
-@@ -0,0 +1,67 @@
+@@ -0,0 +1,68 @@
 +// Copyright 2026 The Go Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style
 +// license that can be found in the LICENSE file.
@@ -458,6 +551,7 @@ index 0000000000..ddf3b8210e
 +// and reports whether s is one. The Location is what a zone file without
 +// transitions and with s as its footer would give, so s applies to all
 +// time.
++//
 +// QNX configures the local time zone in this form, or as the name of a
 +// zone file where zone files are installed.
 +func tzStringLocation(name, s string) (*Location, bool) {

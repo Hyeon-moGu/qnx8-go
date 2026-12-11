@@ -98,7 +98,7 @@ func Serve(ch *neutrino.Channel, s hub.Sensors) error {
 }
 
 // answer replies to one message. The errors of Reply and Error are
-// ignored. They fail only if the client was killed while it waited, and
+// ignored. They fail only if the client has gone while it waited, and
 // then there is nobody to tell.
 func answer(m *neutrino.Message, msg []byte, s hub.Sensors, out []byte) {
 	req, err := DecodeRequest(msg)

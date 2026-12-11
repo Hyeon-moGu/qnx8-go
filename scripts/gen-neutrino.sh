@@ -18,10 +18,17 @@
 # both files agree.
 #
 # Every //go:cgo_import_dynamic symbol of the module must be exported by
-# the libc.so.6 of the SDP for both architectures (nm -D). The script fails
-# if one is missing.
+# the library it names, libc.so.6 or libslog2.so.1, of the SDP for both
+# architectures (nm -D). The script fails if one is missing or if a
+# symbol names another library.
 #
 # The layouts are then checked for both architectures without a target.
+# go vet of internal/nto for qnx/amd64 and qnx/arm64 type-checks the
+# compile-time comparisons in layout_timer_qnx_test.go: the timer, clock
+# and system page structures (timer_t, struct timespec, struct itimerspec,
+# struct _itimer, struct _timer_info, struct _clockperiod,
+# syspage_entry_info, struct qtime_entry) against the sizes and offsets
+# the C compiler gave when the ztypes files were generated.
 # The qcc of each architecture compiles qnx/tests/neutrino/sizes.c with
 # -DLAYOUT_ASM -S, which puts every size and offset it knows into the
 # assembly output. TestCrossLayout (internal/nto, run on the build host)
@@ -55,17 +62,30 @@ for goarch in amd64 arm64; do
 	echo "wrote qnx/neutrino/internal/nto/ztypes_qnx_$goarch.go"
 done
 
-grep -rhoE '^//go:cgo_import_dynamic [A-Za-z0-9_]+ [A-Za-z0-9_]+ "libc.so.6"' "$QNX8GO_ROOT/qnx/neutrino" |
-	awk '{print $3}' | sort -u >"$tmp/want"
-for arch in x86_64 aarch64le; do
-	nm -D --defined-only "$QNX_TARGET/$arch/lib/libc.so.6" | awk '{print $3}' | sed 's/@.*//' | sort -u >"$tmp/have"
-	missing=$(comm -23 "$tmp/want" "$tmp/have")
-	if [ -n "$missing" ]; then
-		echo "symbols missing from $arch libc.so.6:" $missing >&2
-		exit 1
-	fi
+other=$(grep -rhE '^//go:cgo_import_dynamic ' "$QNX8GO_ROOT/qnx/neutrino" | grep -vE '"(libc\.so\.6|libslog2\.so\.1)"$' || true)
+if [ -n "$other" ]; then
+	echo "imports from another library:" >&2
+	echo "$other" >&2
+	exit 1
+fi
+for lib in libc.so.6 libslog2.so.1; do
+	grep -rhoE "^//go:cgo_import_dynamic [A-Za-z0-9_]+ [A-Za-z0-9_]+ \"$lib\"" "$QNX8GO_ROOT/qnx/neutrino" |
+		awk '{print $3}' | sort -u >"$tmp/want"
+	for arch in x86_64 aarch64le; do
+		nm -D --defined-only "$QNX_TARGET/$arch/lib/$lib" | awk '{print $3}' | sed 's/@.*//' | sort -u >"$tmp/have"
+		missing=$(comm -23 "$tmp/want" "$tmp/have")
+		if [ -n "$missing" ]; then
+			echo "symbols missing from $arch $lib:" $missing >&2
+			exit 1
+		fi
+	done
+	echo "all $(wc -l <"$tmp/want") imported symbols present in $lib (x86_64, aarch64le)"
 done
-echo "all $(wc -l <"$tmp/want") imported symbols present in libc.so.6 (x86_64, aarch64le)"
+
+for goarch in amd64 arm64; do
+	GOOS=qnx GOARCH=$goarch CGO_ENABLED=0 go vet .
+done
+echo "timer, clock and system page layouts agree (go vet, qnx/amd64 and qnx/arm64)"
 
 mkdir "$tmp/layout"
 for arch in x86_64 aarch64le; do

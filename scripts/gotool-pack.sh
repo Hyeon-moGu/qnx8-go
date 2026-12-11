@@ -28,7 +28,7 @@
 #   pkg/include/               headers for assembly files
 #   src/                       the standard library, with its tests and
 #                              testdata. src/cmd only with --cmd-src.
-#   lib/time/zoneinfo.zip      time zones (QNX has no zoneinfo database)
+#   lib/time/zoneinfo.zip      time zones
 #   lib/fips140/               GOFIPS140 snapshots
 #   doc/                       internal/godebugs reads doc/godebug.md
 #   go.env, VERSION, LICENSE, PATENTS
@@ -107,7 +107,6 @@ cp -pR "$QNX8GO_GOROOT/lib/fips140" "$out/lib/"
 for f in go.env VERSION LICENSE PATENTS; do
 	cp -p "$QNX8GO_GOROOT/$f" "$out/"
 done
-# internal/godebugs' tests read doc/godebug.md.
 cp -pR "$QNX8GO_GOROOT/doc" "$out/"
 excl=(--exclude=.git)
 [ -n "$cmdsrc" ] || excl+=(--exclude=src/cmd)

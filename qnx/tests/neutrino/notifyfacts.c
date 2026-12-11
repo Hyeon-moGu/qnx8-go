@@ -5,7 +5,7 @@
  *
  * What clients send to a resource manager that supports I/O notification,
  * and what the C resource-manager framework stores and answers. Package
- * resmgr (qnx/neutrino/resmgr, notify_qnx.go) implements notification
+ * resmgr (qnx/neutrino/resmgr, poll_qnx.go) implements notification
  * against what this program shows. The client side of QNX's own servers
  * is in qnx/tests/facts/ionotify.c and ionotify2.c. This program looks at
  * the server side.

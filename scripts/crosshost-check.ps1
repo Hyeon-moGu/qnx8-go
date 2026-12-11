@@ -24,8 +24,9 @@
 #          with go build -trimpath -o ... main.go, then go build std and go
 #          vet std. The SHA-256 of each executable is printed.
 #   inputs go build -a -x of hello-httpself for qnx/amd64. Every program
-#          the build executed and every source directory (go list -deps)
-#          must be inside the GOROOT or the repository. The rebuilt
+#          the build executed (an .exe path in the -x output) must be in
+#          GOROOT\pkg\tool\windows_amd64, and every source directory
+#          (go list -deps) in GOROOT\src or the repository. The rebuilt
 #          executable must have the same SHA-256.
 #
 # The user profile path and the account name are rewritten to

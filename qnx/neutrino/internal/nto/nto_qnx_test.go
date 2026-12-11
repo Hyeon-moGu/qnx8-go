@@ -101,8 +101,19 @@ func TestSched(t *testing.T) {
 			return
 		}
 		var q SchedParam
-		if pol, e := SchedGet(0, PthreadSelf(), &q); e != 0 || pol != policy || q.Priority != prio-1 || q.Curpriority != prio-1 {
+		if pol, e := SchedGet(0, PthreadSelf(), &q); e != 0 || pol != policy || q.Priority != prio-1 {
 			t.Errorf("after SchedSet(%d): SchedGet = %d, %v, %+v", prio-1, pol, e, q)
+		}
+		// The thread may run above its new priority. A thread that
+		// received a message keeps the priority of that client until it
+		// receives again, and the other tests of this package receive
+		// messages on threads that this goroutine may get.
+		if q.Curpriority != prio-1 {
+			if q.Curpriority != prio {
+				t.Errorf("after SchedSet(%d): running at %d", prio-1, q.Curpriority)
+			} else {
+				t.Logf("after SchedSet(%d): still running at %d", prio-1, q.Curpriority)
+			}
 		}
 		if _, e := SchedGet(0, 1<<30, &q); e != syscall.ESRCH {
 			t.Errorf("SchedGet(no such thread) = %v, want ESRCH", e)

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Tue, 1 Dec 2026 12:02:00 +0000
-Subject: [PATCH 02/22] cmd/link, cmd/internal/obj: write ELF executables for
+Subject: [PATCH 02/25] cmd/link, cmd/internal/obj: write ELF executables for
  qnx
 
 QNX 8.0 executables are ordinary ELF64 files. These points differ from
@@ -49,15 +49,15 @@ index 64617303b5..d0c1d30b0c 100644
  				return 0x64 // FS
  
 diff --git a/src/cmd/link/internal/amd64/obj.go b/src/cmd/link/internal/amd64/obj.go
-index 3a6141b909..1afa539551 100644
+index 3a6141b909..04c9dd83c7 100644
 --- a/src/cmd/link/internal/amd64/obj.go
 +++ b/src/cmd/link/internal/amd64/obj.go
 @@ -66,6 +66,9 @@ func Init() (*sys.Arch, ld.Arch) {
  			LinuxdynldMusl: "/lib/ld-musl-x86_64.so.1",
  			Freebsddynld:   "/libexec/ld-elf.so.1",
  			Openbsddynld:   "/usr/libexec/ld.so",
-+			// Program interpreter of QNX 8.0 x86_64 executables, as found
-+			// in the PT_INTERP of qcc output (readelf -l).
++			// Program interpreter of QNX 8.0 x86_64 executables, the
++			// PT_INTERP of qcc output.
 +			Qnxdynld:       "/usr/lib/ldqnx-64.so.2",
  			Netbsddynld:    "/libexec/ld.elf_so",
  			Dragonflydynld: "/usr/libexec/ld-elf.so.2",
@@ -71,14 +71,14 @@ index 3a6141b909..1afa539551 100644
  		ld.Elfinit(ctxt)
  
 diff --git a/src/cmd/link/internal/arm64/obj.go b/src/cmd/link/internal/arm64/obj.go
-index 3d358155ba..f29a79d842 100644
+index 3d358155ba..da20dc10b5 100644
 --- a/src/cmd/link/internal/arm64/obj.go
 +++ b/src/cmd/link/internal/arm64/obj.go
 @@ -66,6 +66,7 @@ func Init() (*sys.Arch, ld.Arch) {
  
  			Freebsddynld:   "/usr/libexec/ld-elf.so.1",
  			Openbsddynld:   "/usr/libexec/ld.so",
-+			Qnxdynld:       "/usr/lib/ldqnx-64.so.2", // PT_INTERP of qcc output (readelf -l)
++			Qnxdynld:       "/usr/lib/ldqnx-64.so.2", // PT_INTERP of qcc output
  			Netbsddynld:    "/libexec/ld.elf_so",
  			Dragonflydynld: "XXX",
  			Solarisdynld:   "XXX",

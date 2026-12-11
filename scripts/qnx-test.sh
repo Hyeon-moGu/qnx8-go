@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Run Go package tests on the QNX target.
 # Usage: scripts/qnx-test.sh [-out DIR] [-run REGEXP] [-v] [-goroot]
-#          [-gotool] [-cgo] [-ldflags FLAGS] [-tags LIST] PACKAGE...
+#          [-gotool] [-cgo] [-ldflags FLAGS] [-tags LIST] [-buildmode MODE]
+#          PACKAGE...
 #   -out DIR     where logs go (default evidence/$QNX_ARCH/tests/YYYY-MM-DD)
 #   -run REGEXP  passed as -test.run
 #   -v           passed as -test.v. The summary line then also counts the
@@ -19,26 +20,22 @@
 #                has the whole source. Tests that build and run programs
 #                (testenv.MustHaveGoBuild) then run instead of skipping.
 #                Off by default.
-#   -cgo         build the test binaries with cgo. That means
-#                CGO_ENABLED=1, the GCC driver of the SDP as CC
-#                (nto<arch>-gcc) and -ldflags=-linkmode=external. Every
-#                test binary is then linked by the C linker against the C
-#                library of the target and starts through runtime/cgo. This
-#                holds also for a package without C code, whose binary is
-#                pure Go without external linking. Each binary is checked
-#                with go tool nm for the x_cgo_init of runtime/cgo. A binary
-#                without it is not run, and its package fails. Needs the
-#                SDP (QNX_SDP). Without -cgo the binaries are pure Go
-#                (CGO_ENABLED=0), as in every gate except the cgo gate.
-#   -ldflags FLAGS  passed in -ldflags to go test -c. With -cgo, FLAGS come
-#                after -linkmode=external, so a -linkmode here replaces it.
-#                The x_cgo_init check still applies. -s removes the symbol
-#                table that the check reads, so -s fails with -cgo. An
-#                -ldflags in GOFLAGS is replaced whenever -ldflags is given
-#                on the command line, as it is with -cgo. Use this option
-#                instead.
+#   -cgo         build the test binaries with cgo: CGO_ENABLED=1, the GCC
+#                driver of the SDP as CC (nto<arch>-gcc) and
+#                -ldflags=-linkmode=external, so that every binary starts
+#                through runtime/cgo, also for a package without C code. A
+#                binary without the x_cgo_init of runtime/cgo (go tool nm)
+#                is not run, and its package fails. Needs the SDP (QNX_SDP).
+#                Without -cgo the binaries are pure Go (CGO_ENABLED=0).
+#   -ldflags FLAGS  passed in -ldflags to go test -c, after
+#                -linkmode=external with -cgo. -s removes the symbol table
+#                that the x_cgo_init check reads, so -s fails with -cgo. Use
+#                this option instead of -ldflags in GOFLAGS, which -ldflags
+#                on the command line replaces.
 #   -tags LIST   passed as -tags to go test -c, for example netcgo. The log
 #                is then named PACKAGE-LIST.txt.
+#   -buildmode MODE  passed as -buildmode to go test -c, for example pie.
+#                The log is then named PACKAGE-MODE.txt.
 # Environment:
 #   QNX_ARCH, QNX8GO_WORK  see lib.sh
 #   QNX8GO_TEST_TIMEOUT  -test.timeout value (default 10m)
@@ -52,17 +49,29 @@
 #   QNX8GO_GOTOOL        1 acts as -gotool, so that the gates can pass it on
 #   QNX8GO_GOTOOL_DIR    the shipped GOROOT (default /data/qnx8go/goroot)
 #   QNX8GO_CGO           1 acts as -cgo
+#   QNX8GO_TEST_USER     uid:gid, for example 1000:1000. The test binaries
+#                        then run as that user and group, started with
+#                        on -u, and each log has a "# test user:" line
+#                        with what id prints for them. The user owns HOME
+#                        in the scratch directory, and with -gotool also
+#                        GOCACHE and GOPATH there. Everything that is
+#                        shipped stays owned by root, as in a GOROOT that
+#                        root installed. Unset, the tests run as root, the
+#                        user that ssh logs in as.
 #
 # For each package, the script cross-compiles the test binary with the
 # patched toolchain (go test -c, GOOS=qnx). It copies the binary and the
 # testdata directory of the package to a scratch directory on the target,
 # runs the binary there with -test.short, and saves the full output to a
-# log file.
+# log file. The copy of the binary is checked by its size on the target. A
+# failed copy is tried once more after 5 s. When that fails too, the log
+# says so and the package fails without a run.
 #
 # The script prints one summary line per package: ok, FAIL (exit N), FAIL
-# (not a cgo binary, -cgo only), BUILD-FAIL or no-tests. It exits non-zero
-# if any package did not pass. A package is ok only if the binary exited 0
-# and printed its final PASS line. The tests run with -test.paniconexit0,
+# (not a cgo binary, -cgo only), FAIL (test binary not copied to the
+# target), BUILD-FAIL or no-tests. It exits non-zero if any package did
+# not pass. A package is ok only if the binary exited 0 and printed its
+# final PASS line. The tests run with -test.paniconexit0,
 # so a test that calls os.Exit(0) fails. no-tests means that the package
 # has no test files, or that its binary ran no test, example or benchmark.
 # The second case counts only without -run. The host kills a run that
@@ -81,6 +90,7 @@ cgo=""
 [ "${QNX8GO_CGO:-}" = 1 ] && cgo=1
 tags=""
 ldflags=""
+buildmode=""
 while [ $# -gt 0 ]; do
 	case "$1" in
 	-out) out=$2; shift 2 ;;
@@ -91,12 +101,13 @@ while [ $# -gt 0 ]; do
 	-cgo) cgo=1; shift ;;
 	-ldflags) ldflags=$2; shift 2 ;;
 	-tags) tags=$2; shift 2 ;;
+	-buildmode) buildmode=$2; shift 2 ;;
 	-*) echo "unknown flag $1" >&2; exit 2 ;;
 	*) break ;;
 	esac
 done
 if [ $# -eq 0 ]; then
-	echo "usage: $0 [-out DIR] [-run REGEXP] [-v] [-goroot] [-gotool] [-cgo] [-ldflags FLAGS] [-tags LIST] PACKAGE..." >&2
+	echo "usage: $0 [-out DIR] [-run REGEXP] [-v] [-goroot] [-gotool] [-cgo] [-ldflags FLAGS] [-tags LIST] [-buildmode MODE] PACKAGE..." >&2
 	exit 2
 fi
 mkdir -p "$out"
@@ -126,6 +137,7 @@ case "$ldflags" in
 	*) buildflags=" -ldflags=$ldflags" ;;
 esac
 buildflags+="${tags:+ -tags $tags}"
+buildflags+="${buildmode:+ -buildmode=$buildmode}"
 timeout=${QNX8GO_TEST_TIMEOUT:-10m}
 # The host-side limit in seconds is the test timeout plus two minutes, so
 # that the timeout panic of the test binary can be printed.
@@ -136,6 +148,11 @@ case "$timeout" in
 	*) echo "QNX8GO_TEST_TIMEOUT must be an integer with h, m or s" >&2; exit 2 ;;
 esac
 hostlimit=$((hostlimit + 120))
+tuser=${QNX8GO_TEST_USER:-}
+if [ -n "$tuser" ] && ! [[ $tuser =~ ^[0-9]+:[0-9]+$ ]]; then
+	echo "QNX8GO_TEST_USER must be uid:gid, for example 1000:1000" >&2
+	exit 2
+fi
 rbase=/data/tmp/qnx8go-test.$$
 tmp=$(mktemp -d)
 
@@ -148,9 +165,9 @@ dirty=$(cd "$QNX8GO_GOROOT" && [ -n "$(git status --porcelain --untracked-files=
 # path compiled into the binary (TestTracebackSystem of runtime). So the
 # tree lives in $rbase/goroot and is made visible at the GOROOT path of the
 # host with a QNX path-manager link (ln -sP). Such a link needs no writable
-# root file system, and it is removed afterwards. QNX has no
-# /usr/share/zoneinfo, so the zoneinfo.zip of Go is also exported as
-# ZONEINFO.
+# root file system, and it is removed afterwards. The zoneinfo.zip of Go is
+# also exported as ZONEINFO, so that the tests do not depend on zone files
+# of the target.
 rroot=$QNX8GO_GOROOT
 trap 'rm -rf "$tmp"; qnx_ssh "rm -f $rroot; rm -rf $rbase" >/dev/null 2>&1' EXIT
 gtenv=""
@@ -180,17 +197,33 @@ else
 fi
 fi
 
-# Temporary files go to the real path behind /tmp, which is a symlink to
-# /data/var/tmp on the target. QNX reports AF_UNIX socket names with
-# symlinks resolved. Net tests that compare the name of a bound socket with
-# the path they bound would otherwise see /data/var/tmp/... instead of
-# /tmp/..., and fail.
+# A test user owns its HOME, GOCACHE and GOPATH in the scratch directory.
+# With -gotool, gtenv already points the tests there. Without it, only HOME
+# is set, so that the tests do not see the one of root. The id line is
+# taken once, and a user that on -u cannot start stops the script here.
+userenv=""
+asuser=""
+tuserid=""
+if [ -n "$tuser" ]; then
+	if ! tuserid=$(qnx_ssh "mkdir -p $rbase/gocache $rbase/gopath $rbase/home && chown $tuser $rbase/gocache $rbase/gopath $rbase/home && on -u $tuser id") || [ -z "$tuserid" ]; then
+		echo "QNX8GO_TEST_USER=$tuser: making the directories of the user or on -u $tuser id failed on the target" >&2
+		exit 1
+	fi
+	[ -n "$gotool" ] || userenv=" HOME=$rbase/home"
+	asuser="on -u $tuser "
+fi
+
+# Temporary files go to the real path behind /tmp (pwd -P). getsockname
+# reports an AF_UNIX socket name with symbolic links resolved
+# (qnx/tests/facts/sockfacts.c, step 3). Net tests that compare the name
+# of a bound socket with the path they bound would otherwise fail.
 tmpdir=${QNX8GO_TMPDIR:-$(qnx_ssh "cd /tmp && pwd -P")}
 
 failed=0
 for pkg in "$@"; do
 	name=${pkg//\//_}
 	[ -z "$tags" ] || name+="-${tags//,/+}"
+	[ -z "$buildmode" ] || name+="-$buildmode"
 	log=$out/$name.txt
 	shown=${log#"$QNX8GO_ROOT/"}
 	bin=$tmp/$name.test
@@ -207,7 +240,8 @@ for pkg in "$@"; do
 		echo "# upstream: $(upstream_get tag), checkout $checkout$dirty"
 		echo "# target: $(qnx_ssh uname -a)"
 		echo "# test binary args: $args"
-		[ -z "$cgo$tags$ldflags" ] || echo "# test binary build: $buildenv$buildflags"
+		[ -z "$tuser" ] || echo "# test user: $tuserid (on -u $tuser)"
+		[ -z "$cgo$tags$ldflags$buildmode" ] || echo "# test binary build: $buildenv$buildflags"
 		[ -z "${QNX8GO_TEST_ENV:-}" ] || echo "# extra environment: $QNX8GO_TEST_ENV"
 		echo "# target memory: $(qnx_ssh "pidin info | head -1" | grep -o 'FreeMem:[0-9]*[MG]B/[0-9]*[MG]B' | cut -d/ -f2)"
 		qnx8go_target_header
@@ -221,7 +255,7 @@ for pkg in "$@"; do
 
 	# shellcheck disable=SC2086 # buildenv is split into its words on purpose
 	if ! (cd "$QNX8GO_GOROOT/src" && env GOOS=qnx GOARCH=$goarch $buildenv \
-		"$go" test -c ${tags:+-tags "$tags"} ${ldflags:+-ldflags="$ldflags"} -o "$bin" "$pkg") >> "$log" 2>&1; then
+		"$go" test -c ${tags:+-tags "$tags"} ${ldflags:+-ldflags="$ldflags"} ${buildmode:+-buildmode="$buildmode"} -o "$bin" "$pkg") >> "$log" 2>&1; then
 		qnx8go_scrub "$log"
 		echo "BUILD-FAIL $pkg (see $shown)"
 		failed=1
@@ -249,7 +283,33 @@ for pkg in "$@"; do
 	fi
 
 	rdir=$rroot/src/$pkg
-	qnx_ssh "mkdir -p $rdir && cat > $rdir/test && chmod +x $rdir/test" < "$bin"
+	# The copy counts only when the file on the target has the size of the
+	# binary. Without that check a lost copy looked like a failing test, in
+	# which the shell or on did not find ./test.
+	size=$(stat -c %s "$bin")
+	copied=""
+	for try in 1 2; do
+		qnx_ssh "mkdir -p $rdir && cat > $rdir/test && chmod +x $rdir/test && [ \$(wc -c < $rdir/test) -eq $size ]" < "$bin"
+		crc=$?
+		if [ $crc -eq 0 ]; then
+			copied=1
+			break
+		fi
+		echo "# copy $try of the test binary ($size bytes) to the target failed, exit status $crc" >> "$log"
+		[ $try -eq 2 ] || sleep 5
+	done
+	if [ -z "$copied" ]; then
+		echo "the test binary is not on the target after two copies. The test did not run." >> "$log"
+		if [ -n "$fullsrc" ]; then
+			qnx_ssh "rm -f $rdir/test" >/dev/null 2>&1 || true
+		else
+			qnx_ssh "rm -rf $rdir" >/dev/null 2>&1 || true
+		fi
+		qnx8go_scrub "$log"
+		echo "FAIL       $pkg (test binary not copied to the target, not run, see $shown)"
+		failed=1
+		continue
+	fi
 	# Ship the files of the package and its testdata directory. Some tests
 	# and examples read their source files. Other subdirectories are
 	# created empty, because some tests list the package directory.
@@ -266,10 +326,13 @@ for pkg in "$@"; do
 	runstart=$(wc -l < "$log")
 	timeout -k 30 "$hostlimit" \
 		bash -c '. "$1/lib.sh"; qnx_ssh "$2"' _ "$here" \
-		"cd $rdir && TMPDIR=$tmpdir GOROOT=$rroot ZONEINFO=$rroot/lib/time/zoneinfo.zip$gtenv ${QNX8GO_TEST_ENV:-} ./test $args" >> "$log" 2>&1
+		"cd $rdir && TMPDIR=$tmpdir GOROOT=$rroot ZONEINFO=$rroot/lib/time/zoneinfo.zip$gtenv$userenv ${QNX8GO_TEST_ENV:-} ${asuser}./test $args" >> "$log" 2>&1
 	rc=$?
 	[ $rc -eq 124 ] && echo "host timeout after ${hostlimit}s" >> "$log"
-	output=$(tail -n +$((runstart + 1)) "$log")
+	# NUL bytes in the output (the tests of cmd/go and
+	# cmd/internal/test2json print some) are dropped here, so that bash
+	# does not warn about them.
+	output=$(tail -n +$((runstart + 1)) "$log" | tr -d '\000')
 	# Remove the test binary, and without -goroot also the package files.
 	if [ -n "$fullsrc" ]; then
 		qnx_ssh "rm -f $rdir/test /data/var/dumper/test.core" >/dev/null 2>&1 || true

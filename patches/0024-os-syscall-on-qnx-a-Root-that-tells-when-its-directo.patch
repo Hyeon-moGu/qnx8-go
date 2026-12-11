@@ -1,0 +1,1044 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Fri, 11 Dec 2026 13:53:43 +0900
+Subject: [PATCH 24/25] os, syscall: on qnx, a Root that tells when its
+ directory was replaced, rename as POSIX says, EISDIR for a read on a
+ directory
+
+A directory descriptor that the *at() functions accept follows the name
+it was opened by. When the name of the directory of a Root was given to
+another directory or to a symbolic link, the Root worked in that
+directory. A Root now keeps a second descriptor, opened without
+O_DIRECTORY, which stays with the directory, and compares the two
+before each step of an operation. If they differ the operation fails
+with ESTALE. A directory below the Root is compared the same way with
+the device and inode number of its entry. The comparison and the
+operation are separate calls, and a name that changes between them is
+not seen.
+
+The opens of a Root pass O_NOSYMLINK. On QNX an open then fails when
+any part of the path is a symbolic link, also the name that the
+directory descriptor is bound to. So a file is not opened or made
+through a link that took the place of a directory. The second
+descriptor of a Root is opened the same way. RemoveAll compares each
+directory it has opened with its entry in the parent before it removes
+a batch of names.
+
+Rename and Root.Rename fail with EINVAL when the last component of a
+name is "." or "..", which QNX removes before it looks the name up.
+Rename looks up a source that ends in a slash itself, through at most
+16 links, because with such a source QNX follows a symbolic link in the
+last component of the target. TestRootConsistencyRename and
+TestRootMultiRename run without their qnx exceptions.
+
+Read and ReadAt on a directory report EISDIR. The system call fails
+with ENOSYS on the descriptor that package os holds for a directory.
+
+Reproducers are qnx/tests/facts/dirfdname.c, nosymlink.c and
+qnx/tests/rootswap in qnx8-go. New tests: TestRootRebound,
+TestRootRemade, TestRootReboundBelow, TestRenameDot, TestRenameSlash,
+TestReadDirectory.
+
+diff --git a/src/os/file_posix.go b/src/os/file_posix.go
+index 12fc523f84..77e13ce8a0 100644
+--- a/src/os/file_posix.go
++++ b/src/os/file_posix.go
+@@ -29,7 +29,7 @@ func (f *File) Close() error {
+ func (f *File) read(b []byte) (n int, err error) {
+ 	n, err = f.pfd.Read(b)
+ 	runtime.KeepAlive(f)
+-	return n, err
++	return n, f.readError(err)
+ }
+ 
+ // pread reads len(b) bytes from the File starting at byte offset off.
+@@ -38,7 +38,20 @@ func (f *File) read(b []byte) (n int, err error) {
+ func (f *File) pread(b []byte, off int64) (n int, err error) {
+ 	n, err = f.pfd.Pread(b, off)
+ 	runtime.KeepAlive(f)
+-	return n, err
++	return n, f.readError(err)
++}
++
++// readError returns the error of a failed read. On QNX a read on a
++// directory opened with O_DIRECTORY fails with ENOSYS, and package os
++// opens directories that way (syscall/dirfd_qnx.go). The caller gets
++// EISDIR, as on the other systems.
++func (f *File) readError(err error) error {
++	if runtime.GOOS == "qnx" && err == syscall.ENOSYS {
++		if fi, serr := f.Stat(); serr == nil && fi.IsDir() {
++			return syscall.EISDIR
++		}
++	}
++	return err
+ }
+ 
+ // write writes len(b) bytes to the File.
+diff --git a/src/os/file_qnx_test.go b/src/os/file_qnx_test.go
+index fb8db8e470..fa6a18bc1a 100644
+--- a/src/os/file_qnx_test.go
++++ b/src/os/file_qnx_test.go
+@@ -5,6 +5,7 @@
+ package os_test
+ 
+ import (
++	"errors"
+ 	"fmt"
+ 	"os"
+ 	"path/filepath"
+@@ -85,3 +86,130 @@ func TestCloseUnderSignals(t *testing.T) {
+ 	}
+ 	t.Logf("%d files written and closed by %d goroutines in 1s; %d SIGURG sent", closes.Load(), writers, sent.Load())
+ }
++
++// TestRenameDot checks that Rename refuses a name whose last component
++// is "." or "..". QNX removes these from a name before it looks anything
++// up, so the C library's rename("dir/.", "x") renames dir.
++func TestRenameDot(t *testing.T) {
++	t.Chdir(t.TempDir())
++	if err := os.MkdirAll("dir/sub", 0o755); err != nil {
++		t.Fatal(err)
++	}
++	for _, names := range [][2]string{
++		{"dir/.", "x"},
++		{"dir/./", "x"},
++		{"dir/sub/..", "x"},
++		{".", "x"},
++		{"dir/sub", "dir/."},
++		{"dir/sub", "dir/sub/.."},
++	} {
++		err := os.Rename(names[0], names[1])
++		if !errors.Is(err, syscall.EINVAL) {
++			t.Errorf("Rename(%q, %q) = %v, want EINVAL", names[0], names[1], err)
++		}
++	}
++	if _, err := os.Lstat("x"); err == nil {
++		t.Errorf("x exists")
++	}
++	if fi, err := os.Lstat("dir/sub"); err != nil || !fi.IsDir() {
++		t.Errorf("dir/sub is gone: %v", err)
++	}
++}
++
++// TestRenameSlash renames a directory whose name is written with a slash
++// at the end. With such a source, the C library's rename on QNX follows a
++// symbolic link in the last component of the target and moves the
++// directory to where the link leads. Rename must fail with ENOTDIR, as
++// it does without the slash, and leave everything in place. A source
++// that is a symbolic link to a directory, written with a slash, names
++// the directory. Rename moves that and leaves the link.
++func TestRenameSlash(t *testing.T) {
++	for _, target := range []string{"empty", "nothing"} {
++		for _, source := range []string{"dir/", "dir//", "tolink/"} {
++			t.Run(source+" onto link to "+target, func(t *testing.T) {
++				t.Chdir(t.TempDir())
++				for _, d := range []string{"dir", "empty"} {
++					if err := os.Mkdir(d, 0o755); err != nil {
++						t.Fatal(err)
++					}
++				}
++				if err := os.Symlink("dir", "tolink"); err != nil {
++					t.Fatal(err)
++				}
++				if err := os.Symlink(target, "link"); err != nil {
++					t.Fatal(err)
++				}
++				err := os.Rename(source, "link")
++				if !errors.Is(err, syscall.ENOTDIR) {
++					t.Errorf("Rename(%q, link) = %v, want ENOTDIR", source, err)
++				}
++				if fi, err := os.Lstat("dir"); err != nil || !fi.IsDir() {
++					t.Errorf("dir is gone: %v", err)
++				}
++				if got, err := os.Readlink("link"); err != nil || got != target {
++					t.Errorf("link is %q, %v, want a link to %q", got, err, target)
++				}
++				if _, err := os.Lstat("nothing"); err == nil {
++					t.Errorf("the directory was moved to where the link led")
++				}
++			})
++		}
++	}
++	t.Run("link to a directory", func(t *testing.T) {
++		t.Chdir(t.TempDir())
++		if err := os.MkdirAll("in/dir", 0o755); err != nil {
++			t.Fatal(err)
++		}
++		if err := os.Symlink("dir", "in/tolink"); err != nil {
++			t.Fatal(err)
++		}
++		if err := os.Rename("in/tolink/", "moved"); err != nil {
++			t.Fatal(err)
++		}
++		if fi, err := os.Lstat("moved"); err != nil || !fi.IsDir() {
++			t.Errorf("moved is not the directory: %v", err)
++		}
++		if got, err := os.Readlink("in/tolink"); err != nil || got != "dir" {
++			t.Errorf("in/tolink is %q, %v, want the link to dir", got, err)
++		}
++		if _, err := os.Lstat("in/dir"); err == nil {
++			t.Errorf("in/dir is still there")
++		}
++	})
++	t.Run("file", func(t *testing.T) {
++		t.Chdir(t.TempDir())
++		if err := os.WriteFile("file", nil, 0o644); err != nil {
++			t.Fatal(err)
++		}
++		if err := os.Rename("file/", "x"); !errors.Is(err, syscall.ENOTDIR) {
++			t.Errorf("Rename(file/, x) = %v, want ENOTDIR", err)
++		}
++	})
++}
++
++// TestReadDirectory checks the error of a read on a directory. On QNX
++// the read fails with ENOSYS on the kind of descriptor package os holds
++// for a directory. Read and ReadAt must report EISDIR, as on the other
++// systems.
++func TestReadDirectory(t *testing.T) {
++	dir := t.TempDir()
++	f, err := os.Open(dir)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer f.Close()
++	buf := make([]byte, 16)
++	if n, err := f.Read(buf); !errors.Is(err, syscall.EISDIR) {
++		t.Errorf("Read = %d, %v, want EISDIR", n, err)
++	}
++	if n, err := f.ReadAt(buf, 0); !errors.Is(err, syscall.EISDIR) {
++		t.Errorf("ReadAt = %d, %v, want EISDIR", n, err)
++	}
++	if _, err := os.ReadFile(dir); !errors.Is(err, syscall.EISDIR) {
++		t.Errorf("ReadFile = %v, want EISDIR", err)
++	}
++	// The directory is still read as one.
++	if _, err := f.ReadDir(-1); err != nil {
++		t.Errorf("ReadDir after the reads: %v", err)
++	}
++}
+diff --git a/src/os/file_unix.go b/src/os/file_unix.go
+index e8b39df0df..019ced0ba4 100644
+--- a/src/os/file_unix.go
++++ b/src/os/file_unix.go
+@@ -24,6 +24,14 @@ func fixLongPath(path string) string {
+ }
+ 
+ func rename(oldname, newname string) error {
++	sysOldname := oldname
++	if runtime.GOOS == "qnx" {
++		var err error
++		sysOldname, err = renameSourceQNX(oldname, newname)
++		if err != nil {
++			return &LinkError{"rename", oldname, newname, err}
++		}
++	}
+ 	fi, err := Lstat(newname)
+ 	if err == nil && fi.IsDir() {
+ 		// There are two independent errors this function can return:
+@@ -44,7 +52,7 @@ func rename(oldname, newname string) error {
+ 		}
+ 	}
+ 	err = ignoringEINTR(func() error {
+-		return syscall.Rename(oldname, newname)
++		return syscall.Rename(sysOldname, newname)
+ 	})
+ 	if err != nil {
+ 		return &LinkError{"rename", oldname, newname, err}
+@@ -52,6 +60,80 @@ func rename(oldname, newname string) error {
+ 	return nil
+ }
+ 
++// renameSourceQNX returns the name that rename on QNX is to get in place
++// of oldname, or the error of a rename that POSIX refuses and QNX carries
++// out (qnx/tests/facts/paths.c and renamelink.c in qnx8-go).
++//
++// QNX removes "." and ".." from a name before it looks anything up, so
++// rename("dir/.", "x") renames dir. POSIX says that a rename fails if the
++// last component of either name is "." or "..".
++//
++// If oldname ends in a slash, QNX follows a symbolic link in the last
++// component of newname and puts the directory where the link leads.
++// POSIX says that rename works on such a link itself. A name that ends in
++// a slash names a directory, also through a symbolic link, so the
++// function looks up that directory and returns its name without the
++// slash.
++func renameSourceQNX(oldname, newname string) (string, error) {
++	if lastIsDot(oldname) || lastIsDot(newname) {
++		return "", syscall.EINVAL
++	}
++	name := oldname
++	for links := 0; ; links++ {
++		n := len(name)
++		for n > 1 && name[n-1] == '/' {
++			n--
++		}
++		if n == len(name) {
++			return name, nil
++		}
++		name = name[:n]
++		fi, err := Lstat(name)
++		if err != nil {
++			return "", underlyingError(err)
++		}
++		if fi.Mode()&ModeSymlink == 0 {
++			if !fi.IsDir() {
++				return "", syscall.ENOTDIR
++			}
++			return name, nil
++		}
++		if links == 16 { // SYMLOOP_MAX in <limits.h>
++			return "", syscall.ELOOP
++		}
++		target, err := Readlink(name)
++		if err != nil {
++			return "", underlyingError(err)
++		}
++		if target == "" {
++			return "", syscall.ENOENT
++		}
++		if target[0] != '/' {
++			// The link is relative to the directory that holds it.
++			i := len(name) - 1
++			for i >= 0 && name[i] != '/' {
++				i--
++			}
++			target = name[:i+1] + target
++		}
++		name = target + "/"
++	}
++}
++
++// lastIsDot reports whether the last component of name is "." or "..".
++func lastIsDot(name string) bool {
++	n := len(name)
++	for n > 0 && name[n-1] == '/' {
++		n--
++	}
++	i := n
++	for i > 0 && name[i-1] != '/' {
++		i--
++	}
++	last := name[i:n]
++	return last == "." || last == ".."
++}
++
+ // file is the real representation of *File.
+ // The extra level of indirection ensures that no clients of os
+ // can overwrite this data, which could cause the finalizer
+diff --git a/src/os/removeall_at.go b/src/os/removeall_at.go
+index 9a7cea613b..cd4e943a94 100644
+--- a/src/os/removeall_at.go
++++ b/src/os/removeall_at.go
+@@ -104,6 +104,17 @@ func removeAllFrom(parentFd sysfdType, base string) error {
+ 			recurseErr = &PathError{Op: "openfdat", Path: base, Err: err}
+ 			break
+ 		}
++		// On qnx the descriptor of the directory follows its name.
++		// The entries are removed only while the name leads to the
++		// directory that base is in parentFd (root_qnx.go).
++		id, err := entryDirID(parentFd, base)
++		if err != nil {
++			file.Close()
++			if IsNotExist(err) {
++				return nil
++			}
++			return &PathError{Op: "fstatat", Path: base, Err: err}
++		}
+ 
+ 		for {
+ 			numErr := 0
+@@ -119,6 +130,13 @@ func removeAllFrom(parentFd sysfdType, base string) error {
+ 			}
+ 
+ 			respSize = len(names)
++			if err := id.check(sysfdType(file.Fd())); err != nil {
++				file.Close()
++				if IsNotExist(err) {
++					return nil
++				}
++				return &PathError{Op: "unlinkat", Path: base, Err: err}
++			}
+ 			for _, name := range names {
+ 				err := removeAllFrom(sysfdType(file.Fd()), name)
+ 				if err != nil {
+diff --git a/src/os/root.go b/src/os/root.go
+index d5fadb3de9..a0637ec2f5 100644
+--- a/src/os/root.go
++++ b/src/os/root.go
+@@ -65,6 +65,12 @@ func OpenInRoot(dir, name string) (*File, error) {
+ //   - When GOOS=plan9, GOOS=js or GOOS=qnx, Root does not track directories across renames.
+ //     On plan9 and js, a Root references a directory name, not a file descriptor.
+ //     On qnx, a directory file descriptor is resolved by its name on each use.
++//     Before each operation a Root on qnx checks that the names of its directory
++//     and of the directory it is about to use still lead to the directories it opened.
++//     If one does not, the operation fails with ESTALE.
++//     A name that changes between that check and the operation is not seen,
++//     except by the methods that open a file. They do not open or create a file
++//     through a symbolic link that took the place of a directory.
+ //   - WASI preview 1 (GOOS=wasip1) does not support [Root.Chmod].
+ type Root struct {
+ 	root *root
+diff --git a/src/os/root_nonqnx.go b/src/os/root_nonqnx.go
+new file mode 100644
+index 0000000000..a5bc83ad41
+--- /dev/null
++++ b/src/os/root_nonqnx.go
+@@ -0,0 +1,33 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++//go:build (unix && !qnx) || windows || wasip1
++
++package os
++
++// On qnx a directory descriptor follows the name of its directory, and a
++// Root checks before each operation that the name still leads to the
++// directory it opened (root_qnx.go). Elsewhere a descriptor stays with
++// its directory and there is nothing to check.
++
++// rootOpenFlags is added to the flags of every open in a Root.
++const rootOpenFlags = 0
++
++type rootSys struct{}
++
++func (*rootSys) init(sysfdType) error { return nil }
++
++func (*rootSys) close() {}
++
++type rootDirID struct{}
++
++func entryDirID(sysfdType, string) (rootDirID, error) { return rootDirID{}, nil }
++
++func (rootDirID) check(sysfdType) error { return nil }
++
++func (*root) checkDir(sysfdType, rootDirID) error { return nil }
++
++func (*root) enterDir(sysfdType, rootDirID, string) (rootDirID, error) {
++	return rootDirID{}, nil
++}
+diff --git a/src/os/root_openat.go b/src/os/root_openat.go
+index ee786176ce..27a507c4b5 100644
+--- a/src/os/root_openat.go
++++ b/src/os/root_openat.go
+@@ -27,6 +27,8 @@ type root struct {
+ 	fd     sysfdType
+ 	refs   int  // number of active operations
+ 	closed bool // set when closed
++
++	sys rootSys // set by newRoot, used on qnx
+ }
+ 
+ func (r *root) Close() error {
+@@ -34,6 +36,7 @@ func (r *root) Close() error {
+ 	defer r.mu.Unlock()
+ 	if !r.closed && r.refs == 0 {
+ 		syscall.Close(r.fd)
++		r.sys.close()
+ 	}
+ 	r.closed = true
+ 	runtime.SetFinalizer(r, nil) // no need for a finalizer any more
+@@ -59,6 +62,7 @@ func (r *root) decref() {
+ 	r.refs--
+ 	if r.closed && r.refs == 0 {
+ 		syscall.Close(r.fd)
++		r.sys.close()
+ 	}
+ }
+ 
+@@ -255,6 +259,12 @@ func rootRename(r *Root, oldname, newname string) error {
+ 					return struct{}{}, syscall.ENOTDIR
+ 				}
+ 			}
++			if runtime.GOOS == "qnx" && (oldname == "." || newname == ".") {
++				// QNX removes "." from a name before it looks anything
++				// up, so renameat would rename the directory itself.
++				// POSIX says that the call fails (renameSourceQNX).
++				return struct{}{}, syscall.EINVAL
++			}
+ 			// Same checks as applied by rename (in file_unix.go):
+ 			fi, err := lstatat(newparent, newname)
+ 			if err == nil && fi.IsDir() {
+@@ -347,12 +357,14 @@ func doInRoot[T any](r *Root, name string, flags uint, openDirFunc func(parent s
+ 	if err != nil {
+ 		return ret, err
+ 	}
++	customOpenDir := openDirFunc != nil
+ 	if openDirFunc == nil {
+ 		openDirFunc = rootOpenDir
+ 	}
+ 
+ 	rootfd := r.root.fd
+ 	dirfd := rootfd
++	var dirID rootDirID // of dirfd, when it is not rootfd
+ 	defer func() {
+ 		if dirfd != rootfd {
+ 			syscall.Close(dirfd)
+@@ -409,6 +421,9 @@ Loop:
+ 		if i == len(parts)-1 {
+ 			err = nil
+ 			if endsInSlash && flags&doInRootNoHandleTerminalSlash == 0 {
++				if err = r.root.checkDir(dirfd, dirID); err != nil {
++					return ret, err
++				}
+ 				var fi FileInfo
+ 				fi, err = lstatat(dirfd, parts[i])
+ 				switch {
+@@ -439,6 +454,9 @@ Loop:
+ 			// If f returns errSymlink, this element is a symlink
+ 			// which should be followed.
+ 			// suffixSep contains any trailing separator characters.
++			if err == nil {
++				err = r.root.checkDir(dirfd, dirID)
++			}
+ 			if err == nil {
+ 				ret, err = f(dirfd, parts[i], endsInSlash)
+ 				if err == nil {
+@@ -447,12 +465,25 @@ Loop:
+ 			}
+ 		} else {
+ 			var fd sysfdType
+-			fd, err = openDirFunc(dirfd, parts[i])
++			err = nil
++			if customOpenDir {
++				// This openDirFunc may make the directory, so
++				// check where it would make it.
++				err = r.root.checkDir(dirfd, dirID)
++			}
+ 			if err == nil {
++				fd, err = openDirFunc(dirfd, parts[i])
++			}
++			if err == nil {
++				var id rootDirID
++				if id, err = r.root.enterDir(dirfd, dirID, parts[i]); err != nil {
++					syscall.Close(fd)
++					return ret, err
++				}
+ 				if dirfd != rootfd {
+ 					syscall.Close(dirfd)
+ 				}
+-				dirfd = fd
++				dirfd, dirID = fd, id
+ 			}
+ 		}
+ 
+diff --git a/src/os/root_qnx.go b/src/os/root_qnx.go
+new file mode 100644
+index 0000000000..7b7c053fea
+--- /dev/null
++++ b/src/os/root_qnx.go
+@@ -0,0 +1,166 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package os
++
++import (
++	"internal/syscall/unix"
++	"syscall"
++	_ "unsafe" // for linkname
++)
++
++// A directory descriptor that the *at() functions accept is opened with
++// O_DIRECTORY, and QNX resolves the name it was opened by on each use
++// (qnx/tests/facts/dirfdname.c in qnx8-go). When the name is given to
++// another directory or to a symbolic link, the descriptor leads there and
++// fstat on it reports that file. A descriptor of a directory opened
++// without O_DIRECTORY stays with the directory, but the *at() functions
++// refuse it.
++//
++// A Root therefore keeps a second descriptor of its directory, opened
++// without O_DIRECTORY. Before each operation it compares what fstat
++// reports for the first descriptor with the device and inode number of
++// the second. If they differ, the name of the Root no longer leads to its
++// directory and the operation fails with ESTALE. While the second
++// descriptor is open, the file system does not give the inode number to a
++// new directory, so a directory made under the same name after the old
++// one was removed is told apart too.
++//
++// A directory below the Root is open for one operation only. When it is
++// opened, its device and inode number are read from its entry in the
++// directory above, without following a symbolic link. They are compared
++// with what fstat reports for its descriptor before the descriptor is
++// used: to open the next directory and for the operation itself. So a
++// directory on the way that was replaced by a symbolic link since the
++// walk passed it makes the operation fail with ESTALE.
++//
++// The comparison and the operation are separate calls. A name that
++// changes between them is not seen. For the calls that open a file this
++// does not matter where symbolic links are concerned: they pass
++// O_NOSYMLINK, with which QNX fails the open when any part of the name
++// is a symbolic link, the name of the directory descriptor included
++// (qnx/tests/facts/nosymlink.c in qnx8-go). So Open, Create, OpenFile,
++// OpenRoot and what is built on them do not open or create a file
++// through a link that took the place of a directory. The other
++// operations (Mkdir, Remove, Rename, Link, Symlink, Readlink, Stat,
++// Lstat, Chmod, Chown, Chtimes) take no such flag and rely on the
++// comparison.
++//
++// RemoveAll, with or without a Root, opens each directory the same way
++// and compares it with its entry before it removes each batch of names
++// (removeall_at.go).
++
++// rootOpenFlags is added to the flags of every open in a Root. The walk
++// opens one path element at a time and reads symbolic links itself, so
++// the system meets a link only where one appeared after the walk passed,
++// or in the last element, where O_NOFOLLOW gives the same error.
++const rootOpenFlags = syscall.O_NOSYMLINK
++
++// rootSys is the part of a root that only qnx has.
++type rootSys struct {
++	handle int       // the directory, opened without O_DIRECTORY
++	id     rootDirID // what fstat reports for handle
++	ok     bool      // handle is open
++}
++
++// rootDirID is the device and inode number of a directory.
++type rootDirID struct {
++	dev, ino uint64
++}
++
++// dirHandle is implemented in syscall/dirfd_qnx.go.
++//
++//go:linkname dirHandle syscall.dirHandle
++func dirHandle(fd int) (int, error)
++
++// rootDirIDOf returns what fstat reports for fd. Fstat restarts on EINTR.
++func rootDirIDOf(fd int) (rootDirID, error) {
++	var st syscall.Stat_t
++	if err := syscall.Fstat(fd, &st); err != nil {
++		return rootDirID{}, err
++	}
++	return rootDirID{uint64(st.Dev), uint64(st.Ino)}, nil
++}
++
++// check returns ESTALE if fd does not lead to the directory id.
++func (id rootDirID) check(fd int) error {
++	now, err := rootDirIDOf(fd)
++	if err != nil {
++		return err
++	}
++	if now != id {
++		return syscall.ESTALE
++	}
++	return nil
++}
++
++// init opens the second descriptor of the directory of fd.
++func (s *rootSys) init(fd int) error {
++	h, err := dirHandle(fd)
++	if err != nil {
++		return err
++	}
++	id, err := rootDirIDOf(h)
++	if err == nil {
++		// The name may have changed between the two opens.
++		err = id.check(fd)
++	}
++	if err != nil {
++		syscall.Close(h)
++		return err
++	}
++	s.handle, s.id, s.ok = h, id, true
++	return nil
++}
++
++func (s *rootSys) close() {
++	if s.ok {
++		syscall.Close(s.handle)
++		s.ok = false
++	}
++}
++
++// checkDir is called before an operation on a name in dirfd. dirfd is
++// the descriptor of the root, or that of a directory below it which had
++// id when it was opened. checkDir fails unless both still lead to the
++// same directories.
++func (r *root) checkDir(dirfd int, id rootDirID) error {
++	if err := r.sys.id.check(r.fd); err != nil {
++		return err
++	}
++	if dirfd != r.fd {
++		return id.check(dirfd)
++	}
++	return nil
++}
++
++// entryDirID returns the device and inode number of the directory name
++// in parent, read from the entry without following a symbolic link. It
++// fails with ESTALE if the entry is not a directory.
++func entryDirID(parent int, name string) (rootDirID, error) {
++	var st syscall.Stat_t
++	if err := unix.Fstatat(parent, name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
++		return rootDirID{}, err
++	}
++	if st.Mode&syscall.S_IFMT != syscall.S_IFDIR {
++		return rootDirID{}, syscall.ESTALE
++	}
++	return rootDirID{uint64(st.Dev), uint64(st.Ino)}, nil
++}
++
++// enterDir is called after the directory name was opened in parent. It
++// returns the device and inode number of that entry of parent. It fails
++// if the entry is no longer a directory, or if parent no longer leads to
++// the directory it led to before, because name was then looked up
++// somewhere else.
++func (r *root) enterDir(parent int, parentID rootDirID, name string) (rootDirID, error) {
++	id, err := entryDirID(parent, name)
++	if err != nil {
++		return id, err
++	}
++	if parent == r.fd {
++		parentID = r.sys.id
++	}
++	return id, parentID.check(parent)
++}
+diff --git a/src/os/root_qnx_test.go b/src/os/root_qnx_test.go
+new file mode 100644
+index 0000000000..4613144d65
+--- /dev/null
++++ b/src/os/root_qnx_test.go
+@@ -0,0 +1,209 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package os_test
++
++import (
++	"errors"
++	"os"
++	"path/filepath"
++	"syscall"
++	"testing"
++)
++
++// reboundTree makes dir/a and dir/b, each with a file f and a directory
++// sub that holds a file f. The files contain the path below dir.
++func reboundTree(t *testing.T) string {
++	t.Helper()
++	dir := t.TempDir()
++	for _, d := range []string{"a", "b"} {
++		if err := os.MkdirAll(filepath.Join(dir, d, "sub"), 0o755); err != nil {
++			t.Fatal(err)
++		}
++		for _, f := range []string{"f", "sub/f"} {
++			if err := os.WriteFile(filepath.Join(dir, d, f), []byte(d+"/"+f), 0o644); err != nil {
++				t.Fatal(err)
++			}
++		}
++	}
++	return dir
++}
++
++func wantRootRead(t *testing.T, r *os.Root, name, want string) {
++	t.Helper()
++	got, err := r.ReadFile(name)
++	if err != nil || string(got) != want {
++		t.Errorf("ReadFile(%q) = %q, %v, want %q", name, got, err, want)
++	}
++}
++
++func wantRootStale(t *testing.T, r *os.Root, name string) {
++	t.Helper()
++	got, err := r.ReadFile(name)
++	if !errors.Is(err, syscall.ESTALE) {
++		t.Errorf("ReadFile(%q) = %q, %v, want ESTALE", name, got, err)
++	}
++	if err := r.WriteFile(name, []byte("written"), 0o644); !errors.Is(err, syscall.ESTALE) {
++		t.Errorf("WriteFile(%q) = %v, want ESTALE", name, err)
++	}
++	if _, err := r.Stat(name); !errors.Is(err, syscall.ESTALE) {
++		t.Errorf("Stat(%q) = %v, want ESTALE", name, err)
++	}
++	if err := r.Remove(name); !errors.Is(err, syscall.ESTALE) {
++		t.Errorf("Remove(%q) = %v, want ESTALE", name, err)
++	}
++	if err := r.Mkdir("made", 0o755); !errors.Is(err, syscall.ESTALE) {
++		t.Errorf("Mkdir = %v, want ESTALE", err)
++	}
++	if err := r.MkdirAll("made2/deep", 0o755); !errors.Is(err, syscall.ESTALE) {
++		t.Errorf("MkdirAll = %v, want ESTALE", err)
++	}
++	if err := r.RemoveAll("sub"); !errors.Is(err, syscall.ESTALE) {
++		t.Errorf("RemoveAll = %v, want ESTALE", err)
++	}
++}
++
++// TestRootRebound gives the name of a Root's directory to another
++// directory and to a symbolic link. On QNX a directory descriptor follows
++// the name, so the Root would then work in the other directory. The Root
++// must refuse with ESTALE instead, and work again when the name is back.
++func TestRootRebound(t *testing.T) {
++	for _, how := range []string{"directory", "symlink"} {
++		t.Run(how, func(t *testing.T) {
++			dir := reboundTree(t)
++			a, b, c := filepath.Join(dir, "a"), filepath.Join(dir, "b"), filepath.Join(dir, "c")
++			r, err := os.OpenRoot(a)
++			if err != nil {
++				t.Fatal(err)
++			}
++			defer r.Close()
++			sub, err := r.OpenRoot("sub")
++			if err != nil {
++				t.Fatal(err)
++			}
++			defer sub.Close()
++			wantRootRead(t, r, "f", "a/f")
++			wantRootRead(t, r, "sub/f", "a/sub/f")
++			wantRootRead(t, sub, "f", "a/sub/f")
++
++			if err := os.Rename(a, c); err != nil {
++				t.Fatal(err)
++			}
++			// The name leads nowhere.
++			if _, err := r.ReadFile("f"); err == nil {
++				t.Errorf("ReadFile after the directory was renamed: no error")
++			}
++			if how == "directory" {
++				err = os.Rename(b, a)
++			} else {
++				err = os.Symlink(b, a)
++			}
++			if err != nil {
++				t.Fatal(err)
++			}
++			wantRootStale(t, r, "f")
++			wantRootStale(t, r, "sub/f")
++			wantRootStale(t, sub, "f")
++			if _, err := r.OpenRoot("sub"); !errors.Is(err, syscall.ESTALE) {
++				t.Errorf("OpenRoot(sub) = %v, want ESTALE", err)
++			}
++			if err := r.Rename("f", "g"); !errors.Is(err, syscall.ESTALE) {
++				t.Errorf("Rename = %v, want ESTALE", err)
++			}
++
++			// Nothing was written or removed in the other directory.
++			other := b
++			if how == "directory" {
++				other = a
++			}
++			for _, f := range []string{"f", "sub/f"} {
++				if got, err := os.ReadFile(filepath.Join(other, f)); err != nil || string(got) != "b/"+f {
++					t.Errorf("%s in the other directory: %q, %v", f, got, err)
++				}
++			}
++			for _, d := range []string{"made", "made2"} {
++				if _, err := os.Lstat(filepath.Join(other, d)); err == nil {
++					t.Errorf("%s was made in the other directory", d)
++				}
++			}
++
++			// The name is given back.
++			if how == "directory" {
++				err = os.Rename(a, b)
++			} else {
++				err = os.Remove(a)
++			}
++			if err != nil {
++				t.Fatal(err)
++			}
++			if err := os.Rename(c, a); err != nil {
++				t.Fatal(err)
++			}
++			wantRootRead(t, r, "f", "a/f")
++			wantRootRead(t, r, "sub/f", "a/sub/f")
++			wantRootRead(t, sub, "f", "a/sub/f")
++		})
++	}
++}
++
++// TestRootRemade removes the directory of a Root and makes a new one of
++// the same name. The Root must not take the new directory for its own.
++func TestRootRemade(t *testing.T) {
++	dir := t.TempDir()
++	a := filepath.Join(dir, "a")
++	if err := os.Mkdir(a, 0o755); err != nil {
++		t.Fatal(err)
++	}
++	r, err := os.OpenRoot(a)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer r.Close()
++	if err := os.Remove(a); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.Mkdir(a, 0o755); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.WriteFile(filepath.Join(a, "f"), []byte("new"), 0o644); err != nil {
++		t.Fatal(err)
++	}
++	if got, err := r.ReadFile("f"); !errors.Is(err, syscall.ESTALE) {
++		t.Errorf("ReadFile in the remade directory = %q, %v, want ESTALE", got, err)
++	}
++}
++
++// TestRootReboundBelow gives the name of a directory below the Root to a
++// symbolic link that leads out of the Root, as one operation would see
++// it between two steps of its walk. The walk itself cannot be stopped at
++// that point from a test, so the test checks the two halves: a path
++// through the link is refused as an escape, and a Root opened on the
++// directory below refuses once the name leads elsewhere.
++func TestRootReboundBelow(t *testing.T) {
++	dir := reboundTree(t)
++	a, b := filepath.Join(dir, "a"), filepath.Join(dir, "b")
++	r, err := os.OpenRoot(a)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer r.Close()
++	sub, err := r.OpenRoot("sub")
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer sub.Close()
++	if err := os.Rename(filepath.Join(a, "sub"), filepath.Join(a, "sub-moved")); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.Symlink(filepath.Join(b, "sub"), filepath.Join(a, "sub")); err != nil {
++		t.Fatal(err)
++	}
++	if got, err := r.ReadFile("sub/f"); !errors.Is(err, os.ErrPathEscapes) {
++		t.Errorf("ReadFile(sub/f) through a link out of the root = %q, %v, want ErrPathEscapes", got, err)
++	}
++	if got, err := sub.ReadFile("f"); !errors.Is(err, syscall.ESTALE) {
++		t.Errorf("ReadFile(f) in the rebound directory = %q, %v, want ESTALE", got, err)
++	}
++	wantRootRead(t, r, "sub-moved/f", "a/sub/f")
++}
+diff --git a/src/os/root_test.go b/src/os/root_test.go
+index 2bde76b71e..72e549efec 100644
+--- a/src/os/root_test.go
++++ b/src/os/root_test.go
+@@ -1573,12 +1573,11 @@ func testRootConsistencyMove(t *testing.T, rename bool) {
+ 	for _, name := range []string{"from", "to"} {
+ 		t.Run(name, func(t *testing.T) {
+ 			for _, test := range rootConsistencyTestCases {
+-				if runtime.GOOS == "windows" || runtime.GOOS == "qnx" {
++				if runtime.GOOS == "windows" {
+ 					// On Windows, Rename("/path/to/.", x) succeeds,
+ 					// because Windows cleans the path to just "/path/to".
+-					// QNX also resolves "." and ".." textually.
+ 					// Root.Rename(".", x) fails as expected.
+-					// Don't run this consistency test on these systems.
++					// Don't run this consistency test on Windows.
+ 					if test.open == "." || test.open == "./" {
+ 						continue
+ 					}
+@@ -3278,19 +3277,6 @@ func TestRootMultiRename(t *testing.T) {
+ 			return "", errSkipRootConsistencyCheck
+ 		}
+ 
+-		if runtime.GOOS == "qnx" && test.root == nil && test.source.slashSuffix() &&
+-			test.source.lfinalKind() == testFileDir && test.target.kind == testFileSymlink &&
+-			test.target.finalKind() != testFileFile {
+-			// On QNX 8.0, rename("dir/", "link") follows the link. If it
+-			// points to an empty directory or to nothing, dir is moved there
+-			// and the call succeeds. rename("dir", "link") fails with
+-			// ENOTDIR. renameat behaves the same way
+-			// (qnx/tests/facts/renamelink.c). os.Rename passes the slash
+-			// on, but Root.Rename strips it and fails with ENOTDIR. Skip
+-			// the checks for os.Rename only.
+-			return "", errSkipRootConsistencyCheck
+-		}
+-
+ 		switch {
+ 		case test.root != nil && test.source.lescapes():
+ 			test.wantError(t, gotErr, os.ErrPathEscapes)
+diff --git a/src/os/root_unix.go b/src/os/root_unix.go
+index 36db082e4f..0a1884c702 100644
+--- a/src/os/root_unix.go
++++ b/src/os/root_unix.go
+@@ -56,6 +56,10 @@ func newRoot(fd int, name string) (*Root, error) {
+ 		fd:   fd,
+ 		name: name,
+ 	}}
++	if err := r.root.sys.init(fd); err != nil {
++		syscall.Close(fd)
++		return nil, &PathError{Op: "open", Path: name, Err: err}
++	}
+ 	runtime.SetFinalizer(r.root, (*root).Close)
+ 	return r, nil
+ }
+@@ -64,7 +68,7 @@ func newRoot(fd int, name string) (*Root, error) {
+ func openRootInRoot(r *Root, name string) (*Root, error) {
+ 	fd, err := doInRoot(r, name, 0, nil, func(parent int, name string, endsInSlash bool) (fd int, err error) {
+ 		ignoringEINTR(func() error {
+-			fd, err = unix.Openat(parent, name, syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
++			fd, err = unix.Openat(parent, name, syscall.O_NOFOLLOW|syscall.O_CLOEXEC|rootOpenFlags, 0)
+ 			if isNoFollowErr(err) {
+ 				err = checkSymlink(parent, name, err)
+ 			}
+@@ -82,7 +86,7 @@ func openRootInRoot(r *Root, name string) (*Root, error) {
+ func rootOpenFileNolog(root *Root, name string, flag int, perm FileMode) (*File, error) {
+ 	fd, err := doInRoot(root, name, 0, nil, func(parent int, name string, endsInSlash bool) (fd int, err error) {
+ 		ignoringEINTR(func() error {
+-			openFlag := syscall.O_NOFOLLOW | syscall.O_CLOEXEC | flag
++			openFlag := syscall.O_NOFOLLOW | syscall.O_CLOEXEC | rootOpenFlags | flag
+ 			fd, err = unix.Openat(parent, name, openFlag, uint32(perm))
+ 			if err != nil {
+ 				// Never follow symlinks when O_CREATE|O_EXCL, no matter
+@@ -115,7 +119,7 @@ func rootOpenDir(parent int, name string) (int, error) {
+ 		err error
+ 	)
+ 	ignoringEINTR(func() error {
+-		fd, err = unix.Openat(parent, name, syscall.O_NOFOLLOW|syscall.O_CLOEXEC|syscall.O_DIRECTORY, 0)
++		fd, err = unix.Openat(parent, name, syscall.O_NOFOLLOW|syscall.O_CLOEXEC|syscall.O_DIRECTORY|rootOpenFlags, 0)
+ 		if isNoFollowErr(err) || err == syscall.ENOTDIR {
+ 			err = checkSymlink(parent, name, err)
+ 		} else if err == syscall.ENOTSUP || err == syscall.EOPNOTSUPP {
+@@ -277,6 +281,12 @@ func lstatatWithName(parent int, origName, name string) (FileInfo, error) {
+ func checkSymlink(parent int, name string, origError error) error {
+ 	link, err := readlinkat(parent, name)
+ 	if err != nil {
++		if rootOpenFlags != 0 && origError == syscall.ELOOP {
++			// The open met a symbolic link and name is not one. So
++			// a directory on the way to parent has become a link
++			// since it was opened (O_NOSYMLINK, root_qnx.go).
++			return syscall.ESTALE
++		}
+ 		return origError
+ 	}
+ 	return errSymlink(link)
+diff --git a/src/syscall/dirfd_qnx.go b/src/syscall/dirfd_qnx.go
+index 8c30bf8cbb..4c38ce9783 100644
+--- a/src/syscall/dirfd_qnx.go
++++ b/src/syscall/dirfd_qnx.go
+@@ -54,6 +54,19 @@ func dirUpgrade(dirfd int, path string, fd int, flags int) int {
+ 	return dfd
+ }
+ 
++// dirHandle returns a new descriptor of the directory that fd leads to
++// now. It is opened without O_DIRECTORY. Such a descriptor stays with the
++// directory when the name is given to another file, and fstat on it goes
++// on reporting that directory (qnx/tests/facts/dirfdname.c in qnx8-go).
++// os.Root keeps one to tell whether its O_DIRECTORY descriptor still
++// leads to the directory it opened. The open fails if any part of the
++// name of fd is a symbolic link by now (O_NOSYMLINK,
++// qnx/tests/facts/nosymlink.c), so the new descriptor is not one of a
++// directory that a link put in the place of the opened one.
++func dirHandle(fd int) (int, error) {
++	return rawOpenat(fd, ".", O_RDONLY|O_CLOEXEC|O_NOSYMLINK, 0)
++}
++
+ // ReadDirent reads directory entries from fd into buf, as struct dirent
+ // records for ParseDirent.
+ //
+diff --git a/src/syscall/linkname_qnx.go b/src/syscall/linkname_qnx.go
+index 064a5a9094..2f8c87d717 100644
+--- a/src/syscall/linkname_qnx.go
++++ b/src/syscall/linkname_qnx.go
+@@ -13,6 +13,9 @@ import _ "unsafe"
+ //go:linkname fstatat
+ //go:linkname fcntl
+ 
++// used by os (os.Root)
++//go:linkname dirHandle
++
+ // used by os and internal/poll (directory streams)
+ //go:linkname fdopendir
+ //go:linkname closedir

@@ -49,11 +49,7 @@ const receivers = 2
 
 // Serve registers dir as a directory of the sensors in s and serves it
 // until ctx is cancelled. Then it removes the directory and returns.
-//
 // The process may open these paths itself, with package os for example.
-// That needs a toolchain whose network poller does not hold its P while
-// it asks the server about I/O notification. The clients of the server
-// are normally other processes.
 func Serve(ctx context.Context, dir string, s hub.Sensors) (err error) {
 	srv, err := resmgr.Register(dir, dirHandler{s}, nil)
 	if err != nil {

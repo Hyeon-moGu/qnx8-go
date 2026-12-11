@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Tue, 1 Dec 2026 12:03:00 +0000
-Subject: [PATCH 03/22] runtime, internal/cpu: add the qnx OS layer for amd64
+Subject: [PATCH 03/25] runtime, internal/cpu: add the qnx OS layer for amd64
  and arm64
 
 Port the runtime to QNX OS 8.0 on x86_64 and aarch64le. The network
@@ -20,20 +20,37 @@ Start-up and threads
     same before the generic start-up.
 
   - On x86_64 %fs is set up before the entry point and g lives at
-    -8(FS), so rt0_go skips
-    its own TLS setup, like OpenBSD. On aarch64 the thread pointer is
-    TPIDR_EL0 with a 16-byte TCB before the static TLS block. g is
-    always kept in TLS there, because the runtime calls libc.
+    -8(FS), so rt0_go skips its own TLS setup, like OpenBSD. On aarch64
+    the thread pointer is TPIDR_EL0 with a 16-byte TCB before the static
+    TLS block. g is always kept in TLS there, because the runtime calls
+    libc.
 
-  - libc has no futex-like call. Each M owns a POSIX semaphore. sem_post
-    is async-signal-safe, and timed waits use sem_clockwait on
+  - Each M owns a POSIX semaphore for lock_sema.go. sem_post is
+    async-signal-safe, and timed waits use sem_clockwait on
     CLOCK_MONOTONIC.
 
   - libc keeps a thread's local storage at the top of the stack it
     allocates, so newosproc gives mstart a stack size that is one page
     smaller (qnx/tests/facts/cgo-stack.c of qnx8-go).
 
-  - QNX has no issetugid. Secure mode compares real and effective IDs.
+  - newosproc creates every M with the scheduling policy and priority
+    that the main thread had at the start. A thread made with default
+    attributes takes those of the thread that creates it, and a thread
+    that received a message runs at the sender's priority until its
+    next receive. An M created there would keep that priority for good
+    (qnx/tests/threadprio of qnx8-go). If pthread_create refuses the
+    start values with an error other than EAGAIN, the M takes the
+    policy and priority of the thread that creates it. A process of a
+    user other than root that runs at priority 64 gets EPERM there.
+
+  - The CPU count is the number of CPUs in the runmask of the calling
+    thread, which "on -C" sets. ThreadCtl_r with
+    _NTO_TCTL_RUNMASK_GET_AND_SET_INHERIT and masks of zero reads it.
+    sysconf(_SC_NPROCESSORS_ONLN) ignores the runmask. It is the upper
+    bound and the result when the runmask cannot be read
+    (qnx/tests/facts/cpucount-go).
+
+  - Secure mode compares the real and effective user and group IDs.
 
   - pthread_kill with thread ID 0 does not fail. It signals the process.
     unminit clears m.procid when a thread is about to exit, and signalM
@@ -41,14 +58,14 @@ Start-up and threads
 
 Signals
 
-QNX numbers its signals in its own way. There are 57, with 33 to 40
-undefined and 57 to 64 reserved. struct sigaction has the order handler,
-flags, mask, and sigset_t has 64 bits. The handler reads the
-X86_64_CPU_REGISTERS and AARCH64_CPU_REGISTERS contexts. QNX has no
-SA_RESTART, so the runtime makes an interrupted call again after EINTR.
-That includes its own read and write, so that a signal does not cut the
-text of a panic or a traceback, and runtime.fcntl, which
-internal/syscall/unix calls.
+QNX numbers its signals in its own way. _NSIG is 57, so the signals are
+1 to 56, with 33 to 40 undefined. 57 to 64 are reserved. struct
+sigaction has the order handler, flags, mask, and sigset_t has 64 bits.
+The handler reads the X86_64_CPU_REGISTERS and AARCH64_CPU_REGISTERS
+contexts. QNX has no SA_RESTART, so the runtime makes an interrupted
+call again after EINTR. That includes its own read and write, so that a
+signal does not cut the text of a panic or a traceback, and
+runtime.fcntl, which internal/syscall/unix calls.
 
 Memory
 
@@ -146,18 +163,17 @@ index 0000000000..b33b4bcbb9
 +	// (runtime/os_qnx_arm64.go), before Initialize.
 +}
 diff --git a/src/internal/runtime/sys/consts.go b/src/internal/runtime/sys/consts.go
-index 96e630ed1c..fbe7b2b191 100644
+index 96e630ed1c..76a16b7c60 100644
 --- a/src/internal/runtime/sys/consts.go
 +++ b/src/internal/runtime/sys/consts.go
-@@ -9,10 +9,13 @@ import (
+@@ -9,10 +9,12 @@ import (
  	"internal/goos"
  )
  
 -// AIX and OpenBSD require a larger stack for syscalls.
 +// AIX, OpenBSD and QNX require a larger stack for syscalls. On QNX, like
 +// OpenBSD, package syscall's libc wrappers are nosplit chains through
-+// entersyscall and libcCall. Whether QNX needs the full doubling is not
-+// known.
++// entersyscall and libcCall.
  // The race build also needs more stack. See issue 54291.
  // This arithmetic must match that in cmd/internal/objabi/stack.go:stackGuardMultiplier.
 -const StackGuardMultiplier = 1 + goos.IsAix + goos.IsOpenbsd + isRace
@@ -197,10 +213,10 @@ index 5d473cab5c..994a465500 100644
  
 diff --git a/src/runtime/defs_qnx.go b/src/runtime/defs_qnx.go
 new file mode 100644
-index 0000000000..86140eae4f
+index 0000000000..1c4d083ea2
 --- /dev/null
 +++ b/src/runtime/defs_qnx.go
-@@ -0,0 +1,230 @@
+@@ -0,0 +1,235 @@
 +// Copyright 2026 The Go Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style
 +// license that can be found in the LICENSE file.
@@ -219,10 +235,8 @@ index 0000000000..86140eae4f
 +
 +Then convert the output to runtime naming as in the existing files.
 +
-+Every constant and layout used by the qnx runtime must come from here,
-+never from memory of other systems. QNX signal numbers, mmap flags and
-+the layouts of sigaction, sigset and ucontext all differ from the BSDs
-+and from Linux.
++Every constant and layout that the qnx runtime uses is generated from
++this file and the SDP 8.0 headers.
 +*/
 +
 +package runtime
@@ -285,6 +299,7 @@ index 0000000000..86140eae4f
 +const (
 +	EINTR     = C.EINTR
 +	EFAULT    = C.EFAULT
++	ENOMEM    = C.ENOMEM
 +	EAGAIN    = C.EAGAIN
 +	ETIMEDOUT = C.ETIMEDOUT
 +	ESRCH     = C.ESRCH
@@ -325,12 +340,17 @@ index 0000000000..86140eae4f
 +	SS_DISABLE = C.SS_DISABLE
 +
 +	PTHREAD_CREATE_DETACHED = C.PTHREAD_CREATE_DETACHED
++	PTHREAD_INHERIT_SCHED   = C.PTHREAD_INHERIT_SCHED
++	PTHREAD_EXPLICIT_SCHED  = C.PTHREAD_EXPLICIT_SCHED
 +
 +	CLOCK_REALTIME  = C.CLOCK_REALTIME
 +	CLOCK_MONOTONIC = C.CLOCK_MONOTONIC
 +
 +	SC_NPROCESSORS_ONLN = C._SC_NPROCESSORS_ONLN
++	SC_NPROCESSORS_CONF = C._SC_NPROCESSORS_CONF
 +	SC_PAGESIZE         = C._SC_PAGESIZE
++
++	NTO_TCTL_RUNMASK_GET_AND_SET_INHERIT = C._NTO_TCTL_RUNMASK_GET_AND_SET_INHERIT
 +
 +	NSIG = C.NSIG
 +
@@ -430,13 +450,14 @@ index 0000000000..86140eae4f
 +
 +type Pthread C.pthread_t
 +type PthreadAttr C.go_pthread_attr
++type SchedParam C.struct_sched_param
 +type Sem C.sem_t
 diff --git a/src/runtime/defs_qnx_amd64.go b/src/runtime/defs_qnx_amd64.go
 new file mode 100644
-index 0000000000..9c75e1f622
+index 0000000000..b69a7864a2
 --- /dev/null
 +++ b/src/runtime/defs_qnx_amd64.go
-@@ -0,0 +1,277 @@
+@@ -0,0 +1,293 @@
 +// Copyright 2026 The Go Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style
 +// license that can be found in the LICENSE file.
@@ -453,6 +474,7 @@ index 0000000000..9c75e1f622
 +const (
 +	_EINTR     = 0x4
 +	_EFAULT    = 0xe
++	_ENOMEM    = 0xc
 +	_EAGAIN    = 0xb
 +	_ETIMEDOUT = 0x104 // QNX-specific value (260)
 +	_ESRCH     = 0x3
@@ -492,6 +514,8 @@ index 0000000000..9c75e1f622
 +	_SS_DISABLE = 0x2
 +
 +	_PTHREAD_CREATE_DETACHED = 0x1
++	_PTHREAD_INHERIT_SCHED   = 0x0
++	_PTHREAD_EXPLICIT_SCHED  = 0x2
 +
 +	_CLOCK_REALTIME          = 0x0
 +	_CLOCK_MONOTONIC         = 0x2
@@ -500,7 +524,10 @@ index 0000000000..9c75e1f622
 +	_SIGEV_SIGNAL_THREAD = 0x3 // QNX: deliver to the thread that created the timer
 +
 +	_SC_NPROCESSORS_ONLN = 0x5b
++	_SC_NPROCESSORS_CONF = 0x5a
 +	_SC_PAGESIZE         = 0xb
++
++	_NTO_TCTL_RUNMASK_GET_AND_SET_INHERIT = 0xa
 +
 +	_NSIG = 0x39 // valid signals are 1 .. _NSIG-1
 +
@@ -695,6 +722,15 @@ index 0000000000..9c75e1f622
 +	_ [13]uint64
 +}
 +
++// schedparam is struct sched_param (48 bytes, 8-aligned). The runtime
++// only passes it between libc calls. The words after the two priorities
++// are a union that holds the parameters of SCHED_SPORADIC.
++type schedparam struct {
++	sched_priority    int32
++	sched_curpriority int32
++	_                 [5]uint64
++}
++
 +// semt is opaque storage for sem_t (8 bytes).
 +type semt struct {
 +	_ [2]uint32
@@ -711,15 +747,16 @@ index 0000000000..9c75e1f622
 +	_ = -(unsafe.Sizeof(ucontext{}) - 1224)
 +	_ = -(unsafe.Sizeof(pthreadattr{}) - 104)
 +	_ = -(unsafe.Sizeof(semt{}) - 8)
++	_ = -(unsafe.Sizeof(schedparam{}) - 48)
 +	_ = -(unsafe.Sizeof(sigevent{}) - 32)
 +	_ = -(unsafe.Sizeof(itimerspec{}) - 32)
 +)
 diff --git a/src/runtime/defs_qnx_arm64.go b/src/runtime/defs_qnx_arm64.go
 new file mode 100644
-index 0000000000..49379b4821
+index 0000000000..5816fa28e8
 --- /dev/null
 +++ b/src/runtime/defs_qnx_arm64.go
-@@ -0,0 +1,278 @@
+@@ -0,0 +1,294 @@
 +// Copyright 2026 The Go Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style
 +// license that can be found in the LICENSE file.
@@ -736,6 +773,7 @@ index 0000000000..49379b4821
 +const (
 +	_EINTR     = 0x4
 +	_EFAULT    = 0xe
++	_ENOMEM    = 0xc
 +	_EAGAIN    = 0xb
 +	_ETIMEDOUT = 0x104 // QNX-specific value (260)
 +	_ESRCH     = 0x3
@@ -775,6 +813,8 @@ index 0000000000..49379b4821
 +	_SS_DISABLE = 0x2
 +
 +	_PTHREAD_CREATE_DETACHED = 0x1
++	_PTHREAD_INHERIT_SCHED   = 0x0
++	_PTHREAD_EXPLICIT_SCHED  = 0x2
 +
 +	_CLOCK_REALTIME          = 0x0
 +	_CLOCK_MONOTONIC         = 0x2
@@ -783,7 +823,10 @@ index 0000000000..49379b4821
 +	_SIGEV_SIGNAL_THREAD = 0x3 // QNX: deliver to the thread that created the timer
 +
 +	_SC_NPROCESSORS_ONLN = 0x5b
++	_SC_NPROCESSORS_CONF = 0x5a
 +	_SC_PAGESIZE         = 0xb
++
++	_NTO_TCTL_RUNMASK_GET_AND_SET_INHERIT = 0xa
 +
 +	_NSIG = 0x39 // valid signals are 1 .. _NSIG-1
 +
@@ -978,6 +1021,15 @@ index 0000000000..49379b4821
 +	_ [13]uint64
 +}
 +
++// schedparam is struct sched_param (48 bytes, 8-aligned). The runtime
++// only passes it between libc calls. The words after the two priorities
++// are a union that holds the parameters of SCHED_SPORADIC.
++type schedparam struct {
++	sched_priority    int32
++	sched_curpriority int32
++	_                 [5]uint64
++}
++
 +// semt is opaque storage for sem_t (8 bytes).
 +type semt struct {
 +	_ [2]uint32
@@ -995,6 +1047,7 @@ index 0000000000..49379b4821
 +	_ = -(unsafe.Offsetof(ucontext{}.uc_mcontext) - 48)
 +	_ = -(unsafe.Sizeof(pthreadattr{}) - 104)
 +	_ = -(unsafe.Sizeof(semt{}) - 8)
++	_ = -(unsafe.Sizeof(schedparam{}) - 48)
 +	_ = -(unsafe.Sizeof(sigevent{}) - 32)
 +	_ = -(unsafe.Sizeof(itimerspec{}) - 32)
 +)
@@ -1012,7 +1065,7 @@ index 3e1b07b918..1d3cc06a98 100644
  package runtime
  
 diff --git a/src/runtime/malloc.go b/src/runtime/malloc.go
-index 8c5ec383f7..70cc3d39d2 100644
+index 8c5ec383f7..507afa69f0 100644
 --- a/src/runtime/malloc.go
 +++ b/src/runtime/malloc.go
 @@ -276,7 +276,13 @@ const (
@@ -1021,7 +1074,7 @@ index 8c5ec383f7..70cc3d39d2 100644
  	// there's a high cost to having a large L2.
 -	arenaL1Bits = 6 * (_64bit * goos.IsWindows)
 +	//
-+	// We also use it on QNX, which does not overcommit memory. A
++	// The L1 map is also used on QNX, which does not overcommit memory. A
 +	// read-write anonymous mapping is charged in full when it is
 +	// mapped, whether it is touched or not, and MAP_LAZY does not
 +	// change that. A single 32 MB L2 map would cost 32 MB of RAM in
@@ -1032,10 +1085,10 @@ index 8c5ec383f7..70cc3d39d2 100644
  	// covered by the second level arena index.
 diff --git a/src/runtime/mem_qnx.go b/src/runtime/mem_qnx.go
 new file mode 100644
-index 0000000000..58f9cc1f94
+index 0000000000..ea1e0505e5
 --- /dev/null
 +++ b/src/runtime/mem_qnx.go
-@@ -0,0 +1,100 @@
+@@ -0,0 +1,98 @@
 +// Copyright 2026 The Go Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style
 +// license that can be found in the LICENSE file.
@@ -1123,8 +1176,6 @@ index 0000000000..58f9cc1f94
 +	}
 +	return p
 +}
-+
-+const _ENOMEM = 12
 +
 +// sysMapOS has nothing to do. The range stays reserved with PROT_NONE and
 +// is not charged until sysUsedOS commits the part that is actually
@@ -1252,10 +1303,10 @@ index 0000000000..09086da065
 +}
 diff --git a/src/runtime/os_qnx.go b/src/runtime/os_qnx.go
 new file mode 100644
-index 0000000000..549c2b6e77
+index 0000000000..94f99eb8be
 --- /dev/null
 +++ b/src/runtime/os_qnx.go
-@@ -0,0 +1,461 @@
+@@ -0,0 +1,536 @@
 +// Copyright 2026 The Go Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style
 +// license that can be found in the LICENSE file.
@@ -1277,9 +1328,8 @@ index 0000000000..549c2b6e77
 +
 +type mOS struct {
 +	// sem is the M's semaphore for lock_sema.go (semasleep and
-+	// semawakeup). QNX has no futex-like "sleep on address" call in libc,
-+	// so each M owns a POSIX unnamed semaphore, initialized lazily by
-+	// semacreate.
++	// semawakeup). Each M owns a POSIX unnamed semaphore, initialized
++	// lazily by semacreate.
 +	sem     semt
 +	seminit bool
 +
@@ -1315,13 +1365,51 @@ index 0000000000..549c2b6e77
 +
 +var sigset_all = ^sigset(0)
 +
++// runmaskWords is the number of 32-bit words of a runmask that
++// getCPUCount reads, enough for 1024 CPUs.
++const runmaskWords = 32
++
++// getCPUCount returns the number of CPUs that the calling thread may run
++// on. That is the number of bits set in its runmask, which "on -C" and
++// ThreadCtl set and a new thread takes from the inherit mask of the
++// thread that creates it. sysconf(_SC_NPROCESSORS_ONLN) does not depend
++// on the runmask (qnx/tests/facts/threadsig.c), so it is only the upper
++// bound, and the result if the runmask cannot be read.
++//
++// ThreadCtl(_NTO_TCTL_RUNMASK_GET_AND_SET_INHERIT) with a runmask and an
++// inherit mask of zero only reads the two masks
++// (qnx/tests/facts/cpucount-go). Each mask has RMSK_SIZE(num_cpu) words,
++// one bit per CPU.
++//
 +//go:nosplit
 +func getCPUCount() int32 {
 +	n := sysconf(_SC_NPROCESSORS_ONLN)
 +	if n < 1 {
 +		return 1
 +	}
-+	return int32(n)
++	conf := sysconf(_SC_NPROCESSORS_CONF)
++	words := (conf + 31) / 32
++	if words < 1 || words > runmaskWords {
++		return int32(n)
++	}
++	var m struct {
++		size  int32
++		masks [2 * runmaskWords]uint32 // the runmask, then the inherit mask
++	}
++	m.size = int32(words)
++	if threadCtl_r(_NTO_TCTL_RUNMASK_GET_AND_SET_INHERIT, unsafe.Pointer(&m)) != 0 {
++		return int32(n)
++	}
++	c := int64(0)
++	for _, w := range m.masks[:words] {
++		for ; w != 0; w &= w - 1 {
++			c++
++		}
++	}
++	if c < 1 || c > n {
++		return int32(n)
++	}
++	return int32(c)
 +}
 +
 +func getPageSize() uintptr {
@@ -1336,7 +1424,26 @@ index 0000000000..549c2b6e77
 +	numCPUStartup = getCPUCount()
 +	physPageSize = getPageSize()
 +	archCPUFeatures()
++
++	// Record the scheduling policy and priority of the main thread for
++	// newosproc.
++	startSchedOK = pthread_getschedparam(pthread_self(), &startSchedPolicy, &startSchedParam) == 0
 +}
++
++// The scheduling policy and parameters of the main thread at the start,
++// if startSchedOK. newosproc creates every M with them.
++//
++// A thread created with default attributes takes the policy and priority
++// of the thread that creates it, and the runtime creates Ms on any of its
++// threads. On QNX a thread that receives a message on a channel without
++// _NTO_CHF_FIXED_PRIORITY runs at the sender's priority until its next
++// receive. An M created by that thread would keep the sender's priority
++// for good (qnx/tests/threadprio).
++var (
++	startSchedOK     bool
++	startSchedPolicy int32
++	startSchedParam  schedparam
++)
 +
 +// sysargs records the auxiliary vector, as the other ELF ports do. The
 +// vector follows the NULL that ends envp on the initial stack, where rt0
@@ -1482,15 +1589,34 @@ index 0000000000..549c2b6e77
 +		exit(1)
 +	}
 +
++	// Give the thread the policy and priority that the main thread had at
++	// the start, not those of this thread (see startSchedOK). If they
++	// cannot be set, the thread takes those of this thread.
++	explicit := startSchedOK
++	if explicit && (pthread_attr_setinheritsched(&attr, _PTHREAD_EXPLICIT_SCHED) != 0 ||
++		pthread_attr_setschedpolicy(&attr, int(startSchedPolicy)) != 0 ||
++		pthread_attr_setschedparam(&attr, &startSchedParam) != 0) {
++		pthread_attr_setinheritsched(&attr, _PTHREAD_INHERIT_SCHED)
++		explicit = false
++	}
++
 +	// Finally, create the thread. It starts at mstart_stub, which does some low-level
 +	// setup and then calls mstart. All signals are blocked while the thread
 +	// is created, so that it starts with them blocked. minit unblocks
 +	// them.
 +	var oset sigset
 +	sigprocmask(_SIG_SETMASK, &sigset_all, &oset)
-+	err := retryOnEAGAIN(func() int32 {
++	create := func() int32 {
 +		return pthread_create(&attr, abi.FuncPCABI0(mstart_stub), unsafe.Pointer(mp))
-+	})
++	}
++	err := retryOnEAGAIN(create)
++	// If pthread_create fails with the policy and priority of the start
++	// for a reason other than EAGAIN, create the thread with those of
++	// this thread instead. Signals stay blocked for both attempts.
++	if err != 0 && err != _EAGAIN && explicit {
++		pthread_attr_setinheritsched(&attr, _PTHREAD_INHERIT_SCHED)
++		err = retryOnEAGAIN(create)
++	}
 +	sigprocmask(_SIG_SETMASK, &oset, nil)
 +	if err != 0 {
 +		writeErrStr(failthreadcreate)
@@ -1842,10 +1968,10 @@ index b8d4d15041..fb3e814ce8 100644
  		// On the one hand we don't want to retake Ps if there is no other work to do,
 diff --git a/src/runtime/rt0_qnx_amd64.s b/src/runtime/rt0_qnx_amd64.s
 new file mode 100644
-index 0000000000..f22eb94fb2
+index 0000000000..bd5c85aacc
 --- /dev/null
 +++ b/src/runtime/rt0_qnx_amd64.s
-@@ -0,0 +1,45 @@
+@@ -0,0 +1,44 @@
 +// Copyright 2026 The Go Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style
 +// license that can be found in the LICENSE file.
@@ -1868,8 +1994,7 @@ index 0000000000..f22eb94fb2
 +//	_init_libc(argc, argv, envp, auxv, exit_func)
 +//
 +// before anything else. Go programs do not link crt1.o, so do the same
-+// here. With the C library of SDP 8.0 this second call only clears errno.
-+// Then continue with the generic amd64 start-up, which expects the
++// here. Then continue with the generic amd64 start-up, which expects the
 +// original layout of argc and argv at 0(SP).
 +TEXT _rt0_amd64_qnx(SB),NOSPLIT|NOFRAME,$0
 +	MOVQ	DX, R8			// arg 5 - exit_func from the loader
@@ -1937,7 +2062,7 @@ index 0000000000..9c6ed91f10
 +	JMP	_rt0_arm64(SB)
 diff --git a/src/runtime/security_qnx.go b/src/runtime/security_qnx.go
 new file mode 100644
-index 0000000000..ab2db43548
+index 0000000000..d321e59164
 --- /dev/null
 +++ b/src/runtime/security_qnx.go
 @@ -0,0 +1,42 @@
@@ -1952,9 +2077,9 @@ index 0000000000..ab2db43548
 +	"unsafe"
 +)
 +
-+// QNX 8.0 libc has no issetugid(3). The systems that have it use
-+// security_issetugid.go. A process is treated as running in secure mode
-+// when its real and effective user or group IDs differ. That is the case
++// The systems with issetugid(3) use security_issetugid.go. On qnx a
++// process is treated as running in secure mode when its real and
++// effective user or group IDs differ. That is the case
 +// when it was started from a set-user-ID or set-group-ID executable.
 +
 +// secureMode is only ever mutated in schedinit, so we don't need to worry about
@@ -2011,7 +2136,7 @@ index af7d29f9de..54d9806b6d 100644
  
 diff --git a/src/runtime/signal_qnx.go b/src/runtime/signal_qnx.go
 new file mode 100644
-index 0000000000..1da445d354
+index 0000000000..f2beaac943
 --- /dev/null
 +++ b/src/runtime/signal_qnx.go
 @@ -0,0 +1,73 @@
@@ -2026,8 +2151,8 @@ index 0000000000..1da445d354
 +// QNX numbers signals differently from both Linux and the BSDs. For
 +// example, SIGUSR1 is 16, SIGCHLD 18, SIGURG 21 and SIGSTOP 23. Numbers
 +// 33-40 are not defined by QNX. They get flags 0, and the runtime then
-+// never installs or queries a handler for them. sigaction on an undefined
-+// signal fails. Numbers 57-64 are reserved for the kernel and are not in
++// never installs or queries a handler for them. Numbers 57-64 are
++// reserved for the kernel, and the runtime leaves them out of
 +// the table.
 +var sigtable = [...]sigTabT{
 +	/*  0 */ {0, "SIGNONE: no trap"},
@@ -2284,10 +2409,10 @@ index 214e879319..8410e549f7 100644
  
 diff --git a/src/runtime/sys_qnx.go b/src/runtime/sys_qnx.go
 new file mode 100644
-index 0000000000..ad39031469
+index 0000000000..3217ed19ec
 --- /dev/null
 +++ b/src/runtime/sys_qnx.go
-@@ -0,0 +1,668 @@
+@@ -0,0 +1,725 @@
 +// Copyright 2026 The Go Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style
 +// license that can be found in the LICENSE file.
@@ -2375,6 +2500,47 @@ index 0000000000..ad39031469
 +}
 +func pthread_attr_setdetachstate_trampoline()
 +
++//go:nosplit
++//go:cgo_unsafe_args
++func pthread_attr_setinheritsched(attr *pthreadattr, inherit int) int32 {
++	ret := libcCall(unsafe.Pointer(abi.FuncPCABI0(pthread_attr_setinheritsched_trampoline)), unsafe.Pointer(&attr))
++	KeepAlive(attr)
++	return ret
++}
++func pthread_attr_setinheritsched_trampoline()
++
++//go:nosplit
++//go:cgo_unsafe_args
++func pthread_attr_setschedpolicy(attr *pthreadattr, policy int) int32 {
++	ret := libcCall(unsafe.Pointer(abi.FuncPCABI0(pthread_attr_setschedpolicy_trampoline)), unsafe.Pointer(&attr))
++	KeepAlive(attr)
++	return ret
++}
++func pthread_attr_setschedpolicy_trampoline()
++
++//go:nosplit
++//go:cgo_unsafe_args
++func pthread_attr_setschedparam(attr *pthreadattr, param *schedparam) int32 {
++	ret := libcCall(unsafe.Pointer(abi.FuncPCABI0(pthread_attr_setschedparam_trampoline)), unsafe.Pointer(&attr))
++	KeepAlive(attr)
++	KeepAlive(param)
++	return ret
++}
++func pthread_attr_setschedparam_trampoline()
++
++// pthread_getschedparam returns 0 or a positive error number, like the
++// other pthread functions.
++//
++//go:nosplit
++//go:cgo_unsafe_args
++func pthread_getschedparam(t pthread, policy *int32, param *schedparam) int32 {
++	ret := libcCall(unsafe.Pointer(abi.FuncPCABI0(pthread_getschedparam_trampoline)), unsafe.Pointer(&t))
++	KeepAlive(policy)
++	KeepAlive(param)
++	return ret
++}
++func pthread_getschedparam_trampoline()
++
 +// pthread_create starts a detached thread at start(arg). It returns 0 or
 +// a positive error number, because pthread functions do not use errno.
 +//
@@ -2388,10 +2554,8 @@ index 0000000000..ad39031469
 +}
 +func pthread_create_trampoline()
 +
-+// pthread_self returns the calling thread's ID. On QNX a pthread_t is the
-+// kernel thread ID within the process, the same value that gettid()
-+// returns. So it can be used both as m.procid and as the pthread_kill
-+// target.
++// pthread_self returns the calling thread's ID. The runtime uses it both
++// as m.procid and as the pthread_kill target.
 +//
 +//go:nosplit
 +//go:cgo_unsafe_args
@@ -2504,6 +2668,18 @@ index 0000000000..ad39031469
 +}
 +func sysconf_trampoline()
 +
++// threadCtl_r is ThreadCtl_r(cmd, data) (<sys/neutrino.h>). It returns 0
++// or an error number, which is positive, and leaves errno alone.
++//
++//go:nosplit
++//go:cgo_unsafe_args
++func threadCtl_r(cmd int32, data unsafe.Pointer) int32 {
++	ret := libcCall(unsafe.Pointer(abi.FuncPCABI0(threadCtl_r_trampoline)), unsafe.Pointer(&cmd))
++	KeepAlive(data)
++	return ret
++}
++func threadCtl_r_trampoline()
++
 +// dlsym returns the address of the symbol name (NUL-terminated), looked
 +// up from handle, or nil if there is none.
 +//
@@ -2606,8 +2782,9 @@ index 0000000000..ad39031469
 +// fcntl restarts the call while it fails with EINTR, as package syscall's
 +// wrappers do. F_GETFL, F_SETFL and the locks are messages to the server
 +// of fd. A signal can interrupt them, because QNX has no SA_RESTART.
-+// internal/syscall/unix.Fcntl calls this function, and os.NewFile uses it
-+// to tell whether a descriptor is non-blocking.
++// The call keeps the P of the caller. The runtime uses it for the
++// descriptor flags of its own descriptors. internal/syscall/unix.Fcntl
++// does not call this function on QNX.
 +//
 +//go:nosplit
 +//go:cgo_unsafe_args
@@ -2907,7 +3084,7 @@ index 0000000000..ad39031469
 +// in a system library, with the libc_ prefix missing.
 +//
 +// On QNX 8.0 all of them live in libc.so.6, including the pthread and
-+// semaphore functions. nm -D on the SDP's x86_64 libc.so.6 lists them.
++// semaphore functions.
 +
 +//go:cgo_import_dynamic libc__init_libc _init_libc "libc.so.6"
 +
@@ -2916,6 +3093,10 @@ index 0000000000..ad39031469
 +//go:cgo_import_dynamic libc_pthread_attr_getstacksize pthread_attr_getstacksize "libc.so.6"
 +//go:cgo_import_dynamic libc_pthread_attr_setstacksize pthread_attr_setstacksize "libc.so.6"
 +//go:cgo_import_dynamic libc_pthread_attr_setdetachstate pthread_attr_setdetachstate "libc.so.6"
++//go:cgo_import_dynamic libc_pthread_attr_setinheritsched pthread_attr_setinheritsched "libc.so.6"
++//go:cgo_import_dynamic libc_pthread_attr_setschedpolicy pthread_attr_setschedpolicy "libc.so.6"
++//go:cgo_import_dynamic libc_pthread_attr_setschedparam pthread_attr_setschedparam "libc.so.6"
++//go:cgo_import_dynamic libc_pthread_getschedparam pthread_getschedparam "libc.so.6"
 +//go:cgo_import_dynamic libc_pthread_create pthread_create "libc.so.6"
 +//go:cgo_import_dynamic libc_pthread_self pthread_self "libc.so.6"
 +//go:cgo_import_dynamic libc_pthread_kill pthread_kill "libc.so.6"
@@ -2933,6 +3114,7 @@ index 0000000000..ad39031469
 +//go:cgo_import_dynamic libc_kill kill "libc.so.6"
 +//go:cgo_import_dynamic libc_sched_yield sched_yield "libc.so.6"
 +//go:cgo_import_dynamic libc_sysconf sysconf "libc.so.6"
++//go:cgo_import_dynamic libc_ThreadCtl_r ThreadCtl_r "libc.so.6"
 +//go:cgo_import_dynamic libc_dlsym dlsym "libc.so.6"
 +
 +//go:cgo_import_dynamic libc_mmap mmap "libc.so.6"
@@ -2958,10 +3140,10 @@ index 0000000000..ad39031469
 +//go:cgo_import_dynamic _ _ "libc.so.6"
 diff --git a/src/runtime/sys_qnx_amd64.s b/src/runtime/sys_qnx_amd64.s
 new file mode 100644
-index 0000000000..76ab1fe7cf
+index 0000000000..31db046076
 --- /dev/null
 +++ b/src/runtime/sys_qnx_amd64.s
-@@ -0,0 +1,718 @@
+@@ -0,0 +1,749 @@
 +// Copyright 2026 The Go Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style
 +// license that can be found in the LICENSE file.
@@ -3001,7 +3183,6 @@ index 0000000000..76ab1fe7cf
 +	PUSH_REGS_HOST_TO_ABI0()
 +
 +	// Load g and save to TLS entry.
-+	// See cmd/link/internal/ld/sym.go:computeTLSOffset.
 +	MOVQ	m_g0(DI), DX // g
 +	MOVQ	DX, -8(FS)
 +
@@ -3081,6 +3262,31 @@ index 0000000000..76ab1fe7cf
 +	MOVQ	8(DI), SI		// arg 2 - detachstate
 +	MOVQ	0(DI), DI		// arg 1 - attr
 +	CALL	libc_pthread_attr_setdetachstate(SB)
++	RET
++
++TEXT runtime·pthread_attr_setinheritsched_trampoline(SB),NOSPLIT,$0
++	MOVQ	8(DI), SI		// arg 2 - inheritsched
++	MOVQ	0(DI), DI		// arg 1 - attr
++	CALL	libc_pthread_attr_setinheritsched(SB)
++	RET
++
++TEXT runtime·pthread_attr_setschedpolicy_trampoline(SB),NOSPLIT,$0
++	MOVQ	8(DI), SI		// arg 2 - policy
++	MOVQ	0(DI), DI		// arg 1 - attr
++	CALL	libc_pthread_attr_setschedpolicy(SB)
++	RET
++
++TEXT runtime·pthread_attr_setschedparam_trampoline(SB),NOSPLIT,$0
++	MOVQ	8(DI), SI		// arg 2 - param
++	MOVQ	0(DI), DI		// arg 1 - attr
++	CALL	libc_pthread_attr_setschedparam(SB)
++	RET
++
++TEXT runtime·pthread_getschedparam_trampoline(SB),NOSPLIT,$0
++	MOVQ	8(DI), SI		// arg 2 - policy
++	MOVQ	16(DI), DX		// arg 3 - param
++	MOVL	0(DI), DI		// arg 1 - thread
++	CALL	libc_pthread_getschedparam(SB)
 +	RET
 +
 +TEXT runtime·pthread_create_trampoline(SB),NOSPLIT,$16
@@ -3207,6 +3413,13 @@ index 0000000000..76ab1fe7cf
 +	MOVL	0(BX), DI		// arg 1 name
 +	CALL	libc_sysconf(SB)
 +	MOVQ	AX, 8(BX)		// return value (long)
++	RET
++
++// ThreadCtl_r returns a negative errno on failure, not -1 with errno.
++TEXT runtime·threadCtl_r_trampoline(SB),NOSPLIT,$0
++	MOVQ	8(DI), SI		// arg 2 - data
++	MOVL	0(DI), DI		// arg 1 - cmd
++	CALL	libc_ThreadCtl_r(SB)
 +	RET
 +
 +TEXT runtime·dlsym_trampoline(SB),NOSPLIT,$0
@@ -3682,10 +3895,10 @@ index 0000000000..76ab1fe7cf
 +	RET
 diff --git a/src/runtime/sys_qnx_arm64.s b/src/runtime/sys_qnx_arm64.s
 new file mode 100644
-index 0000000000..59860491a1
+index 0000000000..6af75b8cd5
 --- /dev/null
 +++ b/src/runtime/sys_qnx_arm64.s
-@@ -0,0 +1,688 @@
+@@ -0,0 +1,720 @@
 +// Copyright 2026 The Go Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style
 +// license that can be found in the LICENSE file.
@@ -3798,6 +4011,31 @@ index 0000000000..59860491a1
 +	MOVD	8(R0), R1		// arg 2 - detachstate
 +	MOVD	0(R0), R0		// arg 1 - attr
 +	CALL	libc_pthread_attr_setdetachstate(SB)
++	RET
++
++TEXT runtime·pthread_attr_setinheritsched_trampoline(SB),NOSPLIT,$0
++	MOVD	8(R0), R1		// arg 2 - inheritsched
++	MOVD	0(R0), R0		// arg 1 - attr
++	CALL	libc_pthread_attr_setinheritsched(SB)
++	RET
++
++TEXT runtime·pthread_attr_setschedpolicy_trampoline(SB),NOSPLIT,$0
++	MOVD	8(R0), R1		// arg 2 - policy
++	MOVD	0(R0), R0		// arg 1 - attr
++	CALL	libc_pthread_attr_setschedpolicy(SB)
++	RET
++
++TEXT runtime·pthread_attr_setschedparam_trampoline(SB),NOSPLIT,$0
++	MOVD	8(R0), R1		// arg 2 - param
++	MOVD	0(R0), R0		// arg 1 - attr
++	CALL	libc_pthread_attr_setschedparam(SB)
++	RET
++
++TEXT runtime·pthread_getschedparam_trampoline(SB),NOSPLIT,$0
++	MOVD	8(R0), R1		// arg 2 - policy
++	MOVD	16(R0), R2		// arg 3 - param
++	MOVW	0(R0), R0		// arg 1 - thread
++	CALL	libc_pthread_getschedparam(SB)
 +	RET
 +
 +TEXT runtime·pthread_create_trampoline(SB),NOSPLIT,$0
@@ -3926,6 +4164,13 @@ index 0000000000..59860491a1
 +	MOVW	0(R19), R0		// arg 1 - name
 +	CALL	libc_sysconf(SB)
 +	MOVD	R0, 8(R19)		// return value (long)
++	RET
++
++// ThreadCtl_r returns a negative errno on failure, not -1 with errno.
++TEXT runtime·threadCtl_r_trampoline(SB),NOSPLIT,$0
++	MOVD	8(R0), R1		// arg 2 - data
++	MOVW	0(R0), R0		// arg 1 - cmd
++	CALL	libc_ThreadCtl_r(SB)
 +	RET
 +
 +TEXT runtime·dlsym_trampoline(SB),NOSPLIT,$0

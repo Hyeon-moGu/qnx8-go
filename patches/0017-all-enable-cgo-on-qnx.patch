@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Mon, 7 Dec 2026 00:00:00 +0000
-Subject: [PATCH 17/22] all: enable cgo on qnx
+Subject: [PATCH 17/25] all: enable cgo on qnx
 
 Enable cgo for qnx/amd64 and qnx/arm64, with -buildmode=exe. A program
 that uses cgo is built on a machine with the QNX SDP, for example
@@ -15,10 +15,10 @@ ask for cgo is pure Go, as before, and needs no SDP.
 Linking
 
 cgo programs are always linked externally (MustLinkExternal). On QNX the
-start file crt1.o runs the C constructors of the executable and
-registers its exit functions, so a program with C code is linked by the
-C toolchain. The pure Go entry _rt0_*_qnx is then not used, and cmd/dist
-does not register cgo tests with internal linking.
+start file crt1.o runs the C constructors of the executable
+(qnx/tests/facts/cgo-start of qnx8-go), so a program with C code is
+linked by the C toolchain. The pure Go entry _rt0_*_qnx is then not
+used, and cmd/dist does not register cgo tests with internal linking.
 
 The host link gets -z noexecstack. The x86_64 start files of the SDP
 have no .note.GNU-stack section, so ld would otherwise warn on every
@@ -39,6 +39,13 @@ that the C library allocates and for caller-supplied stacks
 (qnx/tests/facts/cgo-stack.c of qnx8-go). Threads that the runtime
 creates for a cgo program have the default stack of the C library, 256
 KB on QNX 8.0.
+
+_cgo_sys_thread_start creates every M with the scheduling policy and
+priority that the main thread had at the start, as newosproc does
+without cgo. A constructor reads them before main. If pthread_create
+refuses them with an error other than EAGAIN, the M takes those of the
+thread that creates it (qnx/tests/threadprio of qnx8-go, built with
+external linking).
 
 A CPU-time timer on QNX counts the CPU time of the thread that created
 it, and a thread can hold only one. The profiling timer of an extra M is
@@ -81,9 +88,9 @@ Tests
 
 cmd/cgo/internal/test builds the C thread tests on qnx.
 runtime/testdata/testprogcgo builds for qnx. <signal.h> has no
-SA_RESTART, so eintr.go defines it as 0 where the header does not. The C
-library has no getcontext, makecontext or swapcontext, so stackswitch.go
-and stackswitch.c are left out of the qnx build, as for openbsd.
+SA_RESTART, so eintr.go defines it as 0 where the header does not.
+stackswitch.go and stackswitch.c, which use getcontext, makecontext and
+swapcontext, are left out of the qnx build, as for openbsd.
 
 diff --git a/src/cmd/cgo/internal/test/cthread_unix.c b/src/cmd/cgo/internal/test/cthread_unix.c
 index 1901c6437f..c5911a03c6 100644
@@ -99,7 +106,7 @@ index 1901c6437f..c5911a03c6 100644
  #include <pthread.h>
  #include "_cgo_export.h"
 diff --git a/src/cmd/dist/build.go b/src/cmd/dist/build.go
-index 9d0732985d..1f016f8b39 100644
+index 9d0732985d..a01dda8823 100644
 --- a/src/cmd/dist/build.go
 +++ b/src/cmd/dist/build.go
 @@ -655,6 +655,12 @@ func mustLinkExternal(goos, goarch string, cgoEnabled bool) bool {
@@ -108,8 +115,8 @@ index 9d0732985d..1f016f8b39 100644
  			return true
 +		case "qnx":
 +			// On QNX the C start-up file crt1.o runs the C
-+			// constructors of the executable and registers its exit
-+			// functions. The dynamic loader does not, so a program
++			// constructors of the executable. The dynamic loader does
++			// not (qnx/tests/facts/cgo-start in qnx8-go), so a program
 +			// with C code must be linked by the C toolchain.
 +			return true
  		}
@@ -160,7 +167,7 @@ index cb88f49686..5cf70e0c6d 100644
  		isMSVC = ctxt.isMSVC()
  		isLLD = ctxt.isLLD()
 diff --git a/src/internal/platform/supported.go b/src/internal/platform/supported.go
-index 321733a403..936f0a6278 100644
+index 321733a403..6182e9a69f 100644
 --- a/src/internal/platform/supported.go
 +++ b/src/internal/platform/supported.go
 @@ -121,6 +121,12 @@ func MustLinkExternal(goos, goarch string, withCgo bool) bool {
@@ -169,8 +176,8 @@ index 321733a403..936f0a6278 100644
  			return true
 +		case "qnx":
 +			// On QNX the C start-up file crt1.o runs the C
-+			// constructors of the executable and registers its exit
-+			// functions. The dynamic loader does not, so a program
++			// constructors of the executable. The dynamic loader does
++			// not (qnx/tests/facts/cgo-start in qnx8-go), so a program
 +			// with C code must be linked by the C toolchain.
 +			return true
  		}
@@ -436,21 +443,47 @@ index 8024fa8dc2..44bf1487c5 100644
  
  void
 diff --git a/src/runtime/cgo/pthread_unix.c b/src/runtime/cgo/pthread_unix.c
-index d38045fdaa..7368c3e513 100644
+index d38045fdaa..0244a482fe 100644
 --- a/src/runtime/cgo/pthread_unix.c
 +++ b/src/runtime/cgo/pthread_unix.c
-@@ -15,6 +15,10 @@
+@@ -15,6 +15,26 @@
  #include "libcgo.h"
  #include "libcgo_unix.h"
  
 +#if defined(__QNX__)
 +#include <sys/storage.h> // __tls
++
++// A thread created with default attributes takes the scheduling policy
++// and priority of the thread that creates it. On QNX that thread may run
++// at a priority it received with a message, until its next receive
++// (qnx/tests/threadprio). So _cgo_sys_thread_start gives every M the
++// policy and priority of the main thread at the start, as newosproc does.
++// They are read before main, on the main thread.
++static int start_sched_ok;
++static int start_sched_policy;
++static struct sched_param start_sched_param;
++
++__attribute__((constructor)) static void
++record_start_sched(void)
++{
++	start_sched_ok = pthread_getschedparam(pthread_self(), &start_sched_policy, &start_sched_param) == 0;
++}
 +#endif
 +
  void
  _cgo_sys_thread_start(ThreadStart *ts)
  {
-@@ -48,6 +52,13 @@ _cgo_sys_thread_start(ThreadStart *ts)
+@@ -23,6 +43,9 @@ _cgo_sys_thread_start(ThreadStart *ts)
+ 	pthread_t p;
+ 	size_t size;
+ 	int err;
++#if defined(__QNX__)
++	int explicit_sched;
++#endif
+ 
+ 	sigfillset(&ign);
+ 	pthread_sigmask(SIG_SETMASK, &ign, &oset);
+@@ -48,9 +71,36 @@ _cgo_sys_thread_start(ThreadStart *ts)
  	}
  #endif
  
@@ -459,12 +492,35 @@ index d38045fdaa..7368c3e513 100644
 +	// stack it allocates (qnx/tests/facts/cgo-stack.c). Leave a page out
 +	// of the size, as newosproc does.
 +	size -= 4096;
++
++	// If the policy and priority of the start cannot be set, the thread
++	// takes those of this thread.
++	explicit_sched = start_sched_ok;
++	if (explicit_sched &&
++	    (pthread_attr_setinheritsched(&attr, PTHREAD_EXPLICIT_SCHED) != 0 ||
++	     pthread_attr_setschedpolicy(&attr, start_sched_policy) != 0 ||
++	     pthread_attr_setschedparam(&attr, &start_sched_param) != 0)) {
++		pthread_attr_setinheritsched(&attr, PTHREAD_INHERIT_SCHED);
++		explicit_sched = 0;
++	}
 +#endif
 +
  	// Leave stacklo=0 and set stackhi=size; mstart will do the rest.
  	ts->g->stackhi = size;
  	err = _cgo_try_pthread_create(&p, &attr, threadentry, ts);
-@@ -98,6 +109,21 @@ x_cgo_getstackbound(uintptr bounds[2])
++#if defined(__QNX__)
++	// If pthread_create fails with the policy and priority of the start
++	// for a reason other than EAGAIN, create the thread with those of
++	// this thread instead. Signals stay blocked for both attempts.
++	if (err != 0 && err != EAGAIN && explicit_sched) {
++		pthread_attr_setinheritsched(&attr, PTHREAD_INHERIT_SCHED);
++		err = _cgo_try_pthread_create(&p, &attr, threadentry, ts);
++	}
++#endif
+ 
+ 	pthread_sigmask(SIG_SETMASK, &oset, nil);
+ 
+@@ -98,6 +148,21 @@ x_cgo_getstackbound(uintptr bounds[2])
  #elif defined(__illumos__)
  	pthread_attr_get_np(pthread_self(), &attr);
  	pthread_attr_getstack(&attr, &addr, &size); // low address
@@ -500,10 +556,10 @@ index d4b7421ac0..fa611402c9 100644
  	}
  	if asan.Enabled {
 diff --git a/src/runtime/os_qnx.go b/src/runtime/os_qnx.go
-index aa7b9d2b8c..ea5d692ee9 100644
+index 754bc8484c..4b1330e1a2 100644
 --- a/src/runtime/os_qnx.go
 +++ b/src/runtime/os_qnx.go
-@@ -329,6 +329,9 @@ func minit() {
+@@ -404,6 +404,9 @@ func minit() {
  //go:nosplit
  func unminit() {
  	unminitSignals()
@@ -513,7 +569,7 @@ index aa7b9d2b8c..ea5d692ee9 100644
  	getg().m.procid = 0
  }
  
-@@ -451,7 +454,12 @@ func (c *sigctxt) fixsigcode(sig uint32) {
+@@ -526,7 +529,12 @@ func (c *sigctxt) fixsigcode(sig uint32) {
  // That is typically an idle M sleeping in sem_wait, so the samples would
  // show idle stacks. Like Linux, each M therefore has a separate timer on
  // a CPU-time clock (CLOCK_THREAD_CPUTIME_ID) with SIGEV_SIGNAL_THREAD.
@@ -527,7 +583,7 @@ index aa7b9d2b8c..ea5d692ee9 100644
  
  // setProcessCPUProfiler only installs or removes the Go SIGPROF handler.
  // The generic code's setitimer(ITIMER_PROF) fails harmlessly on QNX.
-@@ -462,6 +470,7 @@ func setProcessCPUProfiler(hz int32) {
+@@ -537,6 +545,7 @@ func setProcessCPUProfiler(hz int32) {
  // setThreadCPUProfiler starts or stops SIGPROF delivery to the calling
  // thread at hz per second of its CPU time. The scheduler calls it on each
  // M when the M starts running goroutines with a new profiling rate.
@@ -535,7 +591,7 @@ index aa7b9d2b8c..ea5d692ee9 100644
  func setThreadCPUProfiler(hz int32) {
  	setThreadCPUProfilerHz(hz)
  	mp := getg().m
-@@ -473,7 +482,13 @@ func setThreadCPUProfiler(hz int32) {
+@@ -548,7 +557,13 @@ func setThreadCPUProfiler(hz int32) {
  		sev.sigev_notify = _SIGEV_SIGNAL_THREAD
  		sev.sigev_signo = _SIGPROF
  		if ret := timer_create(_CLOCK_THREAD_CPUTIME_ID, &sev, &mp.profTimer); ret != 0 {
@@ -550,7 +606,7 @@ index aa7b9d2b8c..ea5d692ee9 100644
  			return
  		}
  		mp.profTimerSet = true
-@@ -486,6 +501,23 @@ func setThreadCPUProfiler(hz int32) {
+@@ -561,6 +576,23 @@ func setThreadCPUProfiler(hz int32) {
  	timer_settime(mp.profTimer, 0, &its, nil)
  }
  

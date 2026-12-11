@@ -6,14 +6,25 @@
 #
 # The directory keeps these files:
 #   SUMMARY.txt   one line per package, under a header that says when the
-#                 run was made, from which checkout and on which target
+#                 run was made, from which checkout, on which target, as
+#                 which user and how the test binaries were built. The
+#                 header carries each distinct line of these kinds from
+#                 the headers of the logs: "# upstream:", "# target:",
+#                 "# test binary args:", "# test user:", "# test binary
+#                 build:", "# go command on the target:", "# extra
+#                 environment:", "# target memory:" and "# target started
+#                 with:". It is written only when the first line of
+#                 SUMMARY.txt does not start with "#".
 #   SKIPS.txt     every skipped top-level test with the reason it printed
-#   NAME.txt      the full log of each package that did not pass
+#   NAME.txt      the full log of each package that did not pass. NAME is
+#                 the import path with / as _, followed by the tags and
+#                 the build mode of the run when qnx-test.sh had them
+#                 (os-pie.txt).
 #
 # Full logs of passing packages are removed because they are large, and the
-# gates (scripts/gate-core.sh, gate-std.sh, gate-cgo.sh) recreate them.
-# Other files in the directory are left alone. Running the script again on
-# a directory that is already reduced changes nothing.
+# gates (scripts/gate-core.sh, gate-std.sh, gate-cgo.sh, gate-cmd.sh)
+# recreate them. Other files in the directory are left alone. Running the
+# script again on a directory that is already reduced changes nothing.
 set -euo pipefail
 dir=${1:?usage: $0 DIR}
 summary=$dir/SUMMARY.txt
@@ -23,10 +34,25 @@ summary=$dir/SUMMARY.txt
 mapfile -t ran < <(awk '$1 == "ok" || $1 == "FAIL" || $1 == "no-tests" { print $1, $2 }' "$summary")
 [ ${#ran[@]} -gt 0 ] || { echo "$summary has no result lines" >&2; exit 2; }
 
+# logof prints the name of the log of package $1. qnx-test.sh adds the
+# tags and the build mode of a run to the name (os-pie.txt), so when
+# PKG.txt is missing the one file PKG-*.txt is taken.
+logof() {
+	local base=$dir/${1//\//_} alt
+	if [ ! -f "$base.txt" ]; then
+		alt=("$base"-*.txt)
+		if [ ${#alt[@]} -eq 1 ] && [ -f "${alt[0]}" ]; then
+			echo "${alt[0]}"
+			return
+		fi
+	fi
+	echo "$base.txt"
+}
+
 logs=()
 for r in "${ran[@]}"; do
 	pkg=${r#* }
-	log=$dir/${pkg//\//_}.txt
+	log=$(logof "$pkg")
 	if [ ! -f "$log" ]; then
 		[ "${r%% *}" = FAIL ] && { echo "missing log of failing package $pkg" >&2; exit 1; }
 		echo "$dir is already reduced (no log for $pkg), nothing done"
@@ -47,6 +73,8 @@ if ! head -1 "$summary" | grep -q '^#'; then
 		# line.
 		awk 'FNR == 1 { head = 1 } /^$/ { head = 0 } head && /^# target: /' "${logs[@]}" | sort -u
 		grep -h -m1 '^# test binary args: ' "${logs[@]}" | sort -u
+		grep -h -m1 '^# test user: ' "${logs[@]}" | sort -u || true
+		grep -h -m1 '^# test binary build: ' "${logs[@]}" | sort -u || true
 		grep -h -m1 '^# go command on the target: ' "${logs[@]}" | sort -u
 		grep -h -m1 '^# extra environment: ' "${logs[@]}" | sort -u || true
 		grep -h -m1 '^# target memory: ' "${logs[@]}" | sort -u
@@ -69,7 +97,7 @@ fi
 			/^=== (RUN|NAME|CONT) / { why = "" }
 			/^    [^ ].*\.go:[0-9]+: / { why = $0; sub(/^    [^ ]*\.go:[0-9]+: /, "", why) }
 			/^--- SKIP: / { printf("%s\t%s\t%s\n", pkg, $3, why == "" ? "(no message)" : why); why = "" }
-		' "$dir/${pkg//\//_}.txt"
+		' "$(logof "$pkg")"
 	done
 } > "$dir/SKIPS.txt"
 
@@ -77,7 +105,7 @@ removed=0
 for r in "${ran[@]}"; do
 	[ "${r%% *}" = FAIL ] && continue
 	pkg=${r#* }
-	rm -f "$dir/${pkg//\//_}.txt"
+	rm -f "$(logof "$pkg")"
 	removed=$((removed + 1))
 done
 echo "$dir: $(($(wc -l < "$dir/SKIPS.txt") - 1)) skips listed, $removed passing logs removed, $((${#ran[@]} - removed)) kept"

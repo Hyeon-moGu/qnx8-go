@@ -1,6 +1,6 @@
 # go test on QNX, one line per package (scripts/qnx-test.sh). The [pass skip fail] counts are of top-level tests.
-# first log: 2026-12-09T17:17:29Z, last log: 2026-12-09T17:31:45Z
-# upstream: go1.27.4, checkout aedc8b4f5c
+# first log: 2026-12-11T11:39:59Z, last log: 2026-12-11T11:54:45Z
+# upstream: go1.27.4, checkout c0216360ed
 # target: QNX qnx8go 8.0.0 2026/10/30-09:09:47EDT QEMU_virt aarch64le
 # target: accel=tcg-single cpus=4 ram=2G
 # test binary args: -test.short -test.timeout=90m -test.paniconexit0 -test.v
@@ -8,11 +8,11 @@
 # target memory: 2048MB
 # target started with: QEMU -accel tcg,thread=single
 # full logs are kept for packages that did not pass. Skipped tests are listed in SKIPS.txt.
-ok         runtime (611s) [pass 462 skip 46 fail 0]
-ok         sync (10s) [pass 53 skip 0 fail 0]
-ok         time (32s) [pass 188 skip 3 fail 0]
-ok         os (193s) [pass 258 skip 22 fail 0]
-ok         syscall (10s) [pass 27 skip 3 fail 0]
-ok         os/exec (20s) [pass 40 skip 2 fail 0]
-run 2: ok         os (299s)
-run 3: ok         os (297s)
+ok         runtime (611s) [pass 463 skip 46 fail 0]
+ok         sync (8s) [pass 53 skip 0 fail 0]
+ok         time (31s) [pass 188 skip 3 fail 0]
+ok         os (226s) [pass 264 skip 22 fail 0]
+ok         syscall (10s) [pass 28 skip 3 fail 0]
+ok         os/exec (15s) [pass 40 skip 2 fail 0]
+run 2: ok         os (339s)
+run 3: ok         os (332s)

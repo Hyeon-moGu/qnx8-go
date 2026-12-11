@@ -291,6 +291,81 @@ type SchedParam struct {
 	X__ss_un    [40]byte
 }
 
+type Slog2BufferSetConfig struct {
+	Num_buffers     int32
+	Buffer_set_name *int8
+	Verbosity_level uint8
+	Buffer_config   [4]Slog2BufferConfig
+	Max_retries     uint32
+	Pad_cgo_0       [4]byte
+}
+
+type Slog2BufferConfig struct {
+	Buffer_name *int8
+	Num_pages   int32
+	Pad_cgo_0   [4]byte
+}
+
+type Timespec struct {
+	Sec  int64
+	Nsec int64
+}
+
+type Itimerspec struct {
+	Value    Timespec
+	Interval Timespec
+}
+
+type Itimer struct {
+	Nsec          uint64
+	Interval_nsec uint64
+}
+
+type TimerInfo struct {
+	Itime     Itimer
+	Otime     Itimer
+	Flags     uint32
+	Tid       int32
+	Notify    int32
+	Clockid   int32
+	Overruns  uint32
+	Pad_cgo_0 [4]byte
+	Event     Sigevent
+}
+
+type Clockperiod struct {
+	Nsec  uint32
+	Fract int32
+}
+
+type Clockadjust struct {
+	Count    uint32
+	Nsec_inc int32
+}
+
+type SyspageEntryInfo struct {
+	Off  uint16
+	Size uint16
+}
+
+type QtimeEntry struct {
+	Cycles_per_sec  uint64
+	Nsec_tod_adjust uint64
+	Nsec_inc        uint32
+	Boot_time       uint32
+	Adjust          Clockadjust
+	Timer_period    uint32
+	Timer_scale     int32
+	Intr            int32
+	Epoch           uint32
+	Flags           uint32
+	Rr_interval_mul uint32
+	Timer_load_max  uint64
+	Boot_cc         uint64
+	Tick_period_cc  uint64
+	Spare           [3]uint64
+}
+
 const (
 	NTO_CHF_FIXED_PRIORITY  = 0x1
 	NTO_CHF_UNBLOCK         = 0x2
@@ -306,6 +381,85 @@ const (
 	NTO_CHF_UNBLOCK_TIMER   = 0x8000
 
 	SCHED_NOCHANGE = 0x0
+
+	SCHED_FIFO     = 0x1
+	SCHED_RR       = 0x2
+	SCHED_OTHER    = 0x3
+	SCHED_SPORADIC = 0x4
+
+	NTO_TCTL_RUNMASK_GET_AND_SET_INHERIT = 0xa
+	SC_NPROCESSORS_CONF                  = 0x5a
+	THREAD_RUNMASK_SIZE                  = 0x4
+	RUNMASK_WORD_SIZE                    = 0x4
+
+	SLOG2_MAX_BUFFERS       = 0x4
+	SLOG2_SHUTDOWN          = 0x0
+	SLOG2_CRITICAL          = 0x1
+	SLOG2_ERROR             = 0x2
+	SLOG2_WARNING           = 0x3
+	SLOG2_NOTICE            = 0x4
+	SLOG2_INFO              = 0x5
+	SLOG2_DEBUG1            = 0x6
+	SLOG2_DEBUG2            = 0x7
+	SLOG2_INVALID_VERBOSITY = 0xff
+	SLOG2_SET_SIZE          = 0x60
+	SLOG2_SET_NUM_OFF       = 0x0
+	SLOG2_SET_NAME_OFF      = 0x8
+	SLOG2_SET_VERBOSITY_OFF = 0x10
+	SLOG2_SET_CONFIG_OFF    = 0x18
+	SLOG2_SET_RETRIES_OFF   = 0x58
+	SLOG2_BUF_SIZE          = 0x10
+	SLOG2_BUF_NAME_OFF      = 0x0
+	SLOG2_BUF_PAGES_OFF     = 0x8
+	SLOG2_HANDLE_SIZE       = 0x8
+
+	CLOCK_REALTIME           = 0x0
+	TIMER_ABSTIME            = 0x80000000
+	TIMER_TOLERANCE          = 0x40000000
+	TIMER_PRECISE            = 0x20000000
+	NTO_TIMER_SEARCH         = 0x1
+	NTO_TIMER_RESET_OVERRUNS = 0x2
+	NTO_TI_ACTIVE            = 0x1
+	NTO_TI_ABSOLUTE          = 0x2
+	NTO_TI_EXPIRED           = 0x4
+	NTO_TI_TOD_BASED         = 0x8
+	NTO_TI_TARGET_PROCESS    = 0x10
+	NTO_TI_REPORT_TOLERANCE  = 0x20
+	NTO_TI_PRECISE           = 0x40
+	NTO_TI_TOLERANT          = 0x80
+	NTO_TI_WAKEUP            = 0x100
+	NTO_TI_PROCESS_TOLERANT  = 0x200
+	NTO_TI_HIGH_RESOLUTION   = 0x400
+	TIMER_T_SIZE             = 0x4
+	CLOCKID_T_SIZE           = 0x4
+	TIMESPEC_SIZE            = 0x10
+	TIMESPEC_NSEC_OFF        = 0x8
+	ITIMERSPEC_SIZE          = 0x20
+	ITIMERSPEC_INTERVAL_OFF  = 0x10
+	ITIMER_SIZE              = 0x10
+	ITIMER_INTERVAL_OFF      = 0x8
+	TIMER_INFO_SIZE          = 0x58
+	TIMER_INFO_OTIME_OFF     = 0x10
+	TIMER_INFO_FLAGS_OFF     = 0x20
+	TIMER_INFO_CLOCKID_OFF   = 0x2c
+	TIMER_INFO_OVERRUNS_OFF  = 0x30
+	TIMER_INFO_EVENT_OFF     = 0x38
+	CLOCKPERIOD_SIZE         = 0x8
+
+	RTLD_DEFAULT                  = -0x2
+	SYSPAGE_QTIME_OFF             = 0x14
+	SYSPAGE_INFO_SIZE             = 0x4
+	SYSPAGE_INFO_SIZE_OFF         = 0x2
+	QTIME_SIZE                    = 0x68
+	QTIME_CPS_OFF                 = 0x0
+	QTIME_NSEC_INC_OFF            = 0x10
+	QTIME_FLAGS_OFF               = 0x30
+	QTIME_TICK_CC_OFF             = 0x48
+	QTIME_FLAG_TICKLESS           = 0x4
+	QTIME_FLAG_GLOBAL_CLOCKCYCLES = 0x8
+
+	MCL_CURRENT = 0x1
+	MCL_FUTURE  = 0x2
 
 	NTO_COF_CLOEXEC    = 0x1
 	NTO_SIDE_CHANNEL   = 0x40000000

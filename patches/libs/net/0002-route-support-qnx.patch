@@ -1,0 +1,557 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Fri, 11 Dec 2026 09:14:00 +0900
+Subject: [PATCH 2/4] route: support qnx
+
+The routing messages of io-sock, the network stack of QNX OS 8.0
+(GOOS=qnx), have the layouts of FreeBSD 11 and later: rt_msghdr,
+rt_metrics, if_msghdr, if_msghdrl, ifa_msghdr, ifa_msghdrl, ifma_msghdr
+and if_announcemsghdr of <net/route.h> and <net/if.h> in the QNX SDP
+8.0. Socket addresses in them are padded to sizeof(long). There is no
+older layout and no 32-bit emulation to tell apart.
+
+sys_qnx.go is sys_freebsd.go without the probing. interface_qnx.go is
+interface_freebsd.go. defs_qnx.go keeps the sizes of defs_freebsd.go
+that apply, and the zsys_qnx_*.go files are generated from it with cgo
+-godefs and the compilers of the SDP.
+
+On qnx, package syscall has a sysctl but does not export it through
+go:linkname, so syscall.go cannot reach it. syscall_qnx.go calls
+sysctl of libsocket.so.4, where QNX has it, through syscall.syscall6
+and a trampoline (syscall_qnx_*.s), the way golang.org/x/sys/unix
+calls the C library on qnx. A call interrupted by a signal is made
+again, because QNX does not restart it.
+
+Checked on QNX 8.0 x86_64 and aarch64le with scripts/libs-check.sh of
+the qnx8-go repository: the tests of the package, among them
+TestMonitorAndParseRIB, which adds and removes vlan interfaces as root,
+and qnx/libs/netcheck. Name, index and MTU of each interface in the
+messages are those of package net, and the route to 127.0.0.1 has the
+index and MTU of lo0.
+
+diff --git a/route/address.go b/route/address.go
+index 73e5640..5c88813 100644
+--- a/route/address.go
++++ b/route/address.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || netbsd || openbsd
++//go:build darwin || dragonfly || freebsd || netbsd || openbsd || qnx
+ 
+ package route
+ 
+diff --git a/route/address_test.go b/route/address_test.go
+index 3108757..c50d9a4 100644
+--- a/route/address_test.go
++++ b/route/address_test.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || netbsd || openbsd
++//go:build darwin || dragonfly || freebsd || netbsd || openbsd || qnx
+ 
+ package route
+ 
+diff --git a/route/binary.go b/route/binary.go
+index db3f7e0..5b47d34 100644
+--- a/route/binary.go
++++ b/route/binary.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || netbsd || openbsd
++//go:build darwin || dragonfly || freebsd || netbsd || openbsd || qnx
+ 
+ package route
+ 
+diff --git a/route/defs_qnx.go b/route/defs_qnx.go
+new file mode 100644
+index 0000000..83a0e02
+--- /dev/null
++++ b/route/defs_qnx.go
+@@ -0,0 +1,34 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++//go:build ignore
++
++package route
++
++/*
++#include <sys/socket.h>
++#include <sys/sysctl.h>
++
++#include <net/if.h>
++#include <net/if_dl.h>
++#include <net/route.h>
++
++#include <netinet/in.h>
++*/
++import "C"
++
++const (
++	sizeofIfMsghdr         = C.sizeof_struct_if_msghdr
++	sizeofIfMsghdrl        = C.sizeof_struct_if_msghdrl
++	sizeofIfaMsghdr        = C.sizeof_struct_ifa_msghdr
++	sizeofIfaMsghdrl       = C.sizeof_struct_ifa_msghdrl
++	sizeofIfmaMsghdr       = C.sizeof_struct_ifma_msghdr
++	sizeofIfAnnouncemsghdr = C.sizeof_struct_if_announcemsghdr
++
++	sizeofRtMsghdr  = C.sizeof_struct_rt_msghdr
++	sizeofRtMetrics = C.sizeof_struct_rt_metrics
++
++	sizeofSockaddrInet  = C.sizeof_struct_sockaddr_in
++	sizeofSockaddrInet6 = C.sizeof_struct_sockaddr_in6
++)
+diff --git a/route/interface.go b/route/interface.go
+index 0aa7055..18c9761 100644
+--- a/route/interface.go
++++ b/route/interface.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || netbsd || openbsd
++//go:build darwin || dragonfly || freebsd || netbsd || openbsd || qnx
+ 
+ package route
+ 
+diff --git a/route/interface_announce.go b/route/interface_announce.go
+index 70614c1..16d1e3b 100644
+--- a/route/interface_announce.go
++++ b/route/interface_announce.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build dragonfly || freebsd || netbsd
++//go:build dragonfly || freebsd || netbsd || qnx
+ 
+ package route
+ 
+diff --git a/route/interface_multicast.go b/route/interface_multicast.go
+index 2ee37b9..c11d1c9 100644
+--- a/route/interface_multicast.go
++++ b/route/interface_multicast.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd
++//go:build darwin || dragonfly || freebsd || qnx
+ 
+ package route
+ 
+diff --git a/route/interface_qnx.go b/route/interface_qnx.go
+new file mode 100644
+index 0000000..61ed85a
+--- /dev/null
++++ b/route/interface_qnx.go
+@@ -0,0 +1,86 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++//go:build qnx
++
++// The interface messages of QNX OS 8.0 have the layouts of FreeBSD (struct
++// if_msghdr, if_msghdrl, ifa_msghdr and ifa_msghdrl in <net/if.h> of the
++// QNX SDP 8.0), so this file is interface_freebsd.go unchanged.
++
++package route
++
++import "syscall"
++
++func (w *wireFormat) parseInterfaceMessage(typ RIBType, b []byte) (Message, error) {
++	var extOff, bodyOff int
++	if typ == syscall.NET_RT_IFLISTL {
++		if len(b) < 20 {
++			return nil, errMessageTooShort
++		}
++		extOff = int(nativeEndian.Uint16(b[18:20]))
++		bodyOff = int(nativeEndian.Uint16(b[16:18]))
++	} else {
++		extOff = w.extOff
++		bodyOff = w.bodyOff
++	}
++	if len(b) < extOff || len(b) < bodyOff {
++		return nil, errInvalidMessage
++	}
++	l := int(nativeEndian.Uint16(b[:2]))
++	if len(b) < l {
++		return nil, errInvalidMessage
++	}
++	attrs := uint(nativeEndian.Uint32(b[4:8]))
++	if attrs&syscall.RTA_IFP == 0 {
++		return nil, nil
++	}
++	m := &InterfaceMessage{
++		Version: int(b[2]),
++		Type:    int(b[3]),
++		Flags:   int(nativeEndian.Uint32(b[8:12])),
++		Index:   int(nativeEndian.Uint16(b[12:14])),
++		Addrs:   make([]Addr, syscall.RTAX_MAX),
++		extOff:  extOff,
++		raw:     b[:l],
++	}
++	a, err := parseLinkAddr(b[bodyOff:])
++	if err != nil {
++		return nil, err
++	}
++	m.Addrs[syscall.RTAX_IFP] = a
++	m.Name = a.(*LinkAddr).Name
++	return m, nil
++}
++
++func (w *wireFormat) parseInterfaceAddrMessage(typ RIBType, b []byte) (Message, error) {
++	var bodyOff int
++	if typ == syscall.NET_RT_IFLISTL {
++		if len(b) < 24 {
++			return nil, errMessageTooShort
++		}
++		bodyOff = int(nativeEndian.Uint16(b[16:18]))
++	} else {
++		bodyOff = w.bodyOff
++	}
++	if len(b) < bodyOff {
++		return nil, errInvalidMessage
++	}
++	l := int(nativeEndian.Uint16(b[:2]))
++	if len(b) < l {
++		return nil, errInvalidMessage
++	}
++	m := &InterfaceAddrMessage{
++		Version: int(b[2]),
++		Type:    int(b[3]),
++		Flags:   int(nativeEndian.Uint32(b[8:12])),
++		Index:   int(nativeEndian.Uint16(b[12:14])),
++		raw:     b[:l],
++	}
++	var err error
++	m.Addrs, err = parseAddrs(uint(nativeEndian.Uint32(b[4:8])), parseKernelInetAddr, b[bodyOff:])
++	if err != nil {
++		return nil, err
++	}
++	return m, nil
++}
+diff --git a/route/message.go b/route/message.go
+index dc8bfc5..7a2625c 100644
+--- a/route/message.go
++++ b/route/message.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || netbsd || openbsd
++//go:build darwin || dragonfly || freebsd || netbsd || openbsd || qnx
+ 
+ package route
+ 
+diff --git a/route/message_test.go b/route/message_test.go
+index 9381f1b..a0fdc4c 100644
+--- a/route/message_test.go
++++ b/route/message_test.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || netbsd || openbsd
++//go:build darwin || dragonfly || freebsd || netbsd || openbsd || qnx
+ 
+ package route
+ 
+diff --git a/route/route.go b/route/route.go
+index ca2ce2b..76c5fd2 100644
+--- a/route/route.go
++++ b/route/route.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || netbsd || openbsd
++//go:build darwin || dragonfly || freebsd || netbsd || openbsd || qnx
+ 
+ // Package route provides basic functions for the manipulation of
+ // packet routing facilities on BSD variants.
+diff --git a/route/route_classic.go b/route/route_classic.go
+index e273fe3..675c77c 100644
+--- a/route/route_classic.go
++++ b/route/route_classic.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || netbsd
++//go:build darwin || dragonfly || freebsd || netbsd || qnx
+ 
+ package route
+ 
+diff --git a/route/route_test.go b/route/route_test.go
+index ba57702..7f127c9 100644
+--- a/route/route_test.go
++++ b/route/route_test.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || netbsd || openbsd
++//go:build darwin || dragonfly || freebsd || netbsd || openbsd || qnx
+ 
+ package route
+ 
+diff --git a/route/sys.go b/route/sys.go
+index fcebee5..852def6 100644
+--- a/route/sys.go
++++ b/route/sys.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || netbsd || openbsd
++//go:build darwin || dragonfly || freebsd || netbsd || openbsd || qnx
+ 
+ package route
+ 
+diff --git a/route/sys_qnx.go b/route/sys_qnx.go
+new file mode 100644
+index 0000000..bcb4f4c
+--- /dev/null
++++ b/route/sys_qnx.go
+@@ -0,0 +1,88 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++//go:build qnx
++
++package route
++
++import "syscall"
++
++// The io-sock network stack of QNX OS 8.0 is derived from FreeBSD. Its
++// routing messages have the layouts of FreeBSD 11 and later (<net/if.h>
++// and <net/route.h> of the QNX SDP 8.0). There is no 32-bit emulation and
++// no older layout to tell apart.
++
++func (typ RIBType) parseable() bool { return true }
++
++// RouteMetrics represents route metrics.
++type RouteMetrics struct {
++	PathMTU int // path maximum transmission unit
++}
++
++// SysType implements the SysType method of Sys interface.
++func (rmx *RouteMetrics) SysType() SysType { return SysMetrics }
++
++// Sys implements the Sys method of Message interface.
++func (m *RouteMessage) Sys() []Sys {
++	// rmx_mtu is the second u_long of struct rt_metrics.
++	return []Sys{
++		&RouteMetrics{
++			PathMTU: int(nativeEndian.Uint64(m.raw[m.extOff+8 : m.extOff+16])),
++		},
++	}
++}
++
++// InterfaceMetrics represents interface metrics.
++type InterfaceMetrics struct {
++	Type int // interface type
++	MTU  int // maximum transmission unit
++}
++
++// SysType implements the SysType method of Sys interface.
++func (imx *InterfaceMetrics) SysType() SysType { return SysMetrics }
++
++// Sys implements the Sys method of Message interface.
++func (m *InterfaceMessage) Sys() []Sys {
++	return []Sys{
++		&InterfaceMetrics{
++			Type: int(m.raw[m.extOff]),
++			MTU:  int(nativeEndian.Uint32(m.raw[m.extOff+8 : m.extOff+12])),
++		},
++	}
++}
++
++func probeRoutingStack() (int, map[int]*wireFormat) {
++	// Socket addresses in routing messages are padded to a multiple of
++	// sizeof(long) (SA_SIZE in <net/route.h>). Both qnx architectures
++	// are 64-bit.
++	const align = 8
++	rtm := &wireFormat{extOff: sizeofRtMsghdr - sizeofRtMetrics, bodyOff: sizeofRtMsghdr}
++	// ifm_data (struct if_data) starts at offset 16 of struct if_msghdr.
++	ifm := &wireFormat{extOff: 16, bodyOff: sizeofIfMsghdr}
++	ifam := &wireFormat{extOff: sizeofIfaMsghdr, bodyOff: sizeofIfaMsghdr}
++	ifmam := &wireFormat{extOff: sizeofIfmaMsghdr, bodyOff: sizeofIfmaMsghdr}
++	ifanm := &wireFormat{extOff: sizeofIfAnnouncemsghdr, bodyOff: sizeofIfAnnouncemsghdr}
++	rtm.parse = rtm.parseRouteMessage
++	ifm.parse = ifm.parseInterfaceMessage
++	ifam.parse = ifam.parseInterfaceAddrMessage
++	ifmam.parse = ifmam.parseInterfaceMulticastAddrMessage
++	ifanm.parse = ifanm.parseInterfaceAnnounceMessage
++	return align, map[int]*wireFormat{
++		syscall.RTM_ADD:        rtm,
++		syscall.RTM_DELETE:     rtm,
++		syscall.RTM_CHANGE:     rtm,
++		syscall.RTM_GET:        rtm,
++		syscall.RTM_LOSING:     rtm,
++		syscall.RTM_REDIRECT:   rtm,
++		syscall.RTM_MISS:       rtm,
++		syscall.RTM_LOCK:       rtm,
++		syscall.RTM_RESOLVE:    rtm,
++		syscall.RTM_NEWADDR:    ifam,
++		syscall.RTM_DELADDR:    ifam,
++		syscall.RTM_IFINFO:     ifm,
++		syscall.RTM_NEWMADDR:   ifmam,
++		syscall.RTM_DELMADDR:   ifmam,
++		syscall.RTM_IFANNOUNCE: ifanm,
++	}
++}
+diff --git a/route/syscall_qnx.go b/route/syscall_qnx.go
+new file mode 100644
+index 0000000..9a839f4
+--- /dev/null
++++ b/route/syscall_qnx.go
+@@ -0,0 +1,44 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++//go:build qnx
++
++package route
++
++import (
++	"syscall"
++	"unsafe"
++)
++
++// On qnx, package syscall does not make its sysctl available through
++// go:linkname. sysctl calls the C library function through the trampoline
++// of syscall_qnx_amd64.s and syscall_qnx_arm64.s instead, the way
++// golang.org/x/sys/unix calls it on qnx. The function is declared in
++// <sys/sysctl.h>, is in libsocket.so.4 as package syscall binds it, and
++// returns -1 with errno on failure.
++
++//go:cgo_import_dynamic libc_sysctl sysctl "libsocket.so.4"
++
++var libc_sysctl_trampoline_addr uintptr
++
++//go:linkname syscall_syscall6 syscall.syscall6
++func syscall_syscall6(fn, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2 uintptr, err syscall.Errno)
++
++func sysctl(mib []int32, old *byte, oldlen *uintptr, new *byte, newlen uintptr) error {
++	if len(mib) == 0 {
++		return syscall.EINVAL
++	}
++	for {
++		_, _, e := syscall_syscall6(libc_sysctl_trampoline_addr, uintptr(unsafe.Pointer(&mib[0])), uintptr(len(mib)), uintptr(unsafe.Pointer(old)), uintptr(unsafe.Pointer(oldlen)), uintptr(unsafe.Pointer(new)), newlen)
++		// QNX does not restart a call that a signal interrupted (no
++		// SA_RESTART). Package syscall makes such a call again too.
++		if e == syscall.EINTR {
++			continue
++		}
++		if e != 0 {
++			return e
++		}
++		return nil
++	}
++}
+diff --git a/route/syscall_qnx_amd64.s b/route/syscall_qnx_amd64.s
+new file mode 100644
+index 0000000..f0f7cfa
+--- /dev/null
++++ b/route/syscall_qnx_amd64.s
+@@ -0,0 +1,14 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++//go:build qnx
++
++#include "textflag.h"
++
++// The trampoline to the libc function sysctl (syscall_qnx.go).
++
++TEXT libc_sysctl_trampoline<>(SB),NOSPLIT,$0-0
++	JMP	libc_sysctl(SB)
++GLOBL	·libc_sysctl_trampoline_addr(SB), RODATA, $8
++DATA	·libc_sysctl_trampoline_addr(SB)/8, $libc_sysctl_trampoline<>(SB)
+diff --git a/route/syscall_qnx_arm64.s b/route/syscall_qnx_arm64.s
+new file mode 100644
+index 0000000..f0f7cfa
+--- /dev/null
++++ b/route/syscall_qnx_arm64.s
+@@ -0,0 +1,14 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++//go:build qnx
++
++#include "textflag.h"
++
++// The trampoline to the libc function sysctl (syscall_qnx.go).
++
++TEXT libc_sysctl_trampoline<>(SB),NOSPLIT,$0-0
++	JMP	libc_sysctl(SB)
++GLOBL	·libc_sysctl_trampoline_addr(SB), RODATA, $8
++DATA	·libc_sysctl_trampoline_addr(SB)/8, $libc_sysctl_trampoline<>(SB)
+diff --git a/route/zsys_qnx_amd64.go b/route/zsys_qnx_amd64.go
+new file mode 100644
+index 0000000..9e1cb41
+--- /dev/null
++++ b/route/zsys_qnx_amd64.go
+@@ -0,0 +1,21 @@
++// Code generated by cmd/cgo -godefs; DO NOT EDIT.
++// cgo -godefs defs_qnx.go
++
++//go:build qnx && amd64
++
++package route
++
++const (
++	sizeofIfMsghdr         = 0xa8
++	sizeofIfMsghdrl        = 0xb0
++	sizeofIfaMsghdr        = 0x14
++	sizeofIfaMsghdrl       = 0xb0
++	sizeofIfmaMsghdr       = 0x10
++	sizeofIfAnnouncemsghdr = 0x18
++
++	sizeofRtMsghdr  = 0x98
++	sizeofRtMetrics = 0x70
++
++	sizeofSockaddrInet  = 0x10
++	sizeofSockaddrInet6 = 0x1c
++)
+diff --git a/route/zsys_qnx_arm64.go b/route/zsys_qnx_arm64.go
+new file mode 100644
+index 0000000..e831d02
+--- /dev/null
++++ b/route/zsys_qnx_arm64.go
+@@ -0,0 +1,21 @@
++// Code generated by cmd/cgo -godefs; DO NOT EDIT.
++// cgo -godefs defs_qnx.go
++
++//go:build qnx && arm64
++
++package route
++
++const (
++	sizeofIfMsghdr         = 0xa8
++	sizeofIfMsghdrl        = 0xb0
++	sizeofIfaMsghdr        = 0x14
++	sizeofIfaMsghdrl       = 0xb0
++	sizeofIfmaMsghdr       = 0x10
++	sizeofIfAnnouncemsghdr = 0x18
++
++	sizeofRtMsghdr  = 0x98
++	sizeofRtMetrics = 0x70
++
++	sizeofSockaddrInet  = 0x10
++	sizeofSockaddrInet6 = 0x1c
++)

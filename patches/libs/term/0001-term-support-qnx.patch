@@ -1,0 +1,58 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Fri, 11 Dec 2026 09:14:00 +0900
+Subject: [PATCH] term: support qnx
+
+QNX OS 8.0 (GOOS=qnx) reads and sets the termios of a terminal with the
+ioctls TIOCGETA and TIOCSETA, as the BSDs do, and golang.org/x/sys/unix
+has them for qnx. Build term_unix.go and term_unix_bsd.go for qnx, and
+leave qnx out of term_unsupported.go. The three files are then the same
+as in the copy of the package that the Go tree of the qnx8-go repository
+vendors in src/cmd/vendor.
+
+qnx needs the golang.org/x/sys of the qnx8-go repository, which adds
+qnx, through a replace directive. Checked on QNX 8.0 x86_64 and
+aarch64le with scripts/libs-check.sh of the qnx8-go repository: the
+tests of the package, with standard input and output a pipe and a
+terminal, and qnx/libs/termcheck. It checks IsTerminal, GetSize,
+MakeRaw, Restore and ReadPassword on a pseudo terminal.
+
+diff --git a/term_unix.go b/term_unix.go
+index 1ad0ddf..472936a 100644
+--- a/term_unix.go
++++ b/term_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris || zos
++//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris || zos
+ 
+ package term
+ 
+diff --git a/term_unix_bsd.go b/term_unix_bsd.go
+index 9dbf546..485b819 100644
+--- a/term_unix_bsd.go
++++ b/term_unix_bsd.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || netbsd || openbsd
++//go:build darwin || dragonfly || freebsd || netbsd || openbsd || qnx
+ 
+ package term
+ 
+diff --git a/term_unsupported.go b/term_unsupported.go
+index 3c409e5..50f3543 100644
+--- a/term_unsupported.go
++++ b/term_unsupported.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !aix && !darwin && !dragonfly && !freebsd && !linux && !netbsd && !openbsd && !zos && !windows && !solaris && !plan9
++//go:build !aix && !darwin && !dragonfly && !freebsd && !linux && !netbsd && !openbsd && !qnx && !zos && !windows && !solaris && !plan9
+ 
+ package term
+ 

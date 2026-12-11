@@ -12,6 +12,9 @@
 #                                                      (default 2222 x86_64, 2223 aarch64le)
 #   QNX8GO_WORK        upstream checkout and bootstrap (default ~/qnx8go-work)
 #   QNX8GO_BOOTSTRAP   bootstrap Go                    (default $QNX8GO_WORK/bootstrap)
+#   QNX8GO_EVIDENCE_OTHER  where gates write results made on a boot that is
+#                      not published (default $QNX8GO_WORK/evidence-other,
+#                      see qnx8go_gate_dir)
 #
 # The target images contain QNX binaries and therefore live outside this
 # repository. QNX SDP material is proprietary and is never committed.
@@ -36,6 +39,7 @@ QNX8GO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 QNX8GO_WORK=${QNX8GO_WORK:-$HOME/qnx8go-work}
 QNX8GO_GOROOT=$QNX8GO_WORK/go
 QNX8GO_BOOTSTRAP=${QNX8GO_BOOTSTRAP:-$QNX8GO_WORK/bootstrap}
+QNX8GO_EVIDENCE_OTHER=${QNX8GO_EVIDENCE_OTHER:-$QNX8GO_WORK/evidence-other}
 QNX8GO_BRANCH=qnx
 
 # Evidence logs are published. The host account name gets into them through
@@ -91,7 +95,8 @@ qnx8go_target_info() {
 # qnx8go_target_info is always printed. The line "# target started with:"
 # follows when the CPU count or the TCG mode differs from the default
 # machine (target.opts). The amount of RAM is not part of target.opts or
-# target.tag. It is in the "# target:" line only.
+# target.tag. It is in the "# target:" line only, and qnx8go_gate_dir reads
+# it from target.info.
 qnx8go_target_header() {
     local opts
     echo "# target: $(qnx8go_target_info)"
@@ -99,29 +104,55 @@ qnx8go_target_header() {
     [ -z "$opts" ] || echo "# target started with: $opts"
 }
 
+# qnx8go_size_mb SIZE prints SIZE in MB. SIZE is a QEMU memory size as
+# target-up.sh takes it: a number with G or M, or a number of MB. It prints
+# nothing for anything else.
+qnx8go_size_mb() {
+    if [[ $1 =~ ^([0-9]+)([GgMm]?)$ ]]; then
+        case "${BASH_REMATCH[2]}" in
+            [Gg]) echo $(( 10#${BASH_REMATCH[1]} * 1024 )) ;;
+            *)    echo $(( 10#${BASH_REMATCH[1]} )) ;;
+        esac
+    fi
+}
+
 # qnx8go_gate_dir NAME prints the directory a gate writes its results to.
-# NAME is core, std, std-long or cgo. Each architecture has one boot its gate
-# results are published from. On x86_64 it is the default boot. On aarch64le
-# it is the boot started with QNX8GO_TARGET_TCG=single, tag tcg-single. The
-# reason is that QEMU's multi-threaded emulation of an arm64 guest does not
-# keep the order of a store and a later load (qnx/tests/facts/seqcst.c). A
-# gate on that boot writes to evidence/<arch>/NAME/. A gate on any other
+# NAME is core, std, std-long, std-user, std-pie, cgo or cmd. Each result set
+# is published from one boot of the target, given by two things:
+#   - the boot of the architecture. On x86_64 it is the default boot. On
+#     aarch64le it is the boot started with QNX8GO_TARGET_TCG=single, tag
+#     tcg-single. The reason is that QEMU's multi-threaded emulation of an
+#     arm64 guest does not keep the order of a store and a later load
+#     (qnx/tests/facts/seqcst.c).
+#   - the memory of the set, the ram= field of target.info. It is 6G for
+#     std-long and cmd, whose tests need more than 2 GB: several long tests
+#     of std, and cmd/cover and cmd/internal/testdir of cmd. It is 2G, the
+#     default of target-up.sh, for every other set.
+# A gate on that boot writes to evidence/<arch>/NAME/. A gate on any other
 # boot writes outside the repository, to
-# $QNX8GO_WORK/evidence-other/<arch>/NAME-<tag>/. The tag is the one that
+# $QNX8GO_EVIDENCE_OTHER/<arch>/NAME-<tag>/. The tag is the one that
 # target-up.sh wrote to target.tag, or "default" when that file is empty.
-# One line on stderr says so.
+# When the memory is not the one of the set, its size is added to the name
+# (cmd-default-2G). One line on stderr says so.
 qnx8go_gate_dir() {
-    local name=$1 tag pub dir
+    local name=$1 tag pub ram want dir
     tag=$(cat "$QNX8GO_IMAGE_DIR/output/target.tag" 2>/dev/null || true)
     case "$QNX_ARCH" in
         x86_64)    pub= ;;
         aarch64le) pub=tcg-single ;;
     esac
-    if [ "$tag" = "$pub" ]; then
+    case "$name" in
+        std-long | cmd) want=6G ;;
+        *)              want=2G ;;
+    esac
+    ram=$(sed -n 's/.*ram=\([^ ]*\).*/\1/p' "$QNX8GO_IMAGE_DIR/output/target.info" 2>/dev/null || true)
+    if [ "$tag" = "$pub" ] && [ -n "$(qnx8go_size_mb "$ram")" ] &&
+        [ "$(qnx8go_size_mb "$ram")" = "$(qnx8go_size_mb "$want")" ]; then
         echo "$QNX8GO_ROOT/evidence/$QNX_ARCH/$name"
         return 0
     fi
-    dir=$QNX8GO_WORK/evidence-other/$QNX_ARCH/$name-${tag:-default}
-    echo "$name: the target runs boot ${tag:-default}, and $QNX_ARCH results are published from boot ${pub:-default} only. Writing to $dir" >&2
+    dir=$QNX8GO_EVIDENCE_OTHER/$QNX_ARCH/$name-${tag:-default}
+    [ "$(qnx8go_size_mb "$ram")" = "$(qnx8go_size_mb "$want")" ] || dir+=-${ram:-unknown}
+    echo "$name: the target runs boot ${tag:-default} with ram=${ram:-unknown}, and $QNX_ARCH $name results are published from boot ${pub:-default} with ram=$want only. Writing to $dir" >&2
     echo "$dir"
 }

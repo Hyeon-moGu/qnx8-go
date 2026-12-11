@@ -345,8 +345,8 @@ var notifyActions = [...]string{"TRANARM", "CONDARM", "POLL", "POLLARM", "EDGEAR
 
 // notify answers _IO_NOTIFY on the open file o of the client descriptor
 // conn. Only a Pollable file supports notification. The others get
-// ENOSYS, as procnto answers for /dev/null (PORTING_NOTES, ionotify
-// facts). Package os then uses blocking I/O on them.
+// ENOSYS, as procnto answers for /dev/null (qnx/tests/facts/ionotify.c,
+// step 1). Package os then uses blocking I/O on them.
 func (s *Server) notify(m *neutrino.Message, msg []byte, o *openFile, conn bindKey) {
 	var n nto.IoNotify
 	if !decode(msg, &n, size(&n)) {
@@ -383,7 +383,8 @@ func (s *Server) notifyArm(rcvid neutrino.ReceiveID, n *nto.IoNotify, act int, o
 		// poll() and select() send extended conditions with the pollfd
 		// array, so nfds is 1 or more. ionotify() sends them without it,
 		// and the C framework refuses that with EINVAL (notifyfacts.c).
-		// The QNX servers do the same (PORTING_NOTES, ionotify facts 4.3).
+		// The pipe, socket and pty servers of QNX do the same
+		// (qnx/tests/facts/ionotify.c, step 4.3).
 		return notifyResult{fail(syscall.EINVAL), "EINVAL (extended conditions without pollfds)"}
 	}
 	want := conditions(n.Flags)

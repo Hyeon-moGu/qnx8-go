@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Mon, 7 Dec 2026 00:00:00 +0000
-Subject: [PATCH 18/22] runtime: on qnx, handle SIGCHLD only while os/signal
+Subject: [PATCH 18/25] runtime: on qnx, handle SIGCHLD only while os/signal
  asks for it
 
 The runtime installed its handler for SIGCHLD in every program, as it
@@ -29,19 +29,97 @@ and that children are waited for in each state. TestRestartEINTR of
 package syscall asks for SIGCHLD, so that its children stay a source of
 signals.
 
+export_qnx_test.go also exports GetCPUCount and SetRunmask for
+TestCPUCountRunmask. The test sets runmasks of one CPU on its own locked
+thread and checks the CPU count of the runtime against each.
+
+diff --git a/src/runtime/cpucount_qnx_test.go b/src/runtime/cpucount_qnx_test.go
+new file mode 100644
+index 0000000000..3af7d25438
+--- /dev/null
++++ b/src/runtime/cpucount_qnx_test.go
+@@ -0,0 +1,44 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package runtime_test
++
++import (
++	"runtime"
++	"testing"
++)
++
++// TestCPUCountRunmask checks that on qnx the CPU count of the runtime is
++// the number of CPUs in the runmask of the calling thread. The test
++// changes the runmask of its own thread only. It uses runmasks of one
++// CPU, because QNX 8.0 accepts only a runmask that is a cluster of the
++// system page, and one CPU alone is one (qnx/tests/facts/cpucount-go).
++func TestCPUCountRunmask(t *testing.T) {
++	runtime.LockOSThread()
++	defer runtime.UnlockOSThread()
++
++	all := runtime.GetCPUCount()
++	old, ok := runtime.SetRunmask(1)
++	if !ok {
++		t.Skip("the runmask cannot be set on this system")
++	}
++	defer runtime.SetRunmask(old)
++	t.Logf("runmask %#x, %d CPUs, runtime.NumCPU() %d", old, all, runtime.NumCPU())
++
++	if got := runtime.GetCPUCount(); got != 1 {
++		t.Errorf("with runmask 0x1: %d CPUs, want 1", got)
++	}
++	if all >= 2 && all <= 32 {
++		last := uint32(1) << (all - 1)
++		if _, ok := runtime.SetRunmask(last); !ok {
++			t.Errorf("setting the runmask %#x failed", last)
++		} else if got := runtime.GetCPUCount(); got != 1 {
++			t.Errorf("with runmask %#x: %d CPUs, want 1", last, got)
++		}
++	}
++	runtime.SetRunmask(old)
++	if got := runtime.GetCPUCount(); got != all {
++		t.Errorf("with runmask %#x again: %d CPUs, want %d", old, got, all)
++	}
++}
 diff --git a/src/runtime/export_qnx_test.go b/src/runtime/export_qnx_test.go
 new file mode 100644
-index 0000000000..0c1f715c96
+index 0000000000..82f38d3130
 --- /dev/null
 +++ b/src/runtime/export_qnx_test.go
-@@ -0,0 +1,15 @@
+@@ -0,0 +1,39 @@
 +// Copyright 2026 The Go Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style
 +// license that can be found in the LICENSE file.
 +
 +package runtime
 +
-+import "internal/abi"
++import (
++	"internal/abi"
++	"unsafe"
++)
++
++func GetCPUCount() int32 { return getCPUCount() }
++
++// SetRunmask sets the runmask of the calling thread to mask and returns
++// the previous runmask. It leaves the inherit mask alone. It reports false
++// if the system has more than 32 CPUs or ThreadCtl fails.
++func SetRunmask(mask uint32) (old uint32, ok bool) {
++	if sysconf(_SC_NPROCESSORS_CONF) > 32 {
++		return 0, false
++	}
++	var m struct {
++		size  int32
++		masks [2]uint32 // the runmask, then the inherit mask
++	}
++	m.size = 1
++	m.masks[0] = mask
++	if threadCtl_r(_NTO_TCTL_RUNMASK_GET_AND_SET_INHERIT, unsafe.Pointer(&m)) != 0 {
++		return 0, false
++	}
++	return m.masks[0], true
++}
 +
 +// Getsig returns the handler installed for signal i. That is the address
 +// of a function, or _SIG_DFL or _SIG_IGN, which are 0 and 1.
@@ -51,14 +129,13 @@ index 0000000000..0c1f715c96
 +// signal handler.
 +var SigtrampPC = abi.FuncPCABI0(sigtramp)
 diff --git a/src/runtime/os_qnx.go b/src/runtime/os_qnx.go
-index ea5d692ee9..a813aaaa82 100644
+index 4b1330e1a2..39f0a28089 100644
 --- a/src/runtime/os_qnx.go
 +++ b/src/runtime/os_qnx.go
-@@ -86,6 +86,16 @@ func osinit() {
- 	numCPUStartup = getCPUCount()
+@@ -124,6 +124,16 @@ func osinit() {
  	physPageSize = getPageSize()
  	archCPUFeatures()
-+
+ 
 +	// A SIGCHLD that the parent ignored stays ignored across exec. The
 +	// system then discards the status of every child, and waiting for
 +	// one fails with ECHILD. SIGCHLD keeps its default action in a Go
@@ -68,15 +145,16 @@ index ea5d692ee9..a813aaaa82 100644
 +	if !isarchive && !islibrary && getsig(_SIGCHLD) == _SIG_IGN {
 +		setsig(_SIGCHLD, _SIG_DFL)
 +	}
- }
- 
- // sysargs records the auxiliary vector, as the other ELF ports do. The
++
+ 	// Record the scheduling policy and priority of the main thread for
+ 	// newosproc.
+ 	startSchedOK = pthread_getschedparam(pthread_self(), &startSchedPolicy, &startSchedParam) == 0
 diff --git a/src/runtime/sigchld_qnx_test.go b/src/runtime/sigchld_qnx_test.go
 new file mode 100644
-index 0000000000..a36cc011ae
+index 0000000000..6a5dc9b17e
 --- /dev/null
 +++ b/src/runtime/sigchld_qnx_test.go
-@@ -0,0 +1,234 @@
+@@ -0,0 +1,232 @@
 +// Copyright 2026 The Go Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style
 +// license that can be found in the LICENSE file.
@@ -150,10 +228,8 @@ index 0000000000..a36cc011ae
 +// TestSIGCHLDInheritedIgnore checks that a program started with SIGCHLD
 +// ignored can wait for its children. A process that ignores SIGCHLD
 +// (signal.Ignore) starts this test binary. The test binary starts a child
-+// that exits with status 7 and waits for it. A SIGCHLD that the parent
-+// ignored stays ignored across exec. With SIGCHLD ignored, the system
-+// discards the status of every child, and waiting fails with ECHILD. The
-+// runtime sets the default action at start in that case (osinit).
++// that exits with status 7 and waits for it. osinit gives the reason and
++// sets the default action at start in that case.
 +func TestSIGCHLDInheritedIgnore(t *testing.T) {
 +	out, err := sigchldCommand(t, "ignorer").CombinedOutput()
 +	t.Logf("%s", out)
@@ -312,12 +388,12 @@ index 0000000000..a36cc011ae
 +	os.Exit(0)
 +}
 diff --git a/src/runtime/signal_qnx.go b/src/runtime/signal_qnx.go
-index 1da445d354..7d0b7f72f2 100644
+index f2beaac943..3192039ee0 100644
 --- a/src/runtime/signal_qnx.go
 +++ b/src/runtime/signal_qnx.go
 @@ -12,6 +12,14 @@ package runtime
- // never installs or queries a handler for them. sigaction on an undefined
- // signal fails. Numbers 57-64 are reserved for the kernel and are not in
+ // never installs or queries a handler for them. Numbers 57-64 are
+ // reserved for the kernel, and the runtime leaves them out of
  // the table.
 +//
 +// SIGCHLD has _SigDefault. The runtime installs its handler for it only
@@ -360,19 +436,19 @@ index 02aed754a9..425631aaa2 100644
  }
  
 diff --git a/src/syscall/eintr_qnx_test.go b/src/syscall/eintr_qnx_test.go
-index d57216bb6f..e179ce4311 100644
+index 308c178d98..cc12bcedfb 100644
 --- a/src/syscall/eintr_qnx_test.go
 +++ b/src/syscall/eintr_qnx_test.go
 @@ -31,8 +31,10 @@ import (
- // and children start and exit (SIGCHLD). Meanwhile goroutines
- // make file calls and socket calls, and none may fail with EINTR. The file
+ // and children start and exit (SIGCHLD). Meanwhile goroutines make file
+ // calls and socket calls, and none may fail with EINTR. The file
  // calls are fstat, open, read and a flock that waits for another
 -// descriptor's lock. The test counts the signals with signal.Notify,
 -// and it also fails if no SIGUSR1 or no SIGCHLD arrived during the run.
-+// descriptor's lock. The runtime leaves SIGCHLD at its default action,
-+// which interrupts nothing. So the test asks for it with signal.Notify to
-+// keep the children a source of signals. The test also fails if no
-+// SIGUSR1 or no SIGCHLD arrived during the run.
++// descriptor's lock. The runtime leaves SIGCHLD at its default action
++// (sigtable in runtime/signal_qnx.go). So the test asks for it with
++// signal.Notify to keep the children a source of signals. The test also
++// fails if no SIGUSR1 or no SIGCHLD arrived during the run.
  func TestRestartEINTR(t *testing.T) {
  	if os.Getenv("GO_EINTR_SIGNAL_PARENT") == "1" {
  		eintrSignalParent()

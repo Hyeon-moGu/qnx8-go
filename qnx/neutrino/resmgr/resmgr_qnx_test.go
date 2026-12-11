@@ -298,8 +298,8 @@ func TestTools(t *testing.T) {
 	waitCloses(t, h, h.opens.Load())
 }
 
-// TestHelperProcess is not a test. TestClientDies runs the test binary as
-// a client process with QNX8GO_RESMGR_HELPER set.
+// TestHelperProcess is not a test. TestClientDies and TestUnblock run the
+// test binary as a client process with QNX8GO_RESMGR_HELPER set.
 func TestHelperProcess(t *testing.T) {
 	path := os.Getenv("QNX8GO_RESMGR_HELPER")
 	if path == "" {

@@ -115,7 +115,7 @@ type File interface {
 // that is a rewinddir or an lseek to 0. It then returns the entries of
 // that snapshot, each once, until the end. Entries created or removed
 // meanwhile show in the next pass. POSIX leaves this rule open for
-// readdir, and a QNX file system follows it within one buffer of entries.
+// readdir.
 //
 // The methods may be called concurrently, with each other and with the
 // methods of the other Handlers and Files.
@@ -248,8 +248,8 @@ type link struct {
 	id     int32 // the link ID from pathmgr_link, or -1 before it and after removal
 }
 
-// A bindKey identifies a client's connection. QNX delivers every I/O
-// message of one connection with the same scoid and coid.
+// A bindKey identifies a client's connection by the scoid and coid of its
+// messages.
 type bindKey struct {
 	scoid neutrino.ServerConnectionID
 	coid  neutrino.ConnectionID
@@ -295,9 +295,8 @@ const maxIO = 1 << 20
 // NewServer creates a Server with no paths, on a new channel made with
 // neutrino.ServerFlags. Link adds the paths. Clients that open a path
 // block until Serve runs. The channel has neutrino.ChannelFixedPriority,
-// so receiving a request does not give the receiving thread the client's
-// priority (see neutrino.ServerFlags). With Options.InheritPriority, the
-// channel lacks that flag.
+// unless Options.InheritPriority is set (see "Priorities" in the package
+// documentation).
 func NewServer(opts *Options) (*Server, error) {
 	flags := neutrino.ServerFlags
 	if opts != nil && opts.InheritPriority {
@@ -501,6 +500,8 @@ func (s *Server) Serve() error {
 			}()
 		}
 	}
+	// The buffer holds a connect message with a path longer than PATH_MAX.
+	// Longer data, such as that of a large write, is read with MsgRead.
 	buf := make([]byte, 2048)
 	var m neutrino.Message
 	for {
@@ -536,11 +537,10 @@ func (s *Server) tracef(format string, args ...any) {
 func (s *Server) pulse(p neutrino.Pulse) {
 	switch p.Code {
 	case neutrino.PulseDisconnect:
-		// The client process has no connection to us left, because it
-		// closed them or it ended. Its state is dropped before the scoid
-		// is detached. Until then the kernel cannot give the scoid to a
-		// new client, whose messages another Serve goroutine could
-		// receive.
+		// The client process has no connection to the Server left,
+		// because it closed them or it ended. Its state is dropped before
+		// the scoid is detached (see "Clients that go away" in package
+		// neutrino).
 		s.tracef("pulse disconnect scoid=%#x", p.SCOID)
 		s.mu.Lock()
 		var opens []*openFile
@@ -1125,6 +1125,8 @@ func (s *Server) stat(ctx context.Context, h Handler, ino uint64, format uint32)
 			st.Nlink = 2
 		}
 	}
+	// The preferred I/O size is one page. The size is counted in blocks of
+	// 512 bytes, the traditional unit of st_blocks.
 	st.Blksize = 4096
 	st.Blocksize = 512
 	st.Nblocks = int32((info.Size + 511) / 512)

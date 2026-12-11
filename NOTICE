@@ -37,6 +37,20 @@ fetches the client libraries named in qnx/showcase/go.mod. No source of
 these projects is distributed here beyond the context lines of the
 patches.
 
+patches/libs/ holds patches that add qnx to four Go libraries:
+
+  - go-isatty v0.0.24, https://github.com/mattn/go-isatty, MIT License
+  - pty v1.1.24, https://github.com/creack/pty, MIT License
+  - golang.org/x/term v0.49.0, https://go.googlesource.com/term,
+    Copyright 2009 The Go Authors, BSD 3-Clause license
+  - golang.org/x/net v0.65.0, https://go.googlesource.com/net,
+    Copyright 2009 The Go Authors, BSD 3-Clause license
+
+Each of these patches is offered under the license of the project it
+applies to. scripts/libs-fetch.sh fetches the four at the commits pinned
+in qnx/libs/VERSIONS. No source of these projects is distributed here
+beyond the context lines of the patches.
+
 QNX is a trademark of BlackBerry Limited. This project is not affiliated
 with or endorsed by BlackBerry or QNX. No QNX SDP files are distributed in
 this repository. The QEMU targets, the C programs and cgo need your own

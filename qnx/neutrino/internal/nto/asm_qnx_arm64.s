@@ -276,3 +276,28 @@ TEXT libc_procmgr_ability_lookup_trampoline<>(SB),NOSPLIT,$0-0
 	JMP	libc_procmgr_ability_lookup(SB)
 GLOBL	·libc_procmgr_ability_lookup_trampoline_addr(SB), RODATA, $8
 DATA	·libc_procmgr_ability_lookup_trampoline_addr(SB)/8, $libc_procmgr_ability_lookup_trampoline<>(SB)
+
+TEXT libc_ThreadCtl_r_trampoline<>(SB),NOSPLIT,$0-0
+	JMP	libc_ThreadCtl_r(SB)
+GLOBL	·libc_ThreadCtl_r_trampoline_addr(SB), RODATA, $8
+DATA	·libc_ThreadCtl_r_trampoline_addr(SB)/8, $libc_ThreadCtl_r_trampoline<>(SB)
+
+TEXT libc_SchedGetCpuNum_trampoline<>(SB),NOSPLIT,$0-0
+	JMP	libc_SchedGetCpuNum(SB)
+GLOBL	·libc_SchedGetCpuNum_trampoline_addr(SB), RODATA, $8
+DATA	·libc_SchedGetCpuNum_trampoline_addr(SB)/8, $libc_SchedGetCpuNum_trampoline<>(SB)
+
+TEXT libc_sched_get_priority_min_trampoline<>(SB),NOSPLIT,$0-0
+	JMP	libc_sched_get_priority_min(SB)
+GLOBL	·libc_sched_get_priority_min_trampoline_addr(SB), RODATA, $8
+DATA	·libc_sched_get_priority_min_trampoline_addr(SB)/8, $libc_sched_get_priority_min_trampoline<>(SB)
+
+TEXT libc_sched_get_priority_max_trampoline<>(SB),NOSPLIT,$0-0
+	JMP	libc_sched_get_priority_max(SB)
+GLOBL	·libc_sched_get_priority_max_trampoline_addr(SB), RODATA, $8
+DATA	·libc_sched_get_priority_max_trampoline_addr(SB)/8, $libc_sched_get_priority_max_trampoline<>(SB)
+
+TEXT libc_sysconf_trampoline<>(SB),NOSPLIT,$0-0
+	JMP	libc_sysconf(SB)
+GLOBL	·libc_sysconf_trampoline_addr(SB), RODATA, $8
+DATA	·libc_sysconf_trampoline_addr(SB)/8, $libc_sysconf_trampoline<>(SB)

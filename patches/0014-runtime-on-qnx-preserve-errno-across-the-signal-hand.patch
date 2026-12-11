@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Mon, 7 Dec 2026 00:00:00 +0000
-Subject: [PATCH 14/22] runtime: on qnx, preserve errno across the signal
+Subject: [PATCH 14/25] runtime: on qnx, preserve errno across the signal
  handler
 
 sigtramp did not save errno, and neither does the libc stub that calls
@@ -16,10 +16,10 @@ therefore does not depend on g and also covers C threads in a cgo
 program.
 
 diff --git a/src/runtime/sys_qnx_amd64.s b/src/runtime/sys_qnx_amd64.s
-index ed8ee19391..3639dbfefe 100644
+index f44375a3b7..7e1ce7cc34 100644
 --- a/src/runtime/sys_qnx_amd64.s
 +++ b/src/runtime/sys_qnx_amd64.s
-@@ -65,26 +65,49 @@ TEXT runtime·sigfwd(SB),NOSPLIT,$0-32
+@@ -64,26 +64,49 @@ TEXT runtime·sigfwd(SB),NOSPLIT,$0-32
  // sigtramp is installed with sigaction(SA_SIGINFO) and called by the
  // kernel or libc as handler(int signo, siginfo_t *info, void *ucontext).
  // Called using C ABI.
@@ -79,7 +79,7 @@ index ed8ee19391..3639dbfefe 100644
  	POP_REGS_HOST_TO_ABI0()
  	RET
 diff --git a/src/runtime/sys_qnx_arm64.s b/src/runtime/sys_qnx_arm64.s
-index 632f29cd08..d05fa94435 100644
+index f0c11ef443..97eaf89ff3 100644
 --- a/src/runtime/sys_qnx_arm64.s
 +++ b/src/runtime/sys_qnx_arm64.s
 @@ -60,22 +60,42 @@ TEXT runtime·sigfwd(SB),NOSPLIT,$0-32

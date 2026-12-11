@@ -15,10 +15,10 @@ import (
 // The vectored forms of Send, Reply, Read and Write take the message in
 // several buffers, like an iov_t array in C. The kernel gathers the parts
 // in order, or scatters into them. A header and a payload then need not be
-// copied into one buffer first. Up to maxStackParts parts are passed
-// without allocating.
+// copied into one buffer first.
 
-// maxStackParts is the number of parts passed in an array on the stack.
+// maxStackParts is the number of parts passed in an array on the stack,
+// without allocating.
 const maxStackParts = 8
 
 // iovecs fills a with the parts of b, or allocates if b has more parts
@@ -69,10 +69,8 @@ func (c *Connection) SendV(msg, reply [][]byte) (int, error) {
 }
 
 // ReplyV is Reply with the reply data gathered from parts (MsgReplyv).
-// status must not be negative (see Reply). MsgReplyv does not block, like
-// MsgReply. The client is waiting for the reply, so the kernel copies the
-// data immediately. ReplyV calls it without blocking signals, as Reply
-// does.
+// status must not be negative (see Reply). ReplyV calls MsgReplyv without
+// blocking signals, as Reply does.
 func (r ReceiveID) ReplyV(status int, parts [][]byte) error {
 	if status < 0 {
 		return errnoErr("MsgReplyv", syscall.EINVAL)

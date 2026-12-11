@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Tue, 1 Dec 2026 12:05:00 +0000
-Subject: [PATCH 05/22] syscall: add qnx/amd64 and qnx/arm64
+Subject: [PATCH 05/25] syscall: add qnx/amd64 and qnx/arm64
 
 Implement package syscall for QNX OS 8.0 on top of libc, like darwin and
 openbsd. Every function calls a libc symbol through a trampoline
@@ -70,7 +70,10 @@ as / and /proc are merged by libc's readdir, while reading the
 descriptor returns the entries of one resource manager only. ReadDirent
 follows darwin's Getdirentries. It opens a new stream for each call and
 skips the entries that earlier calls returned. The skip count is kept
-per descriptor and cleared by Close and by Seek to the start.
+per descriptor and cleared by Close and by Seek to the start. It is kept
+with the device and inode of the directory, so that a descriptor number
+that Dup2 gave to another directory starts at the first entry of that
+directory (TestReadDirentAfterDup2).
 
 Fsync and Fdatasync of a directory fail with EINVAL on an O_DIRECTORY
 descriptor. They then sync the directory through a descriptor opened
@@ -94,6 +97,9 @@ are:
 
   - connect, because the connection goes on and callers treat EINTR as
     in progress
+
+  - dup2, pathconf and fpathconf, for the reasons that mksyscall.pl
+    gives
 
   - calls that wait for a time or a signal, such as select and
     nanosleep, because their timeout would start again
@@ -365,12 +371,90 @@ index 0000000000..616e46657d
 +// func Syscall9(trap, a1, a2, a3, a4, a5, a6, a7, a8, a9 uintptr) (r1, r2 uintptr, err Errno)
 +TEXT	·Syscall9(SB),NOSPLIT,$0-104
 +	JMP	·syscall9Internal(SB)
+diff --git a/src/syscall/dirent_qnx_test.go b/src/syscall/dirent_qnx_test.go
+new file mode 100644
+index 0000000000..cabea85d84
+--- /dev/null
++++ b/src/syscall/dirent_qnx_test.go
+@@ -0,0 +1,72 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package syscall_test
++
++import (
++	"fmt"
++	"os"
++	"path/filepath"
++	"slices"
++	"syscall"
++	"testing"
++)
++
++// TestReadDirentAfterDup2 checks that ReadDirent starts at the first
++// entry of a directory that has got the descriptor number of another
++// directory through Dup2. ReadDirent keeps its position per descriptor
++// number, and Dup2 does not go through Close.
++func TestReadDirentAfterDup2(t *testing.T) {
++	a, b := t.TempDir(), t.TempDir()
++	for i := 0; i < 20; i++ {
++		if err := os.WriteFile(filepath.Join(a, fmt.Sprintf("a%02d", i)), nil, 0o666); err != nil {
++			t.Fatal(err)
++		}
++	}
++	want := []string{"b0", "b1", "b2"}
++	for _, name := range want {
++		if err := os.WriteFile(filepath.Join(b, name), nil, 0o666); err != nil {
++			t.Fatal(err)
++		}
++	}
++	fda, err := syscall.Open(a, syscall.O_RDONLY, 0)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer syscall.Close(fda)
++	fdb, err := syscall.Open(b, syscall.O_RDONLY, 0)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer syscall.Close(fdb)
++
++	// Read a part of a. The buffer has room for fewer than 20 entries.
++	buf := make([]byte, 256)
++	n, err := syscall.ReadDirent(fda, buf)
++	if err != nil || n == 0 {
++		t.Fatalf("ReadDirent(a) = %d, %v", n, err)
++	}
++	if _, cnt, _ := syscall.ParseDirent(buf[:n], -1, nil); cnt < len(want)+2 || cnt >= 20 {
++		t.Fatalf("the first ReadDirent returned %d entries, the test needs more than %d and fewer than 20", cnt, len(want)+2)
++	}
++
++	if err := syscall.Dup2(fdb, fda); err != nil {
++		t.Fatal(err)
++	}
++	var names []string
++	for {
++		n, err := syscall.ReadDirent(fda, buf)
++		if err != nil {
++			t.Fatal(err)
++		}
++		if n == 0 {
++			break
++		}
++		_, _, names = syscall.ParseDirent(buf[:n], -1, names)
++	}
++	slices.Sort(names)
++	if !slices.Equal(names, want) {
++		t.Errorf("after Dup2, ReadDirent returned %q, want %q", names, want)
++	}
++}
 diff --git a/src/syscall/dirfd_qnx.go b/src/syscall/dirfd_qnx.go
 new file mode 100644
-index 0000000000..7001a13471
+index 0000000000..8c30bf8cbb
 --- /dev/null
 +++ b/src/syscall/dirfd_qnx.go
-@@ -0,0 +1,280 @@
+@@ -0,0 +1,289 @@
 +// Copyright 2026 The Go Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style
 +// license that can be found in the LICENSE file.
@@ -430,27 +514,39 @@ index 0000000000..7001a13471
 +// ReadDirent reads directory entries from fd into buf, as struct dirent
 +// records for ParseDirent.
 +//
-+// Reading the descriptor does not work in general. read(2) fails with
-+// EISDIR. _readx(_IO_XTYPE_READDIR) fails on O_DIRECTORY descriptors with
-+// ENOSYS, and it returns only one resource manager's part of a union
-+// directory. Only libc's directory streams give the whole directory.
-+// So ReadDirent simulates it, like darwin's Getdirentries. Each call opens
-+// a new stream on the directory, skips the entries returned by earlier
-+// calls and copies as many as fit. darwin keeps that count in the
-+// descriptor's file offset. lseek fails on QNX directory descriptors, so
-+// the count is kept in direntSkip, keyed by descriptor. Close and a rewind
-+// with Seek clear it. Like the darwin version, ReadDirent costs time
-+// quadratic in the directory size, and a directory changed between calls
-+// may return entries twice or not at all. Package os does not use
-+// ReadDirent. It keeps one libc stream per open directory.
++// Reading the descriptor does not work in general.
++// _readx(_IO_XTYPE_READDIR) fails on O_DIRECTORY descriptors with ENOSYS,
++// and it returns only one resource manager's part of a union directory
++// (qnx/tests/facts/dirfd.c). Only libc's directory streams give the whole
++// directory. So ReadDirent simulates it, like darwin's Getdirentries.
++// Each call opens a new stream on the directory, skips the entries
++// returned by earlier calls and copies as many as fit. darwin keeps that
++// count in the descriptor's file offset. lseek fails on QNX directory
++// descriptors, so the count is kept in direntSkip, keyed by descriptor.
++// Close and a rewind with Seek clear it. The count is kept with the
++// device and inode of the directory, and is not used for another
++// directory that has got the descriptor number since, for example
++// through Dup2. Like the darwin version,
++// ReadDirent costs time quadratic in the directory size, and a directory
++// changed between calls may return entries twice or not at all. Package
++// os does not use ReadDirent. It keeps one libc stream per open directory.
 +func ReadDirent(fd int, buf []byte) (n int, err error) {
 +	direntSkip.Lock()
-+	skip := direntSkip.m[fd]
++	pos := direntSkip.m[fd]
 +	direntSkip.Unlock()
 +
 +	fd2, err := rawOpenat(fd, ".", O_RDONLY|O_DIRECTORY|O_CLOEXEC, 0)
 +	if err != nil {
 +		return 0, err
++	}
++	var st Stat_t
++	if err := Fstat(fd2, &st); err != nil {
++		Close(fd2)
++		return 0, err
++	}
++	skip := pos.cnt
++	if pos.dev != uint64(st.Dev) || pos.ino != uint64(st.Ino) {
++		skip = 0
 +	}
 +	d, err := fdopendir(fd2) // takes ownership of fd2
 +	if err != nil {
@@ -487,12 +583,19 @@ index 0000000000..7001a13471
 +
 +	direntSkip.Lock()
 +	if direntSkip.m == nil {
-+		direntSkip.m = make(map[int]int64)
++		direntSkip.m = make(map[int]direntPos)
 +	}
-+	direntSkip.m[fd] = cnt
++	direntSkip.m[fd] = direntPos{dev: uint64(st.Dev), ino: uint64(st.Ino), cnt: cnt}
 +	direntSkip.count.Store(int32(len(direntSkip.m)))
 +	direntSkip.Unlock()
 +	return n, nil
++}
++
++// direntPos is the number of entries that ReadDirent has returned for
++// the directory with this device and inode.
++type direntPos struct {
++	dev, ino uint64
++	cnt      int64
 +}
 +
 +// direntSkip records, per descriptor, how many entries ReadDirent has
@@ -500,7 +603,7 @@ index 0000000000..7001a13471
 +// can skip the lock when the table is empty.
 +var direntSkip struct {
 +	sync.Mutex
-+	m     map[int]int64
++	m     map[int]direntPos
 +	count atomic.Int32
 +}
 +
@@ -516,24 +619,13 @@ index 0000000000..7001a13471
 +
 +// Close closes fd and forgets its ReadDirent position.
 +//
-+// On QNX, close sends a message (_IO_CLOSE) to the server of the
-+// descriptor. When a signal ends the wait for that server, the C
-+// library's close returns EINTR and keeps the descriptor. There are two
-+// cases. The server may not have received the message, because it was
-+// busy with other requests. Or the channel has no _NTO_CHF_UNBLOCK, and
-+// the server has received the message but could not reply. Steps 2, 3
-+// and 5 of qnx/tests/facts/closeintr.c show these cases. Go installs its
-+// signal handlers without SA_RESTART, which QNX does not have, and it
-+// preempts goroutines with a signal. A close that returned EINTR would
-+// leave the descriptor and the server's open file behind, and
-+// os.File.Close would report "interrupted function call". So Close
-+// closes again until the call is not interrupted. The C library does the
-+// same in closedir, fclose and the other functions that close a
-+// descriptor themselves (step 8). Until then the descriptor is still
-+// allocated, so its number cannot have been given to another open. EBADF
-+// from a repeated close means that the server acted on the first message
-+// and has no open file for the connection any more. The C library has
-+// then released the descriptor, and Close reports success.
++// On QNX, close is a message to the server of the descriptor. A signal
++// can make it fail with EINTR and leave the descriptor open
++// (qnx/tests/facts/closeintr.c, steps 2, 3 and 5). So Close closes again
++// until the call is not interrupted. The descriptor stays allocated until
++// then, so its number cannot have been given to another open. EBADF from a
++// repeated close means that the first one took effect, and Close reports
++// success.
 +func Close(fd int) (err error) {
 +	forgetDirent(fd)
 +	err = rawClose(fd)
@@ -597,7 +689,8 @@ index 0000000000..7001a13471
 +// (dirUpgrade), so a plain call always fails for a directory. Programs
 +// sync a directory to make a new entry in it durable. The same directory
 +// can be synced through a descriptor opened without O_DIRECTORY, which
-+// openat(fd, ".", O_RDONLY) gives. libc's opendir uses O_DIRECTORY too
++// openat(fd, ".", O_RDONLY) gives. A descriptor from libc's opendir has
++// O_DIRECTORY as well and fails in the same way
 +// (qnx/tests/facts/dirsync.c). So on EINVAL for a directory, both
 +// functions sync it through such a descriptor. A regular file takes the
 +// first call only. Some file systems sync no directory at all, such as
@@ -653,7 +746,7 @@ index 0000000000..7001a13471
 +//sys	rawFdatasync(fd int) (err error) = SYS_fdatasync
 diff --git a/src/syscall/eintr_qnx_test.go b/src/syscall/eintr_qnx_test.go
 new file mode 100644
-index 0000000000..d57216bb6f
+index 0000000000..308c178d98
 --- /dev/null
 +++ b/src/syscall/eintr_qnx_test.go
 @@ -0,0 +1,248 @@
@@ -687,8 +780,8 @@ index 0000000000..d57216bb6f
 +//
 +// For about a second, and longer on a slow machine until a child has
 +// exited, a helper process sends SIGUSR1 to this one as fast as it can,
-+// and children start and exit (SIGCHLD). Meanwhile goroutines
-+// make file calls and socket calls, and none may fail with EINTR. The file
++// and children start and exit (SIGCHLD). Meanwhile goroutines make file
++// calls and socket calls, and none may fail with EINTR. The file
 +// calls are fstat, open, read and a flock that waits for another
 +// descriptor's lock. The test counts the signals with signal.Notify,
 +// and it also fails if no SIGUSR1 or no SIGCHLD arrived during the run.
@@ -1259,10 +1352,10 @@ index f5a60f9529..ed2db7cec7 100644
  
 diff --git a/src/syscall/linkname_qnx.go b/src/syscall/linkname_qnx.go
 new file mode 100644
-index 0000000000..1d20d42317
+index 0000000000..064a5a9094
 --- /dev/null
 +++ b/src/syscall/linkname_qnx.go
-@@ -0,0 +1,40 @@
+@@ -0,0 +1,35 @@
 +// Copyright 2026 The Go Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style
 +// license that can be found in the LICENSE file.
@@ -1276,6 +1369,7 @@ index 0000000000..1d20d42317
 +//go:linkname unlinkat
 +//go:linkname openat
 +//go:linkname fstatat
++//go:linkname fcntl
 +
 +// used by os and internal/poll (directory streams)
 +//go:linkname fdopendir
@@ -1285,18 +1379,12 @@ index 0000000000..1d20d42317
 +// used by time (the configured time zone)
 +//go:linkname confstr
 +
-+// golang.org/x/sys/unix refers to these from assembly on darwin and the
-+// BSDs (asm_bsd_$GOARCH.s), so they stay linknamed as they are there. Its
-+// qnx port does not use them. It calls these entry points of the runtime
-+// directly, through go:linkname to syscall.syscall and so on:
-+//
-+//   - syscall, syscallX and syscallPtr
-+//   - syscall6 and syscall6X
-+//   - rawSyscall, rawSyscall6 and rawSyscall6X
-+//
-+// runtime/sys_qnx.go pushes these names into package syscall. On qnx the
-+// exported functions take a system call number, which QNX does not have,
-+// and always fail with ENOSYS (asm_qnx_$GOARCH.s, syscall_qnx.go).
++// These stay linknamed as on darwin and the BSDs, where
++// golang.org/x/sys/unix refers to them from assembly (asm_bsd_$GOARCH.s).
++// On qnx they take a system call number, which QNX does not have, and
++// always fail with ENOSYS. The qnx port of golang.org/x/sys/unix calls the
++// runtime's entry points instead (syscall.syscall and the others that
++// runtime/sys_qnx.go pushes into this package).
 +//
 +//go:linkname Syscall
 +//go:linkname Syscall6
@@ -1437,7 +1525,7 @@ index 48d3511f54..741939590b 100644
  		// Keep pre-FreeBSD 10 / non-POSIX 2008 names for timespec fields
  		re := regexp.MustCompile("(A|M|C|Birth)tim\\s+Timespec")
 diff --git a/src/syscall/mksyscall.pl b/src/syscall/mksyscall.pl
-index 6be94c9c44..d688b5b30c 100755
+index 6be94c9c44..6c02e92af8 100755
 --- a/src/syscall/mksyscall.pl
 +++ b/src/syscall/mksyscall.pl
 @@ -29,6 +29,41 @@ my $darwin = 0;
@@ -1445,8 +1533,7 @@ index 6be94c9c44..d688b5b30c 100755
  my $netbsd = 0;
  my $dragonfly = 0;
 +my $qnx = 0;
-+# On QNX the BSD socket API is in libsocket.so.4, not in libc.so.6
-+# (nm -D on the SDP 8.0 libraries).
++# On QNX the BSD socket API is in libsocket.so.4, not in libc.so.6.
 +my %qnx_libsocket = map { $_ => 1 } qw(
 +	accept accept4 bind connect getpeername getsockname getsockopt listen
 +	recvfrom recvmsg sendmsg sendto setsockopt shutdown socket socketpair
@@ -1459,7 +1546,8 @@ index 6be94c9c44..d688b5b30c 100755
 +# EINTR, as SA_RESTART does on other systems. The libc functions below are
 +# not restarted, because SA_RESTART would not restart them either or
 +# because they need separate handling:
-+# - close, because syscall.Close in dirfd_qnx.go closes again.
++# - close, because syscall.Close in dirfd_qnx.go retries close itself
++#   after EINTR.
 +# - closedir, because it frees the stream even when it fails.
 +# - connect, because the connection goes on and callers handle EINTR.
 +# - dup2, because it can fail with EINTR after it has closed the target.
@@ -1554,7 +1642,7 @@ index 845bd9df99..dc5a9102ff 100644
  
 diff --git a/src/syscall/spawn_qnx.go b/src/syscall/spawn_qnx.go
 new file mode 100644
-index 0000000000..5e19c6a403
+index 0000000000..9dc05edb5c
 --- /dev/null
 +++ b/src/syscall/spawn_qnx.go
 @@ -0,0 +1,275 @@
@@ -1807,8 +1895,8 @@ index 0000000000..5e19c6a403
 +	return open
 +}
 +
-+// Trampolines (asm_qnx_$GOARCH.s) and imports. nm -D lists all of these
-+// functions in libc.so.6.
++// Trampolines (asm_qnx_$GOARCH.s) and imports. All of these functions are
++// in libc.so.6.
 +
 +func libc_posix_spawn_trampoline()
 +func libc_posix_spawnattr_init_trampoline()
@@ -1988,10 +2076,10 @@ index 0000000000..07d2283ede
 +}
 diff --git a/src/syscall/syscall_qnx.go b/src/syscall/syscall_qnx.go
 new file mode 100644
-index 0000000000..7349a085a3
+index 0000000000..8a3ad075ad
 --- /dev/null
 +++ b/src/syscall/syscall_qnx.go
-@@ -0,0 +1,891 @@
+@@ -0,0 +1,885 @@
 +// Copyright 2026 The Go Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style
 +// license that can be found in the LICENSE file.
@@ -2009,9 +2097,8 @@ index 0000000000..7349a085a3
 +//
 +// The socket layer (io-sock) is derived from FreeBSD, so the socket code
 +// follows syscall_bsd.go. Process and file-system details are specific to
-+// QNX. The list of available symbols comes from nm -D on the SDP 8.0
-+// libc.so.6. Layouts and constants come from cgo -godefs and mkerrors.sh,
-+// run against the SDP headers.
++// QNX. Layouts and constants come from cgo -godefs and mkerrors.sh, run
++// against the SDP headers.
 +
 +package syscall
 +
@@ -2048,20 +2135,15 @@ index 0000000000..7349a085a3
 +// other systems never return EINTR, such as fstat and lseek (qnx8-go
 +// reproducer qnx/tests/facts/eintr.c). The generated wrapper of every
 +// //sys function therefore restarts the call while it fails with EINTR.
-+// The exceptions are close, closedir, connect and the calls that wait for
-+// a time (%qnx_norestart in mksyscall.pl).
++// The exceptions are close, closedir, connect, dup2, pathconf, fpathconf
++// and the calls that wait for a time or for a signal (%qnx_norestart in
++// mksyscall.pl).
 +//
-+// Functions declared //sysnb are kernel calls that neither block nor wait
-+// for a server, as their code in the SDP 8.0 libc.so.6 shows:
-+//
-+//   - getpid reads thread-local data.
-+//   - gettimeofday reads the system page.
-+//   - getuid, geteuid, getgid, getegid and getgroups call
-+//     ConnectClientInfo.
-+//   - settimeofday calls ClockTime.
-+//
-+// fork stays //sysnb, as it does on the other systems. Only the child side
-+// of exec (exec_qnx.go) calls it, through the trampoline.
++// Functions declared //sysnb are called without entersyscall and are not
++// restarted. They are getpid, gettimeofday, settimeofday, getgroups and
++// the calls that return user and group IDs. fork stays //sysnb, as it does
++// on the other systems. Only the child side of exec (exec_qnx.go) calls
++// it, through the trampoline.
 +
 +// Indirect system calls (Syscall(SYS_xxx, ...)) do not exist on QNX,
 +// because QNX has no system call number table for programs to use.
@@ -2951,7 +3033,7 @@ index 0000000000..a3a813a87e
 +}
 diff --git a/src/syscall/types_qnx.go b/src/syscall/types_qnx.go
 new file mode 100644
-index 0000000000..340f0218df
+index 0000000000..26e38bfa1d
 --- /dev/null
 +++ b/src/syscall/types_qnx.go
 @@ -0,0 +1,215 @@
@@ -2970,7 +3052,7 @@ index 0000000000..340f0218df
 +
 +QNX's socket layer (io-sock) is derived from FreeBSD, so the socket
 +structures are BSD-style (sockaddr has sa_len). Everything else is QNX's
-+own and must be taken from here, not from another system.
++own and is generated from the SDP 8.0 headers.
 +*/
 +
 +// +godefs map struct_in_addr [4]byte /* in_addr */

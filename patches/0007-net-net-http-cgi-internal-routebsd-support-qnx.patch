@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Tue, 1 Dec 2026 12:07:00 +0000
-Subject: [PATCH 07/22] net, internal/routebsd: support qnx
+Subject: [PATCH 07/25] net, net/http/cgi, internal/routebsd: support qnx
 
 The io-sock network stack of QNX derives from FreeBSD. Package net uses
 the BSD socket option code, kern.ipc.somaxconn for the listen backlog,
@@ -23,6 +23,12 @@ SDP 8.0 <net/if.h>.
 
 net.Interfaces, Addrs and MulticastAddrs on QNX 8.0 match the output of
 ifconfig -a.
+
+net/http/cgi passes LD_LIBRARY_PATH to the CGI process on qnx, as on
+linux and the BSDs. The QNX dynamic linker reads it, and a CGI program
+that needs a library from a directory named there does not start
+without it. TestInheritLDLibraryPath checks that the child gets the
+variable.
 
 diff --git a/src/internal/routebsd/address.go b/src/internal/routebsd/address.go
 index aa1bc21d3f..13f734d4bf 100644
@@ -234,6 +240,62 @@ index 0000000000..4be8a9e6d6
 +		syscall.RTM_NEWMADDR: ifmam,
 +		syscall.RTM_DELMADDR: ifmam,
 +	}
++}
+diff --git a/src/net/http/cgi/host.go b/src/net/http/cgi/host.go
+index c03fabb807..64d8eec47d 100644
+--- a/src/net/http/cgi/host.go
++++ b/src/net/http/cgi/host.go
+@@ -39,7 +39,7 @@ var osDefaultInheritEnv = func() []string {
+ 	switch runtime.GOOS {
+ 	case "darwin", "ios":
+ 		return []string{"DYLD_LIBRARY_PATH"}
+-	case "android", "linux", "freebsd", "netbsd", "openbsd":
++	case "android", "linux", "freebsd", "netbsd", "openbsd", "qnx":
+ 		return []string{"LD_LIBRARY_PATH"}
+ 	case "hpux":
+ 		return []string{"LD_LIBRARY_PATH", "SHLIB_PATH"}
+diff --git a/src/net/http/cgi/host_qnx_test.go b/src/net/http/cgi/host_qnx_test.go
+new file mode 100644
+index 0000000000..d5398234a2
+--- /dev/null
++++ b/src/net/http/cgi/host_qnx_test.go
+@@ -0,0 +1,37 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package cgi
++
++import (
++	"internal/testenv"
++	"os"
++	"path/filepath"
++	"testing"
++)
++
++// TestInheritLDLibraryPath checks that on qnx the CGI process gets the
++// LD_LIBRARY_PATH of the server, which the dynamic linker reads. The test
++// adds a directory that does not exist, which the dynamic linker skips.
++func TestInheritLDLibraryPath(t *testing.T) {
++	testenv.MustHaveExec(t)
++	v := "/qnx8go-cgi-test-nonexistent"
++	if old := os.Getenv("LD_LIBRARY_PATH"); old != "" {
++		v = old + ":" + v
++	}
++	t.Setenv("LD_LIBRARY_PATH", v)
++
++	cgifile, _ := filepath.Abs("testdata/test.cgi")
++	cwd, _ := os.Getwd()
++	h := &Handler{
++		Path: os.Args[0],
++		Root: "/test.cgi",
++		Dir:  cwd,
++		Env:  []string{"SCRIPT_FILENAME=" + cgifile},
++	}
++	expectedMap := map[string]string{
++		"env-LD_LIBRARY_PATH": v,
++	}
++	runCgiTest(t, h, "GET /test.cgi HTTP/1.0\nHost: example.com\n\n", expectedMap)
 +}
 diff --git a/src/net/interface_bsd.go b/src/net/interface_bsd.go
 index 0861610f16..f901cae943 100644

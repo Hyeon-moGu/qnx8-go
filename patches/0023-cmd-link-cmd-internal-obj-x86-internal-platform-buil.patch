@@ -1,0 +1,166 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Fri, 11 Dec 2026 09:49:55 +0900
+Subject: [PATCH 23/25] cmd/link, cmd/internal/obj/x86, internal/platform:
+ -buildmode=pie on qnx
+
+Position-independent executables for qnx/amd64 and qnx/arm64, with the
+internal linker and, for cgo programs, with the C linker of the SDP.
+The default build mode stays exe.
+
+QNX loads a position-independent executable at another address in each
+run. It starts one that has the layout of the SDP's linker, with text
+and read-only data in one load segment and data in a second one. A Go
+program with text and read-only data in load segments of their own, the
+layout of this build mode elsewhere, did not start. The rule the loader
+applies is not known. So for this build mode the linker lets one
+program header cover the text and rodata segments and one the relro and
+data segments. PT_GNU_RELRO is written as before.
+
+On amd64 the assembler wrote the one-instruction access to the TLS
+slot of g without a relocation when -shared is set, as it does for the
+systems where the linker rewrites that access. qnx has no shared
+library build modes, so the access keeps the local exec relocation, as
+on darwin. On arm64 the linker accepts R_ARM64_TLS_IE for qnx and
+relaxes it to local exec, as for linux.
+
+qnx/tests/facts/pieseg in qnx8-go shows which C programs the loader
+refuses.
+
+diff --git a/src/cmd/dist/test.go b/src/cmd/dist/test.go
+index 321eeb88c4..bea870c25e 100644
+--- a/src/cmd/dist/test.go
++++ b/src/cmd/dist/test.go
+@@ -1834,6 +1834,7 @@ func buildModeSupported(compiler, buildmode, goos, goarch string) bool {
+ 			"ios/amd64", "ios/arm64",
+ 			"aix/ppc64",
+ 			"openbsd/arm64",
++			"qnx/amd64", "qnx/arm64",
+ 			"windows/386", "windows/amd64", "windows/arm64":
+ 			return true
+ 		}
+diff --git a/src/cmd/internal/obj/x86/asm6.go b/src/cmd/internal/obj/x86/asm6.go
+index d0c1d30b0c..30dc405fff 100644
+--- a/src/cmd/internal/obj/x86/asm6.go
++++ b/src/cmd/internal/obj/x86/asm6.go
+@@ -3555,7 +3555,10 @@ func vaddr(ctxt *obj.Link, p *obj.Prog, a *obj.Addr, r *obj.Reloc) int64 {
+ 			log.Fatalf("reloc")
+ 		}
+ 
+-		if !ctxt.Flag_shared || isAndroid || ctxt.Headtype == objabi.Hdarwin {
++		// On qnx -shared is only used for position-independent
++		// executables, and in an executable the offset of g from
++		// the thread pointer is known when it is linked.
++		if !ctxt.Flag_shared || isAndroid || ctxt.Headtype == objabi.Hdarwin || ctxt.Headtype == objabi.Hqnx {
+ 			r.Type = objabi.R_TLS_LE
+ 			r.Siz = 4
+ 			r.Off = -1 // caller must fill in
+diff --git a/src/cmd/link/internal/arm64/asm.go b/src/cmd/link/internal/arm64/asm.go
+index 9864788e1b..ea8891d7e6 100644
+--- a/src/cmd/link/internal/arm64/asm.go
++++ b/src/cmd/link/internal/arm64/asm.go
+@@ -956,7 +956,7 @@ func archreloc(target *ld.Target, ldr *loader.Loader, syms *ld.ArchSyms, r loade
+ 			// We are linking the final executable, so we
+ 			// can optimize any TLS IE relocation to LE.
+ 
+-			if !target.IsLinux() {
++			if !target.IsLinux() && !target.IsQnx() {
+ 				ldr.Errorf(s, "TLS reloc on unsupported OS %v", target.HeadType)
+ 			}
+ 
+diff --git a/src/cmd/link/internal/ld/elf.go b/src/cmd/link/internal/ld/elf.go
+index bd53219e9f..484936c07c 100644
+--- a/src/cmd/link/internal/ld/elf.go
++++ b/src/cmd/link/internal/ld/elf.go
+@@ -1183,6 +1183,24 @@ func elfphload(seg *sym.Segment) *ElfPhdr {
+ 	return ph
+ }
+ 
++// elfphextend makes the load segment ph cover seg too. The segment
++// follows the ones that ph covers, in the file and in memory, and only
++// the last segment that ph covers may be longer in memory than in the
++// file.
++func elfphextend(ph *ElfPhdr, seg *sym.Segment) {
++	if seg.Vaddr-seg.Fileoff != ph.Vaddr-ph.Off || seg.Vaddr < ph.Vaddr+ph.Memsz || ph.Memsz != ph.Filesz {
++		Exitf("cannot put the segment at %#x into the load segment at %#x", seg.Vaddr, ph.Vaddr)
++	}
++	if seg.Rwx&2 != 0 {
++		ph.Flags |= elf.PF_W
++	}
++	if seg.Rwx&1 != 0 {
++		ph.Flags |= elf.PF_X
++	}
++	ph.Memsz = seg.Vaddr + seg.Length - ph.Vaddr
++	ph.Filesz = seg.Fileoff + seg.Filelen - ph.Off
++}
++
+ func elfphrelro(seg *sym.Segment) {
+ 	ph := newElfPhdr()
+ 	ph.Type = elf.PT_GNU_RELRO
+@@ -1909,15 +1927,38 @@ func asmbElf(ctxt *Link) {
+ 
+ 	// Additions to the reserved area must be above this line.
+ 
+-	elfphload(&Segtext)
+-	if len(Segrodata.Sections) > 0 {
+-		elfphload(&Segrodata)
+-	}
+-	if len(Segrelrodata.Sections) > 0 {
+-		elfphload(&Segrelrodata)
+-		elfphrelro(&Segrelrodata)
++	if ctxt.HeadType == objabi.Hqnx && ctxt.BuildMode == BuildModePIE {
++		// QNX starts a position-independent executable that has the
++		// layout of the SDP's linker: one load segment for text and
++		// read-only data and one for data. A Go program with the
++		// layout this mode has elsewhere, text and read-only data in
++		// load segments of their own, did not start. The rule the
++		// loader applies is not known. qnx/tests/facts/pieseg in
++		// qnx8-go shows which C programs it refuses. So one program
++		// header covers the text and rodata segments, and one the
++		// relro and data segments.
++		ph := elfphload(&Segtext)
++		if len(Segrodata.Sections) > 0 {
++			elfphextend(ph, &Segrodata)
++		}
++		if len(Segrelrodata.Sections) > 0 {
++			ph = elfphload(&Segrelrodata)
++			elfphrelro(&Segrelrodata)
++			elfphextend(ph, &Segdata)
++		} else {
++			elfphload(&Segdata)
++		}
++	} else {
++		elfphload(&Segtext)
++		if len(Segrodata.Sections) > 0 {
++			elfphload(&Segrodata)
++		}
++		if len(Segrelrodata.Sections) > 0 {
++			elfphload(&Segrelrodata)
++			elfphrelro(&Segrelrodata)
++		}
++		elfphload(&Segdata)
+ 	}
+-	elfphload(&Segdata)
+ 
+ 	// Dynamic linking sections
+ 	if !*FlagD {
+diff --git a/src/internal/platform/supported.go b/src/internal/platform/supported.go
+index 6182e9a69f..ed65f829a0 100644
+--- a/src/internal/platform/supported.go
++++ b/src/internal/platform/supported.go
+@@ -209,6 +209,7 @@ func BuildModeSupported(compiler, buildmode, goos, goarch string) bool {
+ 			"ios/amd64", "ios/arm64",
+ 			"aix/ppc64",
+ 			"openbsd/arm64",
++			"qnx/amd64", "qnx/arm64",
+ 			"windows/386", "windows/amd64", "windows/arm64":
+ 			return true
+ 		}
+@@ -241,6 +242,7 @@ func InternalLinkPIESupported(goos, goarch string) bool {
+ 	case "android/arm64",
+ 		"darwin/amd64", "darwin/arm64",
+ 		"linux/amd64", "linux/arm64", "linux/loong64", "linux/ppc64", "linux/ppc64le", "linux/s390x",
++		"qnx/amd64", "qnx/arm64",
+ 		"windows/386", "windows/amd64", "windows/arm64":
+ 		return true
+ 	}

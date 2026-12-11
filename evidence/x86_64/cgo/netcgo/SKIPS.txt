@@ -44,6 +44,6 @@ net	TestVariousDeadlines4Proc	skipping in short mode
 net	TestUDPConnLocalName	skipping test: no external network in -short mode
 net	TestIPv6LinkLocalUnicastUDP	skipping test: no external network in -short mode
 net	TestLookupGoogleSRV	skipping test: no external network in -short mode
-net	TestLookupGmailNS	skipping test: no external network in -short mode
 net	TestLookupGmailTXT	skipping test: no external network in -short mode
+net	TestLookupGmailNS	skipping test: no external network in -short mode
 net	TestLookupGmailMX	skipping test: no external network in -short mode

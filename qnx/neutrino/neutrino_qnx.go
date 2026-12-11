@@ -63,7 +63,8 @@ const (
 	// (qnx/tests/serverdeath/cclient.c, "coid").
 	ChannelCOIDDisconnect ChannelFlags = nto.NTO_CHF_COID_DISCONNECT
 	// ChannelFixedPriority is _NTO_CHF_FIXED_PRIORITY. With it, receiving
-	// threads do not inherit the priority of the sender (see ServerFlags).
+	// threads do not inherit the priority of the sender (see "Priorities"
+	// in the package documentation).
 	ChannelFixedPriority ChannelFlags = nto.NTO_CHF_FIXED_PRIORITY
 	// ChannelSenderLen is _NTO_CHF_SENDER_LEN.
 	ChannelSenderLen ChannelFlags = nto.NTO_CHF_SENDER_LEN
@@ -75,32 +76,8 @@ const (
 	// ServerFlags are the flags a server should normally use. With them,
 	// the server learns about clients that go away and decides itself how
 	// to answer a client that is interrupted. It also keeps its priority
-	// instead of taking the sender's.
-	//
-	// ChannelFixedPriority is included because of priority inheritance. On
-	// a channel without it, a thread that receives a message takes the
-	// sender's priority, higher or lower than its own. The thread keeps
-	// that priority until it receives again. In Go, goroutines move between
-	// threads. The inherited priority would land on the goroutines that the
-	// scheduler runs on that thread in the meantime, and their work is
-	// unrelated to the client (TestServerPriority, TestPriorityClients).
-	//
-	// A Go server on a channel made with ServerFlags runs at the priority
-	// its process was started with. This holds while no thread of the
-	// process has taken another priority elsewhere, for example from a
-	// channel without ChannelFixedPriority such as the one of Attach. The
-	// flag keeps the priority of a thread, but it does not restore it.
-	//
-	// A server that wants to handle each message at its sender's priority
-	// creates its channel with ChannelUnblock|ChannelDisconnect instead. It
-	// handles the message on the goroutine that received it, locked to its
-	// thread with runtime.LockOSThread. The resmgr package does so with
-	// its option InheritPriority.
-	//
-	// The channel of name_attach, which Attach uses, has ChannelUnblock and
-	// ChannelDisconnect but not ChannelFixedPriority. On QNX 8.0, a signal
-	// to a REPLY-blocked client produces PulseUnblock on it, and a client
-	// that ends produces PulseDisconnect (facts.c, "name-open").
+	// instead of taking the sender's (see "Priorities" in the package
+	// documentation).
 	ServerFlags = ChannelUnblock | ChannelDisconnect | ChannelFixedPriority
 )
 

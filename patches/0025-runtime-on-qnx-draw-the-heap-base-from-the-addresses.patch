@@ -1,0 +1,34 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Fri, 11 Dec 2026 13:46:02 +0900
+Subject: [PATCH 25/25] runtime: on qnx, draw the heap base from the addresses
+ mmap accepts
+
+QNX places a mapping at the address it is asked for only below 1<<39.
+The random heap base is drawn from 46 bits on amd64 and from 47 on
+arm64, so in 255 of 256 processes every one of the 64 heap hints failed.
+Each process then reserved and freed 64 arenas before the system chose
+the place of its first one.
+
+On qnx the base is drawn from 38 bits. The first hint is then used.
+
+diff --git a/src/runtime/malloc.go b/src/runtime/malloc.go
+index 507afa69f0..10d67c105f 100644
+--- a/src/runtime/malloc.go
++++ b/src/runtime/malloc.go
+@@ -578,6 +578,15 @@ func mallocinit() {
+ 		// contiguously. On amd64, there are 48 bits, but the top bit is sign
+ 		// extended, so we throw away another bit, just to be safe.
+ 		randHeapAddrBits := heapAddrBits - 1 - (goarch.IsAmd64 * 1)
++		if GOOS == "qnx" {
++			// QNX places a mapping at the address it is asked
++			// for only below 1<<39 (qnx/tests/facts/mmaphint.c
++			// in qnx8-go). A base drawn from 46 or 47 bits lies
++			// above that in 255 of 256 processes. All 64 hints
++			// then fail, and each process reserves and frees 64
++			// arenas before the system places its first one.
++			randHeapAddrBits = 38
++		}
+ 		if randomizeHeapBase {
+ 			// Generate a random value, and take the bottom heapAddrBits-logHeapArenaBytes
+ 			// bits, using them as the top bits for randHeapBase.

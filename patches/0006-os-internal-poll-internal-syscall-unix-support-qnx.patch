@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Tue, 1 Dec 2026 12:06:00 +0000
-Subject: [PATCH 06/22] os, internal/poll, internal/syscall/unix: support qnx
+Subject: [PATCH 06/25] os, internal/poll, internal/syscall/unix: support qnx
 
   - internal/syscall/unix: the *at functions through libc (at_qnx.go),
     with AT_* and UTIME_OMIT from the QNX SDP 8.0 headers. posix_openpt,
@@ -9,6 +9,10 @@ Subject: [PATCH 06/22] os, internal/poll, internal/syscall/unix: support qnx
     darwin. All four report failure as -1 with errno
     (qnx/tests/facts/pty.c of qnx8-go). These functions repeat their
     libc calls while they fail with EINTR, as package syscall does.
+    Fcntl calls syscall.fcntl and not runtime.fcntl. F_GETFL is a
+    message to the server of the descriptor, which may be a goroutine
+    of the same process, and the call in package syscall gives up the
+    P of the caller while it waits (qnx/tests/selfserve of qnx8-go).
 
   - internal/poll: writev through libc, accept4 with SOCK_CLOEXEC,
     fsync, and libc directory streams (fd_opendir_qnx.go).
@@ -205,7 +209,7 @@ index 0000000000..583c4044e3
 +	JMP	libc__cmdname(SB)
 diff --git a/src/internal/syscall/unix/at_qnx.go b/src/internal/syscall/unix/at_qnx.go
 new file mode 100644
-index 0000000000..43b57b3fbf
+index 0000000000..9644eeaf76
 --- /dev/null
 +++ b/src/internal/syscall/unix/at_qnx.go
 @@ -0,0 +1,221 @@
@@ -214,10 +218,10 @@ index 0000000000..43b57b3fbf
 +// license that can be found in the LICENSE file.
 +
 +// The *at family of file functions on QNX OS 8.0, called through libc
-+// (trampolines in asm_qnx.s), following at_openbsd.go. All of them exist
-+// in the SDP 8.0 libc.so.6 (nm -D). Each restarts its call while it fails
-+// with EINTR, as the generated wrappers in package syscall do. QNX has no
-+// SA_RESTART, and these calls are messages to the file system.
++// (trampolines in asm_qnx.s), following at_openbsd.go. Each restarts its
++// call while it fails with EINTR, as the generated wrappers in package
++// syscall do. QNX has no SA_RESTART, and these calls are messages to the
++// file system.
 +
 +package unix
 +
@@ -468,9 +472,50 @@ index 0000000000..fe9ff0d007
 +	}
 +	return ""
 +}
+diff --git a/src/internal/syscall/unix/fcntl_qnx.go b/src/internal/syscall/unix/fcntl_qnx.go
+new file mode 100644
+index 0000000000..57788ed566
+--- /dev/null
++++ b/src/internal/syscall/unix/fcntl_qnx.go
+@@ -0,0 +1,22 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++package unix
++
++import _ "unsafe" // for go:linkname
++
++// Implemented in package syscall.
++//
++//go:linkname syscall_fcntl syscall.fcntl
++func syscall_fcntl(fd int, cmd int, arg int) (val int, err error)
++
++// Fcntl calls fcntl through package syscall, not through runtime.fcntl
++// as on the other systems. On QNX fcntl with F_GETFL, F_SETFL or a lock
++// command is a message to the server of the descriptor. The server may
++// be a goroutine of this process, and it needs a P to answer. The call
++// in package syscall gives up the P of the caller while it waits, and
++// runtime.fcntl does not (qnx/tests/selfserve in qnx8-go).
++func Fcntl(fd int, cmd int, arg int) (int, error) {
++	return syscall_fcntl(fd, cmd, arg)
++}
+diff --git a/src/internal/syscall/unix/fcntl_unix.go b/src/internal/syscall/unix/fcntl_unix.go
+index 6f9e124394..27820e4527 100644
+--- a/src/internal/syscall/unix/fcntl_unix.go
++++ b/src/internal/syscall/unix/fcntl_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix
++//go:build unix && !qnx
+ 
+ package unix
+ 
 diff --git a/src/internal/syscall/unix/pty_qnx.go b/src/internal/syscall/unix/pty_qnx.go
 new file mode 100644
-index 0000000000..25a02e40dd
+index 0000000000..844f11cddc
 --- /dev/null
 +++ b/src/internal/syscall/unix/pty_qnx.go
 @@ -0,0 +1,90 @@
@@ -479,12 +524,12 @@ index 0000000000..25a02e40dd
 +// license that can be found in the LICENSE file.
 +
 +// The pseudo-terminal functions of QNX OS 8.0, called through libc as
-+// darwin does (pty_darwin.go). All four are in the SDP 8.0 libc.so.6
-+// (nm -D) and declared in <stdlib.h>, ptsname_r as a QNX extension. Each
-+// returns -1 and sets errno on failure, ptsname_r included
-+// (qnx/tests/facts/pty.c, step 4). Each is a message to the pty server.
-+// Like the functions in at_qnx.go and the generated wrappers in package
-+// syscall, each restarts on EINTR, because QNX has no SA_RESTART.
++// darwin does (pty_darwin.go). All four are in libc.so.6 and declared in
++// <stdlib.h>, ptsname_r as a QNX extension. Each returns -1 and sets
++// errno on failure, ptsname_r included (qnx/tests/facts/pty.c, step 4).
++// Each is a message to the pty server. Like the functions in at_qnx.go
++// and the generated wrappers in package syscall, each restarts on EINTR,
++// because QNX has no SA_RESTART.
 +
 +package unix
 +

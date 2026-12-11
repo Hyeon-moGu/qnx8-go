@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Tue, 1 Dec 2026 12:11:00 +0000
-Subject: [PATCH 11/22] all: run on qnx the tests that left it out
+Subject: [PATCH 11/25] all: run on qnx the tests that left it out
 
 Add qnx to the test files and test helpers that name the systems they
 apply to, and adapt the tests whose expectations do not hold on QNX 8.0.
@@ -93,6 +93,101 @@ Tests adapted to QNX
 debug/elf's TestLargeNumberOfSegments and debug/gosym's skipIfNotELF
 name qnx among the ELF systems.
 
+diff --git a/src/cmd/go/script_test.go b/src/cmd/go/script_test.go
+index 6033ec420b..ec9d06b4ed 100644
+--- a/src/cmd/go/script_test.go
++++ b/src/cmd/go/script_test.go
+@@ -421,6 +421,7 @@ const disabledOnPlatform = false ||
+ 	runtime.GOOS == "solaris" || // #60968 #60970
+ 	runtime.GOOS == "android" || // #60967
+ 	runtime.GOOS == "illumos" || // #65544
++	runtime.GOOS == "qnx" || // mappings of a file are not coherent with read and write
+ 	// These platforms fundamentally can't be supported:
+ 	runtime.GOOS == "js" || // #60971
+ 	runtime.GOOS == "wasip1" || // #60971
+diff --git a/src/cmd/go/testdata/mod/golang.org_toolchain_v0.0.1-go1.999testmod.qnx-amd64.txt b/src/cmd/go/testdata/mod/golang.org_toolchain_v0.0.1-go1.999testmod.qnx-amd64.txt
+new file mode 100644
+index 0000000000..9f268fd4eb
+--- /dev/null
++++ b/src/cmd/go/testdata/mod/golang.org_toolchain_v0.0.1-go1.999testmod.qnx-amd64.txt
+@@ -0,0 +1,15 @@
++golang.org/toolchain@v0.0.1-go1.999testmod.qnx-amd64
++
++-- .mod --
++module golang.org/toolchain
++-- .info --
++{"Version":"v0.0.1-go1.999testmod.qnx-amd64"}
++-- go.mod --
++module golang.org/toolchain
++-- bin/go --
++#!/bin/sh
++echo go1.999testmod here!
++-- bin/gofmt --
++echo i am unused
++-- pkg/tool/fake --
++-- lib/wasm/go_js_wasm_exec --
+diff --git a/src/cmd/go/testdata/mod/golang.org_toolchain_v0.0.1-go1.999testmod.qnx-arm64.txt b/src/cmd/go/testdata/mod/golang.org_toolchain_v0.0.1-go1.999testmod.qnx-arm64.txt
+new file mode 100644
+index 0000000000..73343a7c04
+--- /dev/null
++++ b/src/cmd/go/testdata/mod/golang.org_toolchain_v0.0.1-go1.999testmod.qnx-arm64.txt
+@@ -0,0 +1,15 @@
++golang.org/toolchain@v0.0.1-go1.999testmod.qnx-arm64
++
++-- .mod --
++module golang.org/toolchain
++-- .info --
++{"Version":"v0.0.1-go1.999testmod.qnx-arm64"}
++-- go.mod --
++module golang.org/toolchain
++-- bin/go --
++#!/bin/sh
++echo go1.999testmod here!
++-- bin/gofmt --
++echo i am unused
++-- pkg/tool/fake --
++-- lib/wasm/go_js_wasm_exec --
+diff --git a/src/cmd/go/testdata/script/telemetry.txt b/src/cmd/go/testdata/script/telemetry.txt
+index 52bf8dee64..1cff17f609 100644
+--- a/src/cmd/go/testdata/script/telemetry.txt
++++ b/src/cmd/go/testdata/script/telemetry.txt
+@@ -53,7 +53,7 @@ stderr '^go: GOTELEMETRYDIR cannot be modified$'
+ # Test issue #69269: 'go telemetry off' should not increment counters.
+ # Establish that previous commands did write telemetry files.
+ # Only check for the existence of telemetry data on supported platforms.
+-[!GOOS:openbsd] [!GOOS:solaris] [!GOOS:android] [!GOOS:illumos] [!GOOS:js] [!GOOS:wasip1] [!GOOS:plan9] [!GOARCH:mips] [!GOARCH:mipsle] exists $userconfig/go/telemetry/local
++[!GOOS:openbsd] [!GOOS:solaris] [!GOOS:android] [!GOOS:illumos] [!GOOS:js] [!GOOS:wasip1] [!GOOS:plan9] [!GOOS:qnx] [!GOARCH:mips] [!GOARCH:mipsle] exists $userconfig/go/telemetry/local
+ # Now check for go telemetry off behavior.
+ rm $userconfig/go/telemetry/local
+ go telemetry off
+@@ -67,4 +67,4 @@ go telemetry -C=$WORK off
+ ! exists $userconfig/go/telemetry/local
+ go telemetry local
+ go help telemetry
+-[!GOOS:openbsd] [!GOOS:solaris] [!GOOS:android] [!GOOS:illumos] [!GOOS:js] [!GOOS:wasip1] [!GOOS:plan9] [!GOARCH:mips] [!GOARCH:mipsle] exists $userconfig/go/telemetry/local
++[!GOOS:openbsd] [!GOOS:solaris] [!GOOS:android] [!GOOS:illumos] [!GOOS:js] [!GOOS:wasip1] [!GOOS:plan9] [!GOOS:qnx] [!GOARCH:mips] [!GOARCH:mipsle] exists $userconfig/go/telemetry/local
+diff --git a/src/cmd/link/elf_test.go b/src/cmd/link/elf_test.go
+index 9b06d71cda..144b92d6ed 100644
+--- a/src/cmd/link/elf_test.go
++++ b/src/cmd/link/elf_test.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build dragonfly || freebsd || linux || netbsd || openbsd || solaris
++//go:build dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris
+ 
+ package main
+ 
+@@ -265,7 +265,7 @@ func TestMergeNoteSections(t *testing.T) {
+ 	expected := 1
+ 
+ 	switch runtime.GOOS {
+-	case "linux", "dragonfly":
++	case "linux", "dragonfly", "qnx":
+ 	case "openbsd", "netbsd", "freebsd":
+ 		// These OSes require independent segment
+ 		expected = 2
 diff --git a/src/crypto/internal/sysrand/rand_test.go b/src/crypto/internal/sysrand/rand_test.go
 index 1e81974b2f..9fae52f57f 100644
 --- a/src/crypto/internal/sysrand/rand_test.go
@@ -738,6 +833,21 @@ index 8d49009b43..e82a0ad7a8 100644
  
  package runtime
  
+diff --git a/src/runtime/pprof/pprof_test.go b/src/runtime/pprof/pprof_test.go
+index 02ae875c54..896e3bfcda 100644
+--- a/src/runtime/pprof/pprof_test.go
++++ b/src/runtime/pprof/pprof_test.go
+@@ -114,7 +114,9 @@ func TestCPUProfileMultithreaded(t *testing.T) {
+ }
+ 
+ func TestCPUProfileMultithreadMagnitude(t *testing.T) {
+-	if runtime.GOOS != "linux" {
++	// qnx profiles each thread with a CPU-time timer, as linux does, so
++	// the profile must also add up to the CPU time the OS reports there.
++	if runtime.GOOS != "linux" && runtime.GOOS != "qnx" {
+ 		t.Skip("issue 35057 is only confirmed on Linux")
+ 	}
+ 
 diff --git a/src/runtime/runtime_mmap_test.go b/src/runtime/runtime_mmap_test.go
 index 456f913954..07783a44c7 100644
 --- a/src/runtime/runtime_mmap_test.go
@@ -855,3 +965,15 @@ index 8c6de43231..9c25eaf961 100644
  // TestPassFD tests passing a file descriptor over a Unix socket.
  //
  // This test involved both a parent and child process. The parent
+diff --git a/test/nosplit.go b/test/nosplit.go
+index 4b4c93b1d0..69c826cbf6 100644
+--- a/test/nosplit.go
++++ b/test/nosplit.go
+@@ -1,6 +1,6 @@
+ // run
+ 
+-//go:build !nacl && !js && !aix && !openbsd && !wasip1 && !gcflags_noopt && gc
++//go:build !nacl && !js && !aix && !openbsd && !qnx && !wasip1 && !gcflags_noopt && gc
+ 
+ // Copyright 2014 The Go Authors. All rights reserved.
+ // Use of this source code is governed by a BSD-style

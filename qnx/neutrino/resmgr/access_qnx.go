@@ -230,9 +230,9 @@ var (
 	abilityDup   = &ability{name: "iofunc/dup"}
 )
 
-// heldBy reports whether the client of scoid holds the ability. Like
-// iofunc_ability_check, it asks ConnectClientInfoAble for the range 0 to
-// INT_MAX, and the ability is held if the kernel answers with flags 1.
+// heldBy reports whether the client of scoid holds the ability. It asks
+// ConnectClientInfoAble for the range 0 to INT_MAX, and the ability is
+// held if the kernel answers with flags 1.
 func (a *ability) heldBy(scoid neutrino.ServerConnectionID) bool {
 	a.once.Do(func() {
 		p, err := nto.CString(a.name)

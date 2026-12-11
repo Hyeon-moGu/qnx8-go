@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Mon, 7 Dec 2026 00:00:00 +0000
-Subject: [PATCH 16/22] runtime, syscall: on qnx, block signals around
+Subject: [PATCH 16/25] runtime, syscall: on qnx, block signals around
  posix_spawn
 
 A signal that arrives on the thread that calls posix_spawn makes the
@@ -30,10 +30,10 @@ arrive, and checks that every start succeeds and that each child begins
 with the signal mask the program was started with.
 
 diff --git a/src/runtime/sys_qnx.go b/src/runtime/sys_qnx.go
-index d10e203368..e09c60d9dd 100644
+index 394ad38c03..bc4db431af 100644
 --- a/src/runtime/sys_qnx.go
 +++ b/src/runtime/sys_qnx.go
-@@ -625,6 +625,36 @@ func syscall_syscall6(fn, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2, err uintptr)
+@@ -677,6 +677,36 @@ func syscall_syscall6(fn, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2, err uintptr)
  }
  func syscall6()
  
@@ -71,15 +71,32 @@ index d10e203368..e09c60d9dd 100644
  //go:nosplit
  //go:cgo_unsafe_args
 diff --git a/src/syscall/spawn_qnx.go b/src/syscall/spawn_qnx.go
-index 5e19c6a403..9ba2d65079 100644
+index 9dc05edb5c..c0717e40ae 100644
 --- a/src/syscall/spawn_qnx.go
 +++ b/src/syscall/spawn_qnx.go
-@@ -63,7 +63,7 @@ func spawnChild(argv0 *byte, argv, envv []*byte, dir *byte, fd []int, sys *SysPr
- 	// The fork path's child restores the forking M's signal mask
- 	// (runtime.syscall_runtime_AfterForkInChild). Give the spawned child
- 	// the same one. Without SETSIGMASK it would inherit the mask of the
+@@ -26,8 +26,7 @@ import (
+ // The child then starts with what the fork path gives it:
+ //   - descriptors: fd[i] at i, 0-2 closed when attr.Files is shorter,
+ //     and every other descriptor as exec leaves it
+-//   - the signal mask of the forking M, which is the runtime's initial
+-//     mask
++//   - the signal mask of the calling thread
+ //   - signal dispositions as after exec, so ignored signals stay ignored
+ //     and caught ones revert to the default
+ //   - process group, session and working directory
+@@ -60,10 +59,11 @@ func spawnChild(argv0 *byte, argv, envv []*byte, dir *byte, fd []int, sys *SysPr
+ 	}
+ 	defer spawnCall(abi.FuncPCABI0(libc_posix_spawn_file_actions_destroy_trampoline), uintptr(unsafe.Pointer(&acts)), 0, 0)
+ 
+-	// The fork path's child restores the forking M's signal mask
+-	// (runtime.syscall_runtime_AfterForkInChild). Give the spawned child
+-	// the same one. Without SETSIGMASK it would inherit the mask of the
 -	// calling thread, which the runtime may have changed for a while.
-+	// calling thread, which blocks every signal during the call (below).
++	// The fork path's child restores the signal mask its thread had
++	// before the fork (runtime.syscall_runtime_AfterForkInChild). Give
++	// the spawned child the same one. Without SETSIGMASK it would get
++	// the mask in force during the call, which blocks every signal
++	// (below).
  	// Signals ignored in the parent stay ignored and caught ones revert to
  	// their default action. These are the POSIX exec semantics, the same
  	// as after fork and exec.

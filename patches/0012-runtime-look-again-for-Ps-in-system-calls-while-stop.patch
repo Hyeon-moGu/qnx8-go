@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Tue, 1 Dec 2026 12:12:00 +0000
-Subject: [PATCH 12/22] runtime: look again for Ps in system calls while
+Subject: [PATCH 12/25] runtime: look again for Ps in system calls while
  stopping the world
 
 stopTheWorldWithSema takes the P of each goroutine in a system call

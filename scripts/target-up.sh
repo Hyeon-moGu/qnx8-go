@@ -3,17 +3,16 @@
 # Usage: scripts/target-up.sh
 # Environment: QNX_ARCH, QNX8GO_TARGET_DIR, QNX8GO_SSH_KEY, QNX8GO_SSH_PORT
 #   (see lib.sh)
-#   QNX8GO_TARGET_RAM  memory of the virtual machine (default 2G). All
-#                      recorded results were made with that size.
+#   QNX8GO_TARGET_RAM  memory of the virtual machine (default 2G). Every
+#                      result outside std-long/ and cmd/ is made with that
+#                      size, std-long/ and cmd/ with 6G. The gates publish
+#                      only from those sizes (qnx8go_gate_dir in lib.sh).
 #   QNX8GO_TARGET_CPUS number of virtual CPUs (default 4). All recorded
 #                      results use 4 unless their header says otherwise.
 #   QNX8GO_TARGET_TCG  aarch64le only. "single" runs all virtual CPUs on one
 #                      host thread (-accel tcg,thread=single). The default
-#                      is the QEMU default, one host thread per virtual CPU.
-#                      QEMU's multi-threaded emulation of an arm64 guest on
-#                      an x86 host does not keep the order of a store and a
-#                      later load (qnx/tests/facts/seqcst.c). The
-#                      single-threaded one does, and is slower under load.
+#                      is the QEMU default, one host thread per virtual CPU
+#                      (see qnx8go_gate_dir in lib.sh).
 #
 # Each start writes three files beside the image, in output/:
 #   target.info  one line with the fields accel=kvm, tcg or tcg-single,
@@ -24,17 +23,9 @@
 #                default machine, printed in the logs as "# target started
 #                with:". It is empty for the default machine.
 #   target.tag   the same as a short name, for example tcg-single.
-# The amount of RAM is not part of target.opts or target.tag. It is in
-# target.info only.
-# Gate results are published from one boot per architecture. It is the
-# default boot on x86_64 and the boot with QNX8GO_TARGET_TCG=single on
-# aarch64le. A gate on any other boot writes outside the repository
-# (qnx8go_gate_dir in lib.sh).
 #
-# The --run option of mkqnximage uses bridged networking, which needs root
-# to set up (qemu-bridge-helper, virbr0). This script boots the same image
-# with QEMU user-mode networking and forwards 127.0.0.1:$QNX8GO_SSH_PORT to
-# port 22 of the target. No root is needed.
+# The target has QEMU user-mode networking, and 127.0.0.1:$QNX8GO_SSH_PORT
+# is forwarded to port 22 of the target. No root is needed.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 
@@ -52,10 +43,7 @@ if qnx_target_alive; then
 fi
 
 # The disk is the flat image that mkqnximage writes (disk-qemu), given to
-# QEMU as raw. The descriptor beside it, disk-qemu.vmdk, is one 512-byte
-# sector that names that file. It is not used, because QEMU 8.2 adds a line
-# to it on every writable open. After enough boots the line that names the
-# image no longer fits, and the guest finds no disk.
+# QEMU as raw. The descriptor beside it, disk-qemu.vmdk, is not used.
 case "$QNX_ARCH" in
     x86_64)
         if [ -w /dev/kvm ]; then
@@ -76,11 +64,10 @@ case "$QNX_ARCH" in
         timeout=120
         ;;
     aarch64le)
-        # The machine, CPU and devices are those of mkqnximage/qemu/runimage
-        # in the SDP for --aarch64-version=8, the default. They are virt-4.2
-        # with a Cortex-A57 and virtio-mmio block, network and rng devices.
-        # There is no KVM for an arm64 guest on an x86 host, so this is full
-        # emulation (TCG), much slower than the x86_64 target.
+        # The machine is virt-4.2 with a Cortex-A57 and virtio-mmio block,
+        # network and rng devices. There is no KVM for an arm64 guest on an
+        # x86 host, so this is full emulation (TCG), much slower than the
+        # x86_64 target.
         # Without QNX8GO_TARGET_TCG, or with multi, QEMU runs one host
         # thread per virtual CPU, and target.info says accel=tcg.
         tcg=()
@@ -115,11 +102,7 @@ esac
 # The console output is also logged to qemu.out.
 rm -f "$out/qemu.out" "$out/qemu.mon" "$out/qemu.ser"
 
-# The run conditions, as the header describes them. target.info is always
-# written. target.opts and target.tag give the CPU count and the TCG mode
-# where they differ from the default machine. The scripts print the first
-# two in the header of their logs (qnx8go_target_header in lib.sh). The
-# gates choose their output directory by the tag (qnx8go_gate_dir).
+# The run conditions, as the header describes them.
 opts=
 tag=
 if [ "$cpus" != 4 ]; then

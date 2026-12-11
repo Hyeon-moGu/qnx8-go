@@ -59,8 +59,9 @@ import (
 //     made the event updateable with SetUpdateable before registering it.
 //     Otherwise the registered value arrives.
 //
-// Registering takes one of the 255 event registrations a QNX 8.0 process
-// may hold (PORTING_NOTES, ionotify facts). Unregister gives it back.
+// Registering takes one of the event registrations of the process. On QNX
+// 8.0 the 256th registration fails with EAGAIN
+// (qnx/tests/facts/ionotify.c, step 3.7). Unregister gives it back.
 type Event struct {
 	raw nto.Sigevent
 }
@@ -127,9 +128,8 @@ func (e *Event) SetValue(v int64) { binary.NativeEndian.PutUint64(e.raw.Value[:]
 // can deliver it. The kernel rewrites e into its registered form, which is
 // what must be sent to the server.
 //
-// MsgRegisterEvent does not block. It is called with signals blocked,
-// like every call in this package whose interruption would leave its
-// effect unknown.
+// MsgRegisterEvent is called with signals blocked (see "Blocking, signals
+// and threads" in the package documentation).
 func (e *Event) Register(server *Connection) error {
 	if ex := nto.MsgRegisterEvent(&e.raw, int32(server.ID())); ex != 0 {
 		return errnoErr("MsgRegisterEvent", ex)
@@ -180,9 +180,8 @@ func EventFromBytes(b []byte) (Event, error) {
 // this server, and with ESRCH if the client has gone. It may be called
 // from any goroutine.
 //
-// MsgDeliverEvent does not block, because the kernel queues the pulse. It
-// is called with signals blocked so that an EINTR cannot leave it unknown
-// whether the event was delivered.
+// MsgDeliverEvent is called with signals blocked so that an EINTR cannot
+// leave it unknown whether the event was delivered.
 func (r ReceiveID) DeliverEvent(e *Event) error {
 	if ex := nto.MsgDeliverEvent(int64(r), &e.raw); ex != 0 {
 		return errnoErr("MsgDeliverEvent", ex)

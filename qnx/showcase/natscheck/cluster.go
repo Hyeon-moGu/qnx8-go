@@ -296,9 +296,9 @@ cluster {
 	js1.DeleteStream(ctx, clusterStream)
 	// The reply to the create request can be lost while the routes of a
 	// newly formed cluster are still exchanging interest. The request then
-	// times out although the stream was created. Linux behaves the same.
-	// Creating the stream again with the same configuration is harmless,
-	// and the result line counts such timeouts.
+	// times out although the stream was created. Creating the stream again
+	// with the same configuration is harmless, and the result line counts
+	// such timeouts.
 	createTimeouts := 0
 	for {
 		_, err = js1.CreateStream(ctx, jetstream.StreamConfig{Name: clusterStream, Subjects: []string{"qnxc.>"},
@@ -666,7 +666,7 @@ func snapshot(dd, tag string, nodes []*node) {
 // Each put goes to a separate key, because the bucket keeps one value per
 // key. With a single key, the values replaced while the consumer of the
 // watcher is recreated after the fail-over are gone from the stream. A
-// watcher can then see only the current value. Linux behaves the same.
+// watcher can then see only the current value.
 func kvFailover(ctx context.Context, nodes []*node, byName map[string]*node) {
 	const puts, killAfter = 600, 200
 	ncA, jsA := connectTo(nodes[0], "cluster-kv-admin")

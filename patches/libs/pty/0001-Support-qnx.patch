@@ -1,0 +1,272 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Fri, 11 Dec 2026 09:14:00 +0900
+Subject: [PATCH] Support qnx
+
+QNX OS 8.0 (GOOS=qnx) gives programs no system call numbers. The C
+library is its interface. It opens a pseudo terminal with the POSIX
+functions posix_openpt, grantpt, unlockpt and ptsname_r of libc.so.6,
+declared in <stdlib.h>. Each returns -1 and sets errno on failure. The
+terminal side is a device /dev/ttyp<N>.
+
+pty_qnx.go calls these functions, and ioctl_qnx.go calls ioctl, through
+syscall.syscall and trampolines (asm_qnx_*.s), the way
+golang.org/x/sys/unix calls the C library on qnx. The master is set to
+non-blocking mode before os.NewFile, so that it uses the network poller
+and read deadlines work on it, as on linux. QNX does not restart a call
+that a signal interrupted (no SA_RESTART), so a call that fails with
+EINTR is made again. The window size ioctls are those of package
+syscall.
+
+Nothing else changes. Start sets Setsid and Setctty, and with the qnx
+port of Go the child then has the pseudo terminal as its controlling
+terminal.
+
+Checked on QNX 8.0 x86_64 and aarch64le with scripts/libs-check.sh of
+the qnx8-go repository: the tests of the package, and qnx/libs/ptycheck.
+It runs /bin/sh -c "echo hello" with Start, sets and reads the size,
+and starts a child with StartWithSize that sees its size, its
+controlling terminal and SIGWINCH with the new size.
+
+diff --git a/asm_qnx_amd64.s b/asm_qnx_amd64.s
+new file mode 100644
+index 0000000..0fe1723
+--- /dev/null
++++ b/asm_qnx_amd64.s
+@@ -0,0 +1,32 @@
++//go:build qnx
++// +build qnx
++
++#include "textflag.h"
++
++// Trampolines to the libc functions of ioctl_qnx.go and pty_qnx.go, called
++// through syscall.syscall.
++
++TEXT libc_ioctl_trampoline<>(SB),NOSPLIT,$0-0
++	JMP	libc_ioctl(SB)
++GLOBL	·libc_ioctl_trampoline_addr(SB), RODATA, $8
++DATA	·libc_ioctl_trampoline_addr(SB)/8, $libc_ioctl_trampoline<>(SB)
++
++TEXT libc_posix_openpt_trampoline<>(SB),NOSPLIT,$0-0
++	JMP	libc_posix_openpt(SB)
++GLOBL	·libc_posix_openpt_trampoline_addr(SB), RODATA, $8
++DATA	·libc_posix_openpt_trampoline_addr(SB)/8, $libc_posix_openpt_trampoline<>(SB)
++
++TEXT libc_grantpt_trampoline<>(SB),NOSPLIT,$0-0
++	JMP	libc_grantpt(SB)
++GLOBL	·libc_grantpt_trampoline_addr(SB), RODATA, $8
++DATA	·libc_grantpt_trampoline_addr(SB)/8, $libc_grantpt_trampoline<>(SB)
++
++TEXT libc_unlockpt_trampoline<>(SB),NOSPLIT,$0-0
++	JMP	libc_unlockpt(SB)
++GLOBL	·libc_unlockpt_trampoline_addr(SB), RODATA, $8
++DATA	·libc_unlockpt_trampoline_addr(SB)/8, $libc_unlockpt_trampoline<>(SB)
++
++TEXT libc_ptsname_r_trampoline<>(SB),NOSPLIT,$0-0
++	JMP	libc_ptsname_r(SB)
++GLOBL	·libc_ptsname_r_trampoline_addr(SB), RODATA, $8
++DATA	·libc_ptsname_r_trampoline_addr(SB)/8, $libc_ptsname_r_trampoline<>(SB)
+diff --git a/asm_qnx_arm64.s b/asm_qnx_arm64.s
+new file mode 100644
+index 0000000..0fe1723
+--- /dev/null
++++ b/asm_qnx_arm64.s
+@@ -0,0 +1,32 @@
++//go:build qnx
++// +build qnx
++
++#include "textflag.h"
++
++// Trampolines to the libc functions of ioctl_qnx.go and pty_qnx.go, called
++// through syscall.syscall.
++
++TEXT libc_ioctl_trampoline<>(SB),NOSPLIT,$0-0
++	JMP	libc_ioctl(SB)
++GLOBL	·libc_ioctl_trampoline_addr(SB), RODATA, $8
++DATA	·libc_ioctl_trampoline_addr(SB)/8, $libc_ioctl_trampoline<>(SB)
++
++TEXT libc_posix_openpt_trampoline<>(SB),NOSPLIT,$0-0
++	JMP	libc_posix_openpt(SB)
++GLOBL	·libc_posix_openpt_trampoline_addr(SB), RODATA, $8
++DATA	·libc_posix_openpt_trampoline_addr(SB)/8, $libc_posix_openpt_trampoline<>(SB)
++
++TEXT libc_grantpt_trampoline<>(SB),NOSPLIT,$0-0
++	JMP	libc_grantpt(SB)
++GLOBL	·libc_grantpt_trampoline_addr(SB), RODATA, $8
++DATA	·libc_grantpt_trampoline_addr(SB)/8, $libc_grantpt_trampoline<>(SB)
++
++TEXT libc_unlockpt_trampoline<>(SB),NOSPLIT,$0-0
++	JMP	libc_unlockpt(SB)
++GLOBL	·libc_unlockpt_trampoline_addr(SB), RODATA, $8
++DATA	·libc_unlockpt_trampoline_addr(SB)/8, $libc_unlockpt_trampoline<>(SB)
++
++TEXT libc_ptsname_r_trampoline<>(SB),NOSPLIT,$0-0
++	JMP	libc_ptsname_r(SB)
++GLOBL	·libc_ptsname_r_trampoline_addr(SB), RODATA, $8
++DATA	·libc_ptsname_r_trampoline_addr(SB)/8, $libc_ptsname_r_trampoline<>(SB)
+diff --git a/ioctl_inner.go b/ioctl_inner.go
+index 272b50b..99f5182 100644
+--- a/ioctl_inner.go
++++ b/ioctl_inner.go
+@@ -1,5 +1,5 @@
+-//go:build !windows && !solaris && !aix
+-// +build !windows,!solaris,!aix
++//go:build !windows && !solaris && !aix && !qnx
++// +build !windows,!solaris,!aix,!qnx
+ 
+ package pty
+ 
+diff --git a/ioctl_qnx.go b/ioctl_qnx.go
+new file mode 100644
+index 0000000..c47058a
+--- /dev/null
++++ b/ioctl_qnx.go
+@@ -0,0 +1,47 @@
++//go:build qnx
++// +build qnx
++
++package pty
++
++import (
++	"syscall"
++	_ "unsafe" // for go:linkname
++)
++
++// Local syscall const values.
++const (
++	TIOCGWINSZ = syscall.TIOCGWINSZ
++	TIOCSWINSZ = syscall.TIOCSWINSZ
++)
++
++//go:cgo_import_dynamic libc_ioctl ioctl "libc.so.6"
++
++var libc_ioctl_trampoline_addr uintptr
++
++// syscall_syscall calls the libc function at fn on the system stack. The
++// runtime provides it to package syscall, and golang.org/x/sys/unix uses it
++// the same way.
++//
++//go:linkname syscall_syscall syscall.syscall
++func syscall_syscall(fn, a1, a2, a3 uintptr) (r1, r2 uintptr, err syscall.Errno)
++
++// libcCall calls the libc function at fn and returns its result, or the
++// errno it set when it returned -1. A call interrupted by a signal is made
++// again, because QNX does not restart interrupted calls (no SA_RESTART).
++func libcCall(fn, a1, a2, a3 uintptr) (uintptr, error) {
++	for {
++		r, _, e := syscall_syscall(fn, a1, a2, a3)
++		if e == syscall.EINTR {
++			continue
++		}
++		if e != 0 {
++			return r, e
++		}
++		return r, nil
++	}
++}
++
++func ioctlInner(fd, cmd, ptr uintptr) error {
++	_, err := libcCall(libc_ioctl_trampoline_addr, fd, cmd, ptr)
++	return err
++}
+diff --git a/pty_qnx.go b/pty_qnx.go
+new file mode 100644
+index 0000000..6c99555
+--- /dev/null
++++ b/pty_qnx.go
+@@ -0,0 +1,83 @@
++//go:build qnx
++// +build qnx
++
++package pty
++
++import (
++	"os"
++	"syscall"
++	"unsafe"
++)
++
++// QNX has no system call numbers. Its pseudo terminals are opened with the
++// libc functions posix_openpt, grantpt, unlockpt and ptsname_r, which
++// <stdlib.h> declares. Each of them returns -1 and sets errno on failure.
++// They are called through the trampolines of asm_qnx_amd64.s and
++// asm_qnx_arm64.s, the way golang.org/x/sys/unix calls libc on qnx.
++
++//go:cgo_import_dynamic libc_posix_openpt posix_openpt "libc.so.6"
++//go:cgo_import_dynamic libc_grantpt grantpt "libc.so.6"
++//go:cgo_import_dynamic libc_unlockpt unlockpt "libc.so.6"
++//go:cgo_import_dynamic libc_ptsname_r ptsname_r "libc.so.6"
++
++var (
++	libc_posix_openpt_trampoline_addr uintptr
++	libc_grantpt_trampoline_addr      uintptr
++	libc_unlockpt_trampoline_addr     uintptr
++	libc_ptsname_r_trampoline_addr    uintptr
++)
++
++func open() (pty, tty *os.File, err error) {
++	// The descriptor gets FD_CLOEXEC under ForkLock, as package os does
++	// where open has no O_CLOEXEC.
++	syscall.ForkLock.RLock()
++	fd, err := libcCall(libc_posix_openpt_trampoline_addr, uintptr(syscall.O_RDWR|syscall.O_NOCTTY), 0, 0)
++	if err == nil {
++		syscall.CloseOnExec(int(fd))
++	}
++	syscall.ForkLock.RUnlock()
++	if err != nil {
++		return nil, nil, err
++	}
++	// A non-blocking descriptor makes os.NewFile return a file that uses
++	// the network poller, so that deadlines and Close work on the master
++	// as they do on linux.
++	if err := syscall.SetNonblock(int(fd), true); err != nil {
++		_ = syscall.Close(int(fd))
++		return nil, nil, err
++	}
++	p := os.NewFile(fd, "pty")
++	// In case of error after this point, make sure we close the pty.
++	defer func() {
++		if err != nil {
++			_ = p.Close() // Best effort.
++		}
++	}()
++
++	if _, err := libcCall(libc_grantpt_trampoline_addr, fd, 0, 0); err != nil {
++		return nil, nil, err
++	}
++	if _, err := libcCall(libc_unlockpt_trampoline_addr, fd, 0, 0); err != nil {
++		return nil, nil, err
++	}
++	var buf [256]byte
++	if _, err := libcCall(libc_ptsname_r_trampoline_addr, fd, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf))); err != nil {
++		return nil, nil, err
++	}
++	sname := ""
++	for i, c := range buf {
++		if c == 0 {
++			sname = string(buf[:i])
++			break
++		}
++	}
++	if sname == "" {
++		return nil, nil, syscall.ENOTTY
++	}
++
++	t, err := os.OpenFile(sname, os.O_RDWR|syscall.O_NOCTTY, 0)
++	if err != nil {
++		return nil, nil, err
++	}
++	return p, t, nil
++}
+diff --git a/pty_unsupported.go b/pty_unsupported.go
+index 0971dc7..64071ec 100644
+--- a/pty_unsupported.go
++++ b/pty_unsupported.go
+@@ -1,5 +1,5 @@
+-//go:build !linux && !darwin && !freebsd && !dragonfly && !netbsd && !openbsd && !solaris && !zos
+-// +build !linux,!darwin,!freebsd,!dragonfly,!netbsd,!openbsd,!solaris,!zos
++//go:build !linux && !darwin && !freebsd && !dragonfly && !netbsd && !openbsd && !solaris && !zos && !qnx
++// +build !linux,!darwin,!freebsd,!dragonfly,!netbsd,!openbsd,!solaris,!zos,!qnx
+ 
+ package pty
+ 

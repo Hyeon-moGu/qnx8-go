@@ -1,0 +1,28 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Fri, 11 Dec 2026 09:14:00 +0900
+Subject: [PATCH] Support qnx
+
+QNX OS 8.0 (GOOS=qnx) reads the termios of a terminal with the ioctl
+TIOCGETA, as the BSDs do, and golang.org/x/sys/unix has it for qnx.
+Build isatty_bsd.go for qnx. IsTerminal is then true for a pseudo
+terminal and false for a pipe, a regular file and /dev/null.
+
+qnx needs the golang.org/x/sys of the qnx8-go repository, which adds
+qnx, through a replace directive. Checked on QNX 8.0 x86_64 and
+aarch64le with scripts/libs-check.sh of the qnx8-go repository: the
+tests of the package, with standard output a pipe and a terminal, and
+qnx/libs/isattycheck.
+
+diff --git a/isatty_bsd.go b/isatty_bsd.go
+index d0ea68f..c53ae1a 100644
+--- a/isatty_bsd.go
++++ b/isatty_bsd.go
+@@ -1,5 +1,5 @@
+-//go:build (darwin || freebsd || openbsd || netbsd || dragonfly || hurd) && !appengine && !tinygo
+-// +build darwin freebsd openbsd netbsd dragonfly hurd
++//go:build (darwin || freebsd || openbsd || netbsd || dragonfly || hurd || qnx) && !appengine && !tinygo
++// +build darwin freebsd openbsd netbsd dragonfly hurd qnx
+ // +build !appengine
+ // +build !tinygo
+ 

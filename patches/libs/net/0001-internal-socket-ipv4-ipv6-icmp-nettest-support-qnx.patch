@@ -1,0 +1,1491 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Fri, 11 Dec 2026 09:14:00 +0900
+Subject: [PATCH 1/4] internal/socket, ipv4, ipv6, icmp, nettest: support qnx
+
+The network stack of QNX OS 8.0 (GOOS=qnx), io-sock, is derived from
+FreeBSD. Its socket options, control messages and structures are those
+of FreeBSD, as the headers of the QNX SDP 8.0 declare them, and
+golang.org/x/sys/unix has the constants for qnx. So qnx takes the BSD
+code:
+
+  - internal/socket: msghdr, cmsghdr and iovec of a 64-bit BSD, and
+    sendmsg, recvmsg and MSG_DONTWAIT through golang.org/x/sys/unix.
+  - ipv4: the options and control messages of FreeBSD, without the
+    probes for old FreeBSD releases. IP_RECVIF delivers a sockaddr_dl.
+    IP_MULTICAST_IF takes a struct in_addr. Groups are joined with
+    group_req and group_source_req.
+  - ipv6: the options and control messages of RFC 3542, ICMP6_FILTER
+    and group_req, as on FreeBSD.
+  - icmp and nettest: their POSIX code.
+
+The defs_qnx.go files are the defs_freebsd.go files. The zsys_qnx_*.go
+files are generated from them with cgo -godefs and the compilers of the
+SDP. A Go release that does not know GOOS qnx takes a file named
+*_qnx_amd64.go for every system on amd64, so each new file has a
+go:build line, and gen.go writes one into the files it generates.
+
+qnx needs the golang.org/x/sys of the qnx8-go repository, which adds
+qnx, through a replace directive. Checked on QNX 8.0 x86_64 and
+aarch64le with scripts/libs-check.sh of the qnx8-go repository: the
+tests of internal/socket, ipv4, ipv6, icmp and nettest, and
+qnx/libs/netcheck. It sends UDP over loopback with the control
+messages of both families, joins a multicast group on each interface
+and pings 127.0.0.1 and ::1.
+
+diff --git a/icmp/helper_posix.go b/icmp/helper_posix.go
+index f625483..55aa0b0 100644
+--- a/icmp/helper_posix.go
++++ b/icmp/helper_posix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris || windows
++//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris || windows
+ 
+ package icmp
+ 
+diff --git a/icmp/listen_posix.go b/icmp/listen_posix.go
+index b7cb15b..507ceb9 100644
+--- a/icmp/listen_posix.go
++++ b/icmp/listen_posix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris || windows
++//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris || windows
+ 
+ package icmp
+ 
+diff --git a/icmp/listen_stub.go b/icmp/listen_stub.go
+index 7b76be1..63a16ed 100644
+--- a/icmp/listen_stub.go
++++ b/icmp/listen_stub.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !aix && !darwin && !dragonfly && !freebsd && !linux && !netbsd && !openbsd && !solaris && !windows
++//go:build !aix && !darwin && !dragonfly && !freebsd && !linux && !netbsd && !openbsd && !qnx && !solaris && !windows
+ 
+ package icmp
+ 
+diff --git a/internal/socket/cmsghdr.go b/internal/socket/cmsghdr.go
+index 33a5bf5..e1519f3 100644
+--- a/internal/socket/cmsghdr.go
++++ b/internal/socket/cmsghdr.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris || zos
++//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris || zos
+ 
+ package socket
+ 
+diff --git a/internal/socket/cmsghdr_bsd.go b/internal/socket/cmsghdr_bsd.go
+index 68f438c..955b478 100644
+--- a/internal/socket/cmsghdr_bsd.go
++++ b/internal/socket/cmsghdr_bsd.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || netbsd || openbsd
++//go:build aix || darwin || dragonfly || freebsd || netbsd || openbsd || qnx
+ 
+ package socket
+ 
+diff --git a/internal/socket/cmsghdr_stub.go b/internal/socket/cmsghdr_stub.go
+index 7ca9cb7..6591aa8 100644
+--- a/internal/socket/cmsghdr_stub.go
++++ b/internal/socket/cmsghdr_stub.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !aix && !darwin && !dragonfly && !freebsd && !linux && !netbsd && !openbsd && !solaris && !zos
++//go:build !aix && !darwin && !dragonfly && !freebsd && !linux && !netbsd && !openbsd && !qnx && !solaris && !zos
+ 
+ package socket
+ 
+diff --git a/internal/socket/cmsghdr_unix.go b/internal/socket/cmsghdr_unix.go
+index 0211f22..7868d26 100644
+--- a/internal/socket/cmsghdr_unix.go
++++ b/internal/socket/cmsghdr_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris || zos
++//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris || zos
+ 
+ package socket
+ 
+diff --git a/internal/socket/complete_dontwait.go b/internal/socket/complete_dontwait.go
+index 2038f29..61638d1 100644
+--- a/internal/socket/complete_dontwait.go
++++ b/internal/socket/complete_dontwait.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris
++//go:build darwin || dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris
+ 
+ package socket
+ 
+diff --git a/internal/socket/defs_qnx.go b/internal/socket/defs_qnx.go
+new file mode 100644
+index 0000000..bb851b7
+--- /dev/null
++++ b/internal/socket/defs_qnx.go
+@@ -0,0 +1,25 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++//go:build ignore
++
++package socket
++
++/*
++#include <sys/socket.h>
++
++#include <netinet/in.h>
++*/
++import "C"
++
++type iovec C.struct_iovec
++
++type msghdr C.struct_msghdr
++
++type cmsghdr C.struct_cmsghdr
++
++const (
++	sizeofIovec  = C.sizeof_struct_iovec
++	sizeofMsghdr = C.sizeof_struct_msghdr
++)
+diff --git a/internal/socket/error_unix.go b/internal/socket/error_unix.go
+index 7a5cc5c..0c66cea 100644
+--- a/internal/socket/error_unix.go
++++ b/internal/socket/error_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris || zos
++//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris || zos
+ 
+ package socket
+ 
+diff --git a/internal/socket/iovec_64bit.go b/internal/socket/iovec_64bit.go
+index 26470c1..798794f 100644
+--- a/internal/socket/iovec_64bit.go
++++ b/internal/socket/iovec_64bit.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build (arm64 || amd64 || loong64 || ppc64 || ppc64le || mips64 || mips64le || riscv64 || s390x) && (aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || zos)
++//go:build (arm64 || amd64 || loong64 || ppc64 || ppc64le || mips64 || mips64le || riscv64 || s390x) && (aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || qnx || zos)
+ 
+ package socket
+ 
+diff --git a/internal/socket/iovec_stub.go b/internal/socket/iovec_stub.go
+index da886b0..00a9db3 100644
+--- a/internal/socket/iovec_stub.go
++++ b/internal/socket/iovec_stub.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !aix && !darwin && !dragonfly && !freebsd && !linux && !netbsd && !openbsd && !solaris && !zos
++//go:build !aix && !darwin && !dragonfly && !freebsd && !linux && !netbsd && !openbsd && !qnx && !solaris && !zos
+ 
+ package socket
+ 
+diff --git a/internal/socket/msghdr_bsd.go b/internal/socket/msghdr_bsd.go
+index ebff4f6..d3a0187 100644
+--- a/internal/socket/msghdr_bsd.go
++++ b/internal/socket/msghdr_bsd.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || netbsd || openbsd
++//go:build aix || darwin || dragonfly || freebsd || netbsd || openbsd || qnx
+ 
+ package socket
+ 
+diff --git a/internal/socket/msghdr_bsdvar.go b/internal/socket/msghdr_bsdvar.go
+index 62e6fe8..e8bda44 100644
+--- a/internal/socket/msghdr_bsdvar.go
++++ b/internal/socket/msghdr_bsdvar.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || netbsd
++//go:build aix || darwin || dragonfly || freebsd || netbsd || qnx
+ 
+ package socket
+ 
+diff --git a/internal/socket/msghdr_stub.go b/internal/socket/msghdr_stub.go
+index e876776..5a9eacf 100644
+--- a/internal/socket/msghdr_stub.go
++++ b/internal/socket/msghdr_stub.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !aix && !darwin && !dragonfly && !freebsd && !linux && !netbsd && !openbsd && !solaris && !zos
++//go:build !aix && !darwin && !dragonfly && !freebsd && !linux && !netbsd && !openbsd && !qnx && !solaris && !zos
+ 
+ package socket
+ 
+diff --git a/internal/socket/rawconn_msg.go b/internal/socket/rawconn_msg.go
+index 7c0d741..3046bf3 100644
+--- a/internal/socket/rawconn_msg.go
++++ b/internal/socket/rawconn_msg.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris || windows || zos
++//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris || windows || zos
+ 
+ package socket
+ 
+diff --git a/internal/socket/rawconn_nomsg.go b/internal/socket/rawconn_nomsg.go
+index ff7a8ba..4fedd29 100644
+--- a/internal/socket/rawconn_nomsg.go
++++ b/internal/socket/rawconn_nomsg.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !aix && !darwin && !dragonfly && !freebsd && !linux && !netbsd && !openbsd && !solaris && !windows && !zos
++//go:build !aix && !darwin && !dragonfly && !freebsd && !linux && !netbsd && !openbsd && !qnx && !solaris && !windows && !zos
+ 
+ package socket
+ 
+diff --git a/internal/socket/socket_dontwait_test.go b/internal/socket/socket_dontwait_test.go
+index 1eb3580..0a71d26 100644
+--- a/internal/socket/socket_dontwait_test.go
++++ b/internal/socket/socket_dontwait_test.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris
++//go:build darwin || dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris
+ 
+ package socket_test
+ 
+diff --git a/internal/socket/socket_test.go b/internal/socket/socket_test.go
+index 26077a7..65f4e4e 100644
+--- a/internal/socket/socket_test.go
++++ b/internal/socket/socket_test.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris || windows || zos
++//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris || windows || zos
+ 
+ package socket_test
+ 
+diff --git a/internal/socket/sys_bsd.go b/internal/socket/sys_bsd.go
+index e7664d4..598ca82 100644
+--- a/internal/socket/sys_bsd.go
++++ b/internal/socket/sys_bsd.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || openbsd || solaris
++//go:build aix || darwin || dragonfly || freebsd || openbsd || qnx || solaris
+ 
+ package socket
+ 
+diff --git a/internal/socket/sys_const_unix.go b/internal/socket/sys_const_unix.go
+index d7627f8..0946897 100644
+--- a/internal/socket/sys_const_unix.go
++++ b/internal/socket/sys_const_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris || zos
++//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris || zos
+ 
+ package socket
+ 
+diff --git a/internal/socket/sys_posix.go b/internal/socket/sys_posix.go
+index 84ff235..5b01356 100644
+--- a/internal/socket/sys_posix.go
++++ b/internal/socket/sys_posix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris || windows || zos
++//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris || windows || zos
+ 
+ package socket
+ 
+diff --git a/internal/socket/sys_stub.go b/internal/socket/sys_stub.go
+index 2e5b473..716b2ec 100644
+--- a/internal/socket/sys_stub.go
++++ b/internal/socket/sys_stub.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !aix && !darwin && !dragonfly && !freebsd && !linux && !netbsd && !openbsd && !solaris && !windows && !zos
++//go:build !aix && !darwin && !dragonfly && !freebsd && !linux && !netbsd && !openbsd && !qnx && !solaris && !windows && !zos
+ 
+ package socket
+ 
+diff --git a/internal/socket/sys_unix.go b/internal/socket/sys_unix.go
+index 93058db..91859ad 100644
+--- a/internal/socket/sys_unix.go
++++ b/internal/socket/sys_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris
++//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris
+ 
+ package socket
+ 
+diff --git a/internal/socket/zsys_qnx_amd64.go b/internal/socket/zsys_qnx_amd64.go
+new file mode 100644
+index 0000000..75adf64
+--- /dev/null
++++ b/internal/socket/zsys_qnx_amd64.go
+@@ -0,0 +1,32 @@
++// Code generated by cmd/cgo -godefs; DO NOT EDIT.
++// cgo -godefs defs_qnx.go
++
++//go:build qnx && amd64
++
++package socket
++
++type iovec struct {
++	Base *byte
++	Len  uint64
++}
++
++type msghdr struct {
++	Name       *byte
++	Namelen    uint32
++	Iov        *iovec
++	Iovlen     int32
++	Control    *byte
++	Controllen uint32
++	Flags      int32
++}
++
++type cmsghdr struct {
++	Len   uint32
++	Level int32
++	Type  int32
++}
++
++const (
++	sizeofIovec  = 0x10
++	sizeofMsghdr = 0x30
++)
+diff --git a/internal/socket/zsys_qnx_arm64.go b/internal/socket/zsys_qnx_arm64.go
+new file mode 100644
+index 0000000..aca62f9
+--- /dev/null
++++ b/internal/socket/zsys_qnx_arm64.go
+@@ -0,0 +1,32 @@
++// Code generated by cmd/cgo -godefs; DO NOT EDIT.
++// cgo -godefs defs_qnx.go
++
++//go:build qnx && arm64
++
++package socket
++
++type iovec struct {
++	Base *byte
++	Len  uint64
++}
++
++type msghdr struct {
++	Name       *byte
++	Namelen    uint32
++	Iov        *iovec
++	Iovlen     int32
++	Control    *byte
++	Controllen uint32
++	Flags      int32
++}
++
++type cmsghdr struct {
++	Len   uint32
++	Level int32
++	Type  int32
++}
++
++const (
++	sizeofIovec  = 0x10
++	sizeofMsghdr = 0x30
++)
+diff --git a/ipv4/control_bsd.go b/ipv4/control_bsd.go
+index c88da8c..ba358b3 100644
+--- a/ipv4/control_bsd.go
++++ b/ipv4/control_bsd.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || netbsd || openbsd
++//go:build aix || darwin || dragonfly || freebsd || netbsd || openbsd || qnx
+ 
+ package ipv4
+ 
+diff --git a/ipv4/control_stub.go b/ipv4/control_stub.go
+index 3ba6611..6f5ebbe 100644
+--- a/ipv4/control_stub.go
++++ b/ipv4/control_stub.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !aix && !darwin && !dragonfly && !freebsd && !linux && !netbsd && !openbsd && !solaris && !windows && !zos
++//go:build !aix && !darwin && !dragonfly && !freebsd && !linux && !netbsd && !openbsd && !qnx && !solaris && !windows && !zos
+ 
+ package ipv4
+ 
+diff --git a/ipv4/control_unix.go b/ipv4/control_unix.go
+index 00f0439..f9edf1f 100644
+--- a/ipv4/control_unix.go
++++ b/ipv4/control_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris
++//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris
+ 
+ package ipv4
+ 
+diff --git a/ipv4/defs_qnx.go b/ipv4/defs_qnx.go
+new file mode 100644
+index 0000000..288041e
+--- /dev/null
++++ b/ipv4/defs_qnx.go
+@@ -0,0 +1,38 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++//go:build ignore
++
++// +godefs map struct_in_addr [4]byte /* in_addr */
++
++package ipv4
++
++/*
++#include <sys/socket.h>
++
++#include <netinet/in.h>
++*/
++import "C"
++
++const (
++	sizeofSockaddrStorage = C.sizeof_struct_sockaddr_storage
++	sizeofSockaddrInet    = C.sizeof_struct_sockaddr_in
++
++	sizeofIPMreq         = C.sizeof_struct_ip_mreq
++	sizeofIPMreqSource   = C.sizeof_struct_ip_mreq_source
++	sizeofGroupReq       = C.sizeof_struct_group_req
++	sizeofGroupSourceReq = C.sizeof_struct_group_source_req
++)
++
++type sockaddrStorage C.struct_sockaddr_storage
++
++type sockaddrInet C.struct_sockaddr_in
++
++type ipMreq C.struct_ip_mreq
++
++type ipMreqSource C.struct_ip_mreq_source
++
++type groupReq C.struct_group_req
++
++type groupSourceReq C.struct_group_source_req
+diff --git a/ipv4/errors_other_test.go b/ipv4/errors_other_test.go
+index 93a7f9d..069909f 100644
+--- a/ipv4/errors_other_test.go
++++ b/ipv4/errors_other_test.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !(aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris)
++//go:build !(aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris)
+ 
+ package ipv4_test
+ 
+diff --git a/ipv4/errors_unix_test.go b/ipv4/errors_unix_test.go
+index 7cff009..22e7fe0 100644
+--- a/ipv4/errors_unix_test.go
++++ b/ipv4/errors_unix_test.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris
++//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris
+ 
+ package ipv4_test
+ 
+diff --git a/ipv4/gen.go b/ipv4/gen.go
+index f0182be..0e81ee6 100644
+--- a/ipv4/gen.go
++++ b/ipv4/gen.go
+@@ -57,9 +57,14 @@ func genzsys() error {
+ 	}
+ 	zsys := "zsys_" + runtime.GOOS + ".go"
+ 	switch runtime.GOOS {
+-	case "freebsd", "linux":
++	case "freebsd", "linux", "qnx":
+ 		zsys = "zsys_" + runtime.GOOS + "_" + runtime.GOARCH + ".go"
+ 	}
++	if runtime.GOOS == "qnx" {
++		// Go releases that do not know GOOS qnx would take the file
++		// for every system on GOARCH, so it carries a build constraint.
++		b = bytes.Replace(b, []byte("\npackage "), []byte("\n//go:build qnx && "+runtime.GOARCH+"\n\npackage "), 1)
++	}
+ 	if err := os.WriteFile(zsys, b, 0644); err != nil {
+ 		return err
+ 	}
+diff --git a/ipv4/helper_posix_test.go b/ipv4/helper_posix_test.go
+index ab8ffd9..3c8b8b7 100644
+--- a/ipv4/helper_posix_test.go
++++ b/ipv4/helper_posix_test.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris || windows || zos
++//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris || windows || zos
+ 
+ package ipv4_test
+ 
+diff --git a/ipv4/helper_stub_test.go b/ipv4/helper_stub_test.go
+index 791e6d4..2d7014e 100644
+--- a/ipv4/helper_stub_test.go
++++ b/ipv4/helper_stub_test.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !aix && !darwin && !dragonfly && !freebsd && !linux && !netbsd && !openbsd && !solaris && !windows && !zos
++//go:build !aix && !darwin && !dragonfly && !freebsd && !linux && !netbsd && !openbsd && !qnx && !solaris && !windows && !zos
+ 
+ package ipv4_test
+ 
+diff --git a/ipv4/payload_cmsg.go b/ipv4/payload_cmsg.go
+index 36b1152..615bf82 100644
+--- a/ipv4/payload_cmsg.go
++++ b/ipv4/payload_cmsg.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris || zos
++//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris || zos
+ 
+ package ipv4
+ 
+diff --git a/ipv4/payload_nocmsg.go b/ipv4/payload_nocmsg.go
+index 2afd4b5..2319fa7 100644
+--- a/ipv4/payload_nocmsg.go
++++ b/ipv4/payload_nocmsg.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !aix && !darwin && !dragonfly && !freebsd && !linux && !netbsd && !openbsd && !solaris && !zos
++//go:build !aix && !darwin && !dragonfly && !freebsd && !linux && !netbsd && !openbsd && !qnx && !solaris && !zos
+ 
+ package ipv4
+ 
+diff --git a/ipv4/sockopt_posix.go b/ipv4/sockopt_posix.go
+index 82e2c37..77b4481 100644
+--- a/ipv4/sockopt_posix.go
++++ b/ipv4/sockopt_posix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris || windows || zos
++//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris || windows || zos
+ 
+ package ipv4
+ 
+diff --git a/ipv4/sockopt_stub.go b/ipv4/sockopt_stub.go
+index 840108b..e835013 100644
+--- a/ipv4/sockopt_stub.go
++++ b/ipv4/sockopt_stub.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !aix && !darwin && !dragonfly && !freebsd && !linux && !netbsd && !openbsd && !solaris && !windows && !zos
++//go:build !aix && !darwin && !dragonfly && !freebsd && !linux && !netbsd && !openbsd && !qnx && !solaris && !windows && !zos
+ 
+ package ipv4
+ 
+diff --git a/ipv4/sys_asmreq.go b/ipv4/sys_asmreq.go
+index 645f254..837e3be 100644
+--- a/ipv4/sys_asmreq.go
++++ b/ipv4/sys_asmreq.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || netbsd || openbsd || solaris || windows
++//go:build aix || darwin || dragonfly || freebsd || netbsd || openbsd || qnx || solaris || windows
+ 
+ package ipv4
+ 
+diff --git a/ipv4/sys_asmreq_stub.go b/ipv4/sys_asmreq_stub.go
+index 48cfb6d..8b038b6 100644
+--- a/ipv4/sys_asmreq_stub.go
++++ b/ipv4/sys_asmreq_stub.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !aix && !darwin && !dragonfly && !freebsd && !netbsd && !openbsd && !solaris && !windows
++//go:build !aix && !darwin && !dragonfly && !freebsd && !netbsd && !openbsd && !qnx && !solaris && !windows
+ 
+ package ipv4
+ 
+diff --git a/ipv4/sys_qnx.go b/ipv4/sys_qnx.go
+new file mode 100644
+index 0000000..6c2b7e4
+--- /dev/null
++++ b/ipv4/sys_qnx.go
+@@ -0,0 +1,69 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++//go:build qnx
++
++package ipv4
++
++import (
++	"net"
++	"syscall"
++	"unsafe"
++
++	"golang.org/x/net/internal/iana"
++	"golang.org/x/net/internal/socket"
++
++	"golang.org/x/sys/unix"
++)
++
++// The io-sock network stack of QNX OS 8.0 is derived from FreeBSD. The
++// socket options, the control messages and the structures they use are
++// those of FreeBSD (<netinet/in.h> of the QNX SDP 8.0). IP_MULTICAST_IF
++// takes a struct in_addr, IP_RECVIF delivers a struct sockaddr_dl.
++
++const sockoptReceiveInterface = unix.IP_RECVIF
++
++var (
++	ctlOpts = [ctlMax]ctlOpt{
++		ctlTTL:       {unix.IP_RECVTTL, 1, marshalTTL, parseTTL},
++		ctlDst:       {unix.IP_RECVDSTADDR, net.IPv4len, marshalDst, parseDst},
++		ctlInterface: {unix.IP_RECVIF, syscall.SizeofSockaddrDatalink, marshalInterface, parseInterface},
++	}
++
++	sockOpts = map[int]*sockOpt{
++		ssoTOS:                {Option: socket.Option{Level: iana.ProtocolIP, Name: unix.IP_TOS, Len: 4}},
++		ssoTTL:                {Option: socket.Option{Level: iana.ProtocolIP, Name: unix.IP_TTL, Len: 4}},
++		ssoMulticastTTL:       {Option: socket.Option{Level: iana.ProtocolIP, Name: unix.IP_MULTICAST_TTL, Len: 1}},
++		ssoMulticastInterface: {Option: socket.Option{Level: iana.ProtocolIP, Name: unix.IP_MULTICAST_IF, Len: 4}},
++		ssoMulticastLoopback:  {Option: socket.Option{Level: iana.ProtocolIP, Name: unix.IP_MULTICAST_LOOP, Len: 4}},
++		ssoReceiveTTL:         {Option: socket.Option{Level: iana.ProtocolIP, Name: unix.IP_RECVTTL, Len: 4}},
++		ssoReceiveDst:         {Option: socket.Option{Level: iana.ProtocolIP, Name: unix.IP_RECVDSTADDR, Len: 4}},
++		ssoReceiveInterface:   {Option: socket.Option{Level: iana.ProtocolIP, Name: unix.IP_RECVIF, Len: 4}},
++		ssoHeaderPrepend:      {Option: socket.Option{Level: iana.ProtocolIP, Name: unix.IP_HDRINCL, Len: 4}},
++		ssoJoinGroup:          {Option: socket.Option{Level: iana.ProtocolIP, Name: unix.MCAST_JOIN_GROUP, Len: sizeofGroupReq}, typ: ssoTypeGroupReq},
++		ssoLeaveGroup:         {Option: socket.Option{Level: iana.ProtocolIP, Name: unix.MCAST_LEAVE_GROUP, Len: sizeofGroupReq}, typ: ssoTypeGroupReq},
++		ssoJoinSourceGroup:    {Option: socket.Option{Level: iana.ProtocolIP, Name: unix.MCAST_JOIN_SOURCE_GROUP, Len: sizeofGroupSourceReq}, typ: ssoTypeGroupSourceReq},
++		ssoLeaveSourceGroup:   {Option: socket.Option{Level: iana.ProtocolIP, Name: unix.MCAST_LEAVE_SOURCE_GROUP, Len: sizeofGroupSourceReq}, typ: ssoTypeGroupSourceReq},
++		ssoBlockSourceGroup:   {Option: socket.Option{Level: iana.ProtocolIP, Name: unix.MCAST_BLOCK_SOURCE, Len: sizeofGroupSourceReq}, typ: ssoTypeGroupSourceReq},
++		ssoUnblockSourceGroup: {Option: socket.Option{Level: iana.ProtocolIP, Name: unix.MCAST_UNBLOCK_SOURCE, Len: sizeofGroupSourceReq}, typ: ssoTypeGroupSourceReq},
++	}
++)
++
++func (gr *groupReq) setGroup(grp net.IP) {
++	sa := (*sockaddrInet)(unsafe.Pointer(&gr.Group))
++	sa.Len = sizeofSockaddrInet
++	sa.Family = syscall.AF_INET
++	copy(sa.Addr[:], grp)
++}
++
++func (gsr *groupSourceReq) setSourceGroup(grp, src net.IP) {
++	sa := (*sockaddrInet)(unsafe.Pointer(&gsr.Group))
++	sa.Len = sizeofSockaddrInet
++	sa.Family = syscall.AF_INET
++	copy(sa.Addr[:], grp)
++	sa = (*sockaddrInet)(unsafe.Pointer(&gsr.Source))
++	sa.Len = sizeofSockaddrInet
++	sa.Family = syscall.AF_INET
++	copy(sa.Addr[:], src)
++}
+diff --git a/ipv4/sys_ssmreq.go b/ipv4/sys_ssmreq.go
+index a295e15..d438add 100644
+--- a/ipv4/sys_ssmreq.go
++++ b/ipv4/sys_ssmreq.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || freebsd || linux || solaris
++//go:build darwin || freebsd || linux || qnx || solaris
+ 
+ package ipv4
+ 
+diff --git a/ipv4/sys_ssmreq_stub.go b/ipv4/sys_ssmreq_stub.go
+index 74bd454..d6c65e5 100644
+--- a/ipv4/sys_ssmreq_stub.go
++++ b/ipv4/sys_ssmreq_stub.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !darwin && !freebsd && !linux && !solaris
++//go:build !darwin && !freebsd && !linux && !qnx && !solaris
+ 
+ package ipv4
+ 
+diff --git a/ipv4/sys_stub.go b/ipv4/sys_stub.go
+index 20af407..ccec098 100644
+--- a/ipv4/sys_stub.go
++++ b/ipv4/sys_stub.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !aix && !darwin && !dragonfly && !freebsd && !linux && !netbsd && !openbsd && !solaris && !windows && !zos
++//go:build !aix && !darwin && !dragonfly && !freebsd && !linux && !netbsd && !openbsd && !qnx && !solaris && !windows && !zos
+ 
+ package ipv4
+ 
+diff --git a/ipv4/zsys_qnx_amd64.go b/ipv4/zsys_qnx_amd64.go
+new file mode 100644
+index 0000000..5a29ac5
+--- /dev/null
++++ b/ipv4/zsys_qnx_amd64.go
+@@ -0,0 +1,54 @@
++// Code generated by cmd/cgo -godefs; DO NOT EDIT.
++// cgo -godefs defs_qnx.go
++
++//go:build qnx && amd64
++
++package ipv4
++
++const (
++	sizeofSockaddrStorage = 0x80
++	sizeofSockaddrInet    = 0x10
++
++	sizeofIPMreq         = 0x8
++	sizeofIPMreqSource   = 0xc
++	sizeofGroupReq       = 0x88
++	sizeofGroupSourceReq = 0x108
++)
++
++type sockaddrStorage struct {
++	Len         uint8
++	Family      uint8
++	X__ss_pad1  [6]int8
++	X__ss_align int64
++	X__ss_pad2  [112]int8
++}
++
++type sockaddrInet struct {
++	Len    uint8
++	Family uint8
++	Port   uint16
++	Addr   [4]byte /* in_addr */
++	Zero   [8]int8
++}
++
++type ipMreq struct {
++	Multiaddr [4]byte /* in_addr */
++	Interface [4]byte /* in_addr */
++}
++
++type ipMreqSource struct {
++	Multiaddr  [4]byte /* in_addr */
++	Sourceaddr [4]byte /* in_addr */
++	Interface  [4]byte /* in_addr */
++}
++
++type groupReq struct {
++	Interface uint32
++	Group     sockaddrStorage
++}
++
++type groupSourceReq struct {
++	Interface uint32
++	Group     sockaddrStorage
++	Source    sockaddrStorage
++}
+diff --git a/ipv4/zsys_qnx_arm64.go b/ipv4/zsys_qnx_arm64.go
+new file mode 100644
+index 0000000..9dfc9d0
+--- /dev/null
++++ b/ipv4/zsys_qnx_arm64.go
+@@ -0,0 +1,54 @@
++// Code generated by cmd/cgo -godefs; DO NOT EDIT.
++// cgo -godefs defs_qnx.go
++
++//go:build qnx && arm64
++
++package ipv4
++
++const (
++	sizeofSockaddrStorage = 0x80
++	sizeofSockaddrInet    = 0x10
++
++	sizeofIPMreq         = 0x8
++	sizeofIPMreqSource   = 0xc
++	sizeofGroupReq       = 0x88
++	sizeofGroupSourceReq = 0x108
++)
++
++type sockaddrStorage struct {
++	Len         uint8
++	Family      uint8
++	X__ss_pad1  [6]uint8
++	X__ss_align int64
++	X__ss_pad2  [112]uint8
++}
++
++type sockaddrInet struct {
++	Len    uint8
++	Family uint8
++	Port   uint16
++	Addr   [4]byte /* in_addr */
++	Zero   [8]uint8
++}
++
++type ipMreq struct {
++	Multiaddr [4]byte /* in_addr */
++	Interface [4]byte /* in_addr */
++}
++
++type ipMreqSource struct {
++	Multiaddr  [4]byte /* in_addr */
++	Sourceaddr [4]byte /* in_addr */
++	Interface  [4]byte /* in_addr */
++}
++
++type groupReq struct {
++	Interface uint32
++	Group     sockaddrStorage
++}
++
++type groupSourceReq struct {
++	Interface uint32
++	Group     sockaddrStorage
++	Source    sockaddrStorage
++}
+diff --git a/ipv6/control_rfc3542_unix.go b/ipv6/control_rfc3542_unix.go
+index 9525966..c68a538 100644
+--- a/ipv6/control_rfc3542_unix.go
++++ b/ipv6/control_rfc3542_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris || zos
++//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris || zos
+ 
+ package ipv6
+ 
+diff --git a/ipv6/control_stub.go b/ipv6/control_stub.go
+index eb28ce7..d915f8a 100644
+--- a/ipv6/control_stub.go
++++ b/ipv6/control_stub.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !aix && !darwin && !dragonfly && !freebsd && !linux && !netbsd && !openbsd && !solaris && !windows && !zos
++//go:build !aix && !darwin && !dragonfly && !freebsd && !linux && !netbsd && !openbsd && !qnx && !solaris && !windows && !zos
+ 
+ package ipv6
+ 
+diff --git a/ipv6/control_unix.go b/ipv6/control_unix.go
+index 9c73b86..07f681c 100644
+--- a/ipv6/control_unix.go
++++ b/ipv6/control_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris || zos
++//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris || zos
+ 
+ package ipv6
+ 
+diff --git a/ipv6/defs_qnx.go b/ipv6/defs_qnx.go
+new file mode 100644
+index 0000000..8ababef
+--- /dev/null
++++ b/ipv6/defs_qnx.go
+@@ -0,0 +1,47 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++//go:build ignore
++
++// +godefs map struct_in6_addr [16]byte /* in6_addr */
++
++package ipv6
++
++/*
++#include <sys/param.h>
++#include <sys/socket.h>
++
++#include <netinet/in.h>
++#include <netinet/icmp6.h>
++*/
++import "C"
++
++const (
++	sizeofSockaddrStorage = C.sizeof_struct_sockaddr_storage
++	sizeofSockaddrInet6   = C.sizeof_struct_sockaddr_in6
++	sizeofInet6Pktinfo    = C.sizeof_struct_in6_pktinfo
++	sizeofIPv6Mtuinfo     = C.sizeof_struct_ip6_mtuinfo
++
++	sizeofIPv6Mreq       = C.sizeof_struct_ipv6_mreq
++	sizeofGroupReq       = C.sizeof_struct_group_req
++	sizeofGroupSourceReq = C.sizeof_struct_group_source_req
++
++	sizeofICMPv6Filter = C.sizeof_struct_icmp6_filter
++)
++
++type sockaddrStorage C.struct_sockaddr_storage
++
++type sockaddrInet6 C.struct_sockaddr_in6
++
++type inet6Pktinfo C.struct_in6_pktinfo
++
++type ipv6Mtuinfo C.struct_ip6_mtuinfo
++
++type ipv6Mreq C.struct_ipv6_mreq
++
++type groupReq C.struct_group_req
++
++type groupSourceReq C.struct_group_source_req
++
++type icmpv6Filter C.struct_icmp6_filter
+diff --git a/ipv6/errors_other_test.go b/ipv6/errors_other_test.go
+index 5f6c0cb..16e2ec3 100644
+--- a/ipv6/errors_other_test.go
++++ b/ipv6/errors_other_test.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !(aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris)
++//go:build !(aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris)
+ 
+ package ipv6_test
+ 
+diff --git a/ipv6/errors_unix_test.go b/ipv6/errors_unix_test.go
+index 9e8efd3..cae5174 100644
+--- a/ipv6/errors_unix_test.go
++++ b/ipv6/errors_unix_test.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris
++//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris
+ 
+ package ipv6_test
+ 
+diff --git a/ipv6/gen.go b/ipv6/gen.go
+index 590568a..2c287c0 100644
+--- a/ipv6/gen.go
++++ b/ipv6/gen.go
+@@ -57,9 +57,14 @@ func genzsys() error {
+ 	}
+ 	zsys := "zsys_" + runtime.GOOS + ".go"
+ 	switch runtime.GOOS {
+-	case "freebsd", "linux":
++	case "freebsd", "linux", "qnx":
+ 		zsys = "zsys_" + runtime.GOOS + "_" + runtime.GOARCH + ".go"
+ 	}
++	if runtime.GOOS == "qnx" {
++		// Go releases that do not know GOOS qnx would take the file
++		// for every system on GOARCH, so it carries a build constraint.
++		b = bytes.Replace(b, []byte("\npackage "), []byte("\n//go:build qnx && "+runtime.GOARCH+"\n\npackage "), 1)
++	}
+ 	if err := os.WriteFile(zsys, b, 0644); err != nil {
+ 		return err
+ 	}
+diff --git a/ipv6/helper_posix_test.go b/ipv6/helper_posix_test.go
+index f412a78..d53d451 100644
+--- a/ipv6/helper_posix_test.go
++++ b/ipv6/helper_posix_test.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris || windows || zos
++//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris || windows || zos
+ 
+ package ipv6_test
+ 
+diff --git a/ipv6/helper_stub_test.go b/ipv6/helper_stub_test.go
+index 9412a4c..b966f4f 100644
+--- a/ipv6/helper_stub_test.go
++++ b/ipv6/helper_stub_test.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !aix && !darwin && !dragonfly && !freebsd && !linux && !netbsd && !openbsd && !solaris && !windows && !zos
++//go:build !aix && !darwin && !dragonfly && !freebsd && !linux && !netbsd && !openbsd && !qnx && !solaris && !windows && !zos
+ 
+ package ipv6_test
+ 
+diff --git a/ipv6/helper_unix_test.go b/ipv6/helper_unix_test.go
+index c2459e3..4e1c42e 100644
+--- a/ipv6/helper_unix_test.go
++++ b/ipv6/helper_unix_test.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris || zos
++//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris || zos
+ 
+ package ipv6_test
+ 
+diff --git a/ipv6/icmp_bsd.go b/ipv6/icmp_bsd.go
+index b251cb9..13072f8 100644
+--- a/ipv6/icmp_bsd.go
++++ b/ipv6/icmp_bsd.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || netbsd || openbsd
++//go:build aix || darwin || dragonfly || freebsd || netbsd || openbsd || qnx
+ 
+ package ipv6
+ 
+diff --git a/ipv6/icmp_stub.go b/ipv6/icmp_stub.go
+index c92c9b5..1ffcdf5 100644
+--- a/ipv6/icmp_stub.go
++++ b/ipv6/icmp_stub.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !aix && !darwin && !dragonfly && !freebsd && !linux && !netbsd && !openbsd && !solaris && !windows && !zos
++//go:build !aix && !darwin && !dragonfly && !freebsd && !linux && !netbsd && !openbsd && !qnx && !solaris && !windows && !zos
+ 
+ package ipv6
+ 
+diff --git a/ipv6/payload_cmsg.go b/ipv6/payload_cmsg.go
+index be04e4d..c95c5e3 100644
+--- a/ipv6/payload_cmsg.go
++++ b/ipv6/payload_cmsg.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris || zos
++//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris || zos
+ 
+ package ipv6
+ 
+diff --git a/ipv6/payload_nocmsg.go b/ipv6/payload_nocmsg.go
+index 29b9ccf..ad551cd 100644
+--- a/ipv6/payload_nocmsg.go
++++ b/ipv6/payload_nocmsg.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !aix && !darwin && !dragonfly && !freebsd && !linux && !netbsd && !openbsd && !solaris && !zos
++//go:build !aix && !darwin && !dragonfly && !freebsd && !linux && !netbsd && !openbsd && !qnx && !solaris && !zos
+ 
+ package ipv6
+ 
+diff --git a/ipv6/sockopt_posix.go b/ipv6/sockopt_posix.go
+index 34dfed5..f7c2a2c 100644
+--- a/ipv6/sockopt_posix.go
++++ b/ipv6/sockopt_posix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris || windows || zos
++//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris || windows || zos
+ 
+ package ipv6
+ 
+diff --git a/ipv6/sockopt_stub.go b/ipv6/sockopt_stub.go
+index a09c3aa..c6b16ec 100644
+--- a/ipv6/sockopt_stub.go
++++ b/ipv6/sockopt_stub.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !aix && !darwin && !dragonfly && !freebsd && !linux && !netbsd && !openbsd && !solaris && !windows && !zos
++//go:build !aix && !darwin && !dragonfly && !freebsd && !linux && !netbsd && !openbsd && !qnx && !solaris && !windows && !zos
+ 
+ package ipv6
+ 
+diff --git a/ipv6/sys_asmreq.go b/ipv6/sys_asmreq.go
+index 5c9cb44..d42833d 100644
+--- a/ipv6/sys_asmreq.go
++++ b/ipv6/sys_asmreq.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris || windows
++//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris || windows
+ 
+ package ipv6
+ 
+diff --git a/ipv6/sys_asmreq_stub.go b/ipv6/sys_asmreq_stub.go
+index dc70494..21d38ca 100644
+--- a/ipv6/sys_asmreq_stub.go
++++ b/ipv6/sys_asmreq_stub.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !aix && !darwin && !dragonfly && !freebsd && !linux && !netbsd && !openbsd && !solaris && !windows
++//go:build !aix && !darwin && !dragonfly && !freebsd && !linux && !netbsd && !openbsd && !qnx && !solaris && !windows
+ 
+ package ipv6
+ 
+diff --git a/ipv6/sys_qnx.go b/ipv6/sys_qnx.go
+new file mode 100644
+index 0000000..cea4ea2
+--- /dev/null
++++ b/ipv6/sys_qnx.go
+@@ -0,0 +1,87 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++//go:build qnx
++
++package ipv6
++
++import (
++	"net"
++	"syscall"
++	"unsafe"
++
++	"golang.org/x/net/internal/iana"
++	"golang.org/x/net/internal/socket"
++
++	"golang.org/x/sys/unix"
++)
++
++// The io-sock network stack of QNX OS 8.0 is derived from FreeBSD. The
++// socket options, the control messages of RFC 3542 and the structures
++// they use are those of FreeBSD (<netinet6/in6.h> and <netinet/icmp6.h>
++// of the QNX SDP 8.0).
++
++var (
++	ctlOpts = [ctlMax]ctlOpt{
++		ctlTrafficClass: {unix.IPV6_TCLASS, 4, marshalTrafficClass, parseTrafficClass},
++		ctlHopLimit:     {unix.IPV6_HOPLIMIT, 4, marshalHopLimit, parseHopLimit},
++		ctlPacketInfo:   {unix.IPV6_PKTINFO, sizeofInet6Pktinfo, marshalPacketInfo, parsePacketInfo},
++		ctlNextHop:      {unix.IPV6_NEXTHOP, sizeofSockaddrInet6, marshalNextHop, parseNextHop},
++		ctlPathMTU:      {unix.IPV6_PATHMTU, sizeofIPv6Mtuinfo, marshalPathMTU, parsePathMTU},
++	}
++
++	sockOpts = map[int]sockOpt{
++		ssoTrafficClass:        {Option: socket.Option{Level: iana.ProtocolIPv6, Name: unix.IPV6_TCLASS, Len: 4}},
++		ssoHopLimit:            {Option: socket.Option{Level: iana.ProtocolIPv6, Name: unix.IPV6_UNICAST_HOPS, Len: 4}},
++		ssoMulticastInterface:  {Option: socket.Option{Level: iana.ProtocolIPv6, Name: unix.IPV6_MULTICAST_IF, Len: 4}},
++		ssoMulticastHopLimit:   {Option: socket.Option{Level: iana.ProtocolIPv6, Name: unix.IPV6_MULTICAST_HOPS, Len: 4}},
++		ssoMulticastLoopback:   {Option: socket.Option{Level: iana.ProtocolIPv6, Name: unix.IPV6_MULTICAST_LOOP, Len: 4}},
++		ssoReceiveTrafficClass: {Option: socket.Option{Level: iana.ProtocolIPv6, Name: unix.IPV6_RECVTCLASS, Len: 4}},
++		ssoReceiveHopLimit:     {Option: socket.Option{Level: iana.ProtocolIPv6, Name: unix.IPV6_RECVHOPLIMIT, Len: 4}},
++		ssoReceivePacketInfo:   {Option: socket.Option{Level: iana.ProtocolIPv6, Name: unix.IPV6_RECVPKTINFO, Len: 4}},
++		ssoReceivePathMTU:      {Option: socket.Option{Level: iana.ProtocolIPv6, Name: unix.IPV6_RECVPATHMTU, Len: 4}},
++		ssoPathMTU:             {Option: socket.Option{Level: iana.ProtocolIPv6, Name: unix.IPV6_PATHMTU, Len: sizeofIPv6Mtuinfo}},
++		ssoChecksum:            {Option: socket.Option{Level: iana.ProtocolIPv6, Name: unix.IPV6_CHECKSUM, Len: 4}},
++		ssoICMPFilter:          {Option: socket.Option{Level: iana.ProtocolIPv6ICMP, Name: unix.ICMP6_FILTER, Len: sizeofICMPv6Filter}},
++		ssoJoinGroup:           {Option: socket.Option{Level: iana.ProtocolIPv6, Name: unix.MCAST_JOIN_GROUP, Len: sizeofGroupReq}, typ: ssoTypeGroupReq},
++		ssoLeaveGroup:          {Option: socket.Option{Level: iana.ProtocolIPv6, Name: unix.MCAST_LEAVE_GROUP, Len: sizeofGroupReq}, typ: ssoTypeGroupReq},
++		ssoJoinSourceGroup:     {Option: socket.Option{Level: iana.ProtocolIPv6, Name: unix.MCAST_JOIN_SOURCE_GROUP, Len: sizeofGroupSourceReq}, typ: ssoTypeGroupSourceReq},
++		ssoLeaveSourceGroup:    {Option: socket.Option{Level: iana.ProtocolIPv6, Name: unix.MCAST_LEAVE_SOURCE_GROUP, Len: sizeofGroupSourceReq}, typ: ssoTypeGroupSourceReq},
++		ssoBlockSourceGroup:    {Option: socket.Option{Level: iana.ProtocolIPv6, Name: unix.MCAST_BLOCK_SOURCE, Len: sizeofGroupSourceReq}, typ: ssoTypeGroupSourceReq},
++		ssoUnblockSourceGroup:  {Option: socket.Option{Level: iana.ProtocolIPv6, Name: unix.MCAST_UNBLOCK_SOURCE, Len: sizeofGroupSourceReq}, typ: ssoTypeGroupSourceReq},
++	}
++)
++
++func (sa *sockaddrInet6) setSockaddr(ip net.IP, i int) {
++	sa.Len = sizeofSockaddrInet6
++	sa.Family = syscall.AF_INET6
++	copy(sa.Addr[:], ip)
++	sa.Scope_id = uint32(i)
++}
++
++func (pi *inet6Pktinfo) setIfindex(i int) {
++	pi.Ifindex = uint32(i)
++}
++
++func (mreq *ipv6Mreq) setIfindex(i int) {
++	mreq.Interface = uint32(i)
++}
++
++func (gr *groupReq) setGroup(grp net.IP) {
++	sa := (*sockaddrInet6)(unsafe.Pointer(&gr.Group))
++	sa.Len = sizeofSockaddrInet6
++	sa.Family = syscall.AF_INET6
++	copy(sa.Addr[:], grp)
++}
++
++func (gsr *groupSourceReq) setSourceGroup(grp, src net.IP) {
++	sa := (*sockaddrInet6)(unsafe.Pointer(&gsr.Group))
++	sa.Len = sizeofSockaddrInet6
++	sa.Family = syscall.AF_INET6
++	copy(sa.Addr[:], grp)
++	sa = (*sockaddrInet6)(unsafe.Pointer(&gsr.Source))
++	sa.Len = sizeofSockaddrInet6
++	sa.Family = syscall.AF_INET6
++	copy(sa.Addr[:], src)
++}
+diff --git a/ipv6/sys_ssmreq.go b/ipv6/sys_ssmreq.go
+index b40f5c6..988d64a 100644
+--- a/ipv6/sys_ssmreq.go
++++ b/ipv6/sys_ssmreq.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || freebsd || linux || solaris || zos
++//go:build aix || darwin || freebsd || linux || qnx || solaris || zos
+ 
+ package ipv6
+ 
+diff --git a/ipv6/sys_ssmreq_stub.go b/ipv6/sys_ssmreq_stub.go
+index 6526aad..dcb9cf4 100644
+--- a/ipv6/sys_ssmreq_stub.go
++++ b/ipv6/sys_ssmreq_stub.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !aix && !darwin && !freebsd && !linux && !solaris && !zos
++//go:build !aix && !darwin && !freebsd && !linux && !qnx && !solaris && !zos
+ 
+ package ipv6
+ 
+diff --git a/ipv6/sys_stub.go b/ipv6/sys_stub.go
+index 76602c3..5e9dbc8 100644
+--- a/ipv6/sys_stub.go
++++ b/ipv6/sys_stub.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !aix && !darwin && !dragonfly && !freebsd && !linux && !netbsd && !openbsd && !solaris && !windows && !zos
++//go:build !aix && !darwin && !dragonfly && !freebsd && !linux && !netbsd && !openbsd && !qnx && !solaris && !windows && !zos
+ 
+ package ipv6
+ 
+diff --git a/ipv6/zsys_qnx_amd64.go b/ipv6/zsys_qnx_amd64.go
+new file mode 100644
+index 0000000..84a8318
+--- /dev/null
++++ b/ipv6/zsys_qnx_amd64.go
+@@ -0,0 +1,66 @@
++// Code generated by cmd/cgo -godefs; DO NOT EDIT.
++// cgo -godefs defs_qnx.go
++
++//go:build qnx && amd64
++
++package ipv6
++
++const (
++	sizeofSockaddrStorage = 0x80
++	sizeofSockaddrInet6   = 0x1c
++	sizeofInet6Pktinfo    = 0x14
++	sizeofIPv6Mtuinfo     = 0x20
++
++	sizeofIPv6Mreq       = 0x14
++	sizeofGroupReq       = 0x88
++	sizeofGroupSourceReq = 0x108
++
++	sizeofICMPv6Filter = 0x20
++)
++
++type sockaddrStorage struct {
++	Len         uint8
++	Family      uint8
++	X__ss_pad1  [6]int8
++	X__ss_align int64
++	X__ss_pad2  [112]int8
++}
++
++type sockaddrInet6 struct {
++	Len      uint8
++	Family   uint8
++	Port     uint16
++	Flowinfo uint32
++	Addr     [16]byte /* in6_addr */
++	Scope_id uint32
++}
++
++type inet6Pktinfo struct {
++	Addr    [16]byte /* in6_addr */
++	Ifindex uint32
++}
++
++type ipv6Mtuinfo struct {
++	Addr sockaddrInet6
++	Mtu  uint32
++}
++
++type ipv6Mreq struct {
++	Multiaddr [16]byte /* in6_addr */
++	Interface uint32
++}
++
++type groupReq struct {
++	Interface uint32
++	Group     sockaddrStorage
++}
++
++type groupSourceReq struct {
++	Interface uint32
++	Group     sockaddrStorage
++	Source    sockaddrStorage
++}
++
++type icmpv6Filter struct {
++	Filt [8]uint32
++}
+diff --git a/ipv6/zsys_qnx_arm64.go b/ipv6/zsys_qnx_arm64.go
+new file mode 100644
+index 0000000..0e392ec
+--- /dev/null
++++ b/ipv6/zsys_qnx_arm64.go
+@@ -0,0 +1,66 @@
++// Code generated by cmd/cgo -godefs; DO NOT EDIT.
++// cgo -godefs defs_qnx.go
++
++//go:build qnx && arm64
++
++package ipv6
++
++const (
++	sizeofSockaddrStorage = 0x80
++	sizeofSockaddrInet6   = 0x1c
++	sizeofInet6Pktinfo    = 0x14
++	sizeofIPv6Mtuinfo     = 0x20
++
++	sizeofIPv6Mreq       = 0x14
++	sizeofGroupReq       = 0x88
++	sizeofGroupSourceReq = 0x108
++
++	sizeofICMPv6Filter = 0x20
++)
++
++type sockaddrStorage struct {
++	Len         uint8
++	Family      uint8
++	X__ss_pad1  [6]uint8
++	X__ss_align int64
++	X__ss_pad2  [112]uint8
++}
++
++type sockaddrInet6 struct {
++	Len      uint8
++	Family   uint8
++	Port     uint16
++	Flowinfo uint32
++	Addr     [16]byte /* in6_addr */
++	Scope_id uint32
++}
++
++type inet6Pktinfo struct {
++	Addr    [16]byte /* in6_addr */
++	Ifindex uint32
++}
++
++type ipv6Mtuinfo struct {
++	Addr sockaddrInet6
++	Mtu  uint32
++}
++
++type ipv6Mreq struct {
++	Multiaddr [16]byte /* in6_addr */
++	Interface uint32
++}
++
++type groupReq struct {
++	Interface uint32
++	Group     sockaddrStorage
++}
++
++type groupSourceReq struct {
++	Interface uint32
++	Group     sockaddrStorage
++	Source    sockaddrStorage
++}
++
++type icmpv6Filter struct {
++	Filt [8]uint32
++}
+diff --git a/nettest/nettest_stub.go b/nettest/nettest_stub.go
+index 1725b6a..252a314 100644
+--- a/nettest/nettest_stub.go
++++ b/nettest/nettest_stub.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !aix && !darwin && !dragonfly && !freebsd && !linux && !netbsd && !openbsd && !solaris && !windows && !zos
++//go:build !aix && !darwin && !dragonfly && !freebsd && !linux && !netbsd && !openbsd && !qnx && !solaris && !windows && !zos
+ 
+ package nettest
+ 
+diff --git a/nettest/nettest_unix.go b/nettest/nettest_unix.go
+index 9ba269d..d15a9c6 100644
+--- a/nettest/nettest_unix.go
++++ b/nettest/nettest_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris || zos
++//go:build aix || darwin || dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris || zos
+ 
+ package nettest
+ 

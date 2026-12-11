@@ -49,14 +49,13 @@
 # Build. The script builds in $QNX8GO_GOROOT/src/runtime/testdata/testprogcgo
 # from the tree as it is. It uses $QNX8GO_GOROOT/bin/go, GOOS=qnx,
 # CGO_ENABLED=1 and the GCC driver of the SDP (ntox86_64-gcc or
-# ntoaarch64-gcc). The patch series adapts testprogcgo to the QNX 8.0 C
-# library:
+# ntoaarch64-gcc). The patch series adapts testprogcgo to qnx:
 #   - eintr.go defines SA_RESTART as 0 where <signal.h> does not define it.
 #     The <signal.h> of QNX 8.0 has no SA_RESTART, so "clear SA_RESTART" in
 #     the entry point does nothing there.
-#   - stackswitch.go and stackswitch.c need getcontext, makecontext and
-#     swapcontext. They are not built for qnx, and their entry point is not
-#     run.
+#   - stackswitch.go and stackswitch.c use getcontext, makecontext and
+#     swapcontext. They are left out of the qnx build, as for openbsd, and
+#     their entry point is not run.
 # The build for TestSecretCgo (GOEXPERIMENT=runtimesecret) is made the same
 # way.
 #
@@ -458,6 +457,8 @@ main() {
 		fi
 		case "$check" in
 		cgocheckbytes)
+			# The rule of TestCgoCheckBytes: in one of 10 tries, the run with
+			# the cgo checks (d2) takes less than 20 times the run without (d1).
 			echo "\$ for try in 0..9: time GODEBUG=cgocheck=0 GO_CGOCHECKBYTES_TRY=\$try ./$bin $entry (d1), then GO_CGOCHECKBYTES_TRY=\$try ./$bin $entry (d2)"
 			local i line d1 d2 ok=0 rc
 			: >"$tmp/out"

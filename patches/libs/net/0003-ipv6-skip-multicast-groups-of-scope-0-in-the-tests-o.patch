@@ -1,0 +1,47 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Fri, 11 Dec 2026 09:14:00 +0900
+Subject: [PATCH 3/4] ipv6: skip multicast groups of scope 0 in the tests on
+ qnx
+
+TestPacketConnReadWriteMulticastUDP and
+TestPacketConnReadWriteMulticastICMP send to ff30::8000:1, a
+source-specific group with the reserved scope 0. On QNX OS 8.0 the join
+and the send succeed, but the packet is not delivered, and the tests
+wait for it without a deadline. Groups with other scopes are delivered
+on lo0, among them ff02::114 of the same tests, and ff3e::8000:1 and
+ff05::114 joined for the source ::1. Skip the groups of scope 0 on qnx
+and log it.
+
+diff --git a/ipv6/multicast_test.go b/ipv6/multicast_test.go
+index 0cd1ac4..30bf21d 100644
+--- a/ipv6/multicast_test.go
++++ b/ipv6/multicast_test.go
+@@ -44,6 +44,13 @@ func TestPacketConnReadWriteMulticastUDP(t *testing.T) {
+ 	}
+ 
+ 	for _, tt := range packetConnReadWriteMulticastUDPTests {
++		if runtime.GOOS == "qnx" && tt.grp.IP[1]&0x0f == 0 {
++			// The group has the reserved scope 0. QNX accepts
++			// the join and the send, but does not deliver the
++			// packet.
++			t.Logf("group %v not supported on %s", tt.grp.IP, runtime.GOOS)
++			continue
++		}
+ 		c, err := net.ListenPacket("udp6", tt.addr)
+ 		if err != nil {
+ 			t.Fatal(err)
+@@ -162,6 +169,13 @@ func TestPacketConnReadWriteMulticastICMP(t *testing.T) {
+ 	}
+ 
+ 	for _, tt := range packetConnReadWriteMulticastICMPTests {
++		if runtime.GOOS == "qnx" && tt.grp.IP[1]&0x0f == 0 {
++			// The group has the reserved scope 0. QNX accepts
++			// the join and the send, but does not deliver the
++			// packet.
++			t.Logf("group %v not supported on %s", tt.grp.IP, runtime.GOOS)
++			continue
++		}
+ 		c, err := net.ListenPacket("ip6:ipv6-icmp", "::")
+ 		if err != nil {
+ 			t.Fatal(err)

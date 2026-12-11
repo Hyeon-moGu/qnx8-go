@@ -39,7 +39,8 @@ import (
 // open fails with EAGAIN.
 
 // Values from the SDP 8.0 headers sys/iomsg.h, sys/iomgr.h and
-// sys/dcmd_all.h. A C program built with qcc printed them on the target.
+// sys/dcmd_all.h. Package internal/nto generates the same constants and
+// types from those headers.
 const (
 	ioNotify            = 0x105      // _IO_NOTIFY
 	notifyActionPoll    = 2          // _NOTIFY_ACTION_POLL

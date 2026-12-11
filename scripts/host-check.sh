@@ -10,6 +10,9 @@
 #   - fetch-upstream.sh, apply-patches.sh and build-go.sh
 #   - xsys-fetch.sh, xsys-apply.sh and showcase-fetch.sh bbolt: x/sys and
 #     bbolt with their qnx patches, for qnx/showcase and qnx/tests/eintrnet
+#   - libs-fetch.sh and libs-check.sh --build-only: go-isatty, x/term,
+#     creack/pty and x/net with their qnx patches, built for qnx and for
+#     other systems
 #   - for qnx/amd64 and qnx/arm64 with CGO_ENABLED=0: go build std cmd. The
 #     programs of qnx/hello and the Go programs of qnx/tests. Every package
 #     of qnx/neutrino, qnx/tutorial and qnx/showcase. go vet of qnx/neutrino.
@@ -19,11 +22,14 @@
 #     evidence/x86_64/crosshost.txt records for the program that ran on
 #     the target. Both builds use module mode, as crosshost-check.sh does.
 #     With GO111MODULE=off the directory goes into the Go build ID.
+#     hello-fmt with -buildmode=pie: readelf shows a position-independent
+#     executable with two load segments.
 #   - go test on the host of qnx/tutorial (packages hub and hub/hubmsg)
-# Left out: qnx/tests/cgo (cgo and the SDP's C compiler), the C programs,
+# Left out: the programs built with cgo and the SDP's C compiler
+# (qnx/tests/cgo, armrefuse, selfserve, rtlatency/rtgo), the C programs,
 # and TestCrossLayout of qnx/neutrino, which needs layouts made with the SDP.
 # Network: the fetch scripts (go.dev, go.googlesource.com, github.com) and
-# the module proxy for qnx/showcase.
+# the module proxy for qnx/showcase and qnx/libs.
 # The script ends with "# result: PASS" or "# result: FAIL (<rows>)" and
 # exits non-zero on failure.
 set -euo pipefail
@@ -119,7 +125,8 @@ run "cat $tmp/go.work"
 # Every build writes to /dev/null or the scratch directory, so that the
 # repository stays clean.
 progs=$(cd "$QNX8GO_ROOT" && find qnx/hello qnx/tests -name '*.go' -printf '%h\n' |
-	grep -v -e '^qnx/tests/cgo' -e '^qnx/tests/eintrnet' -e '^qnx/tests/serverdeath' | sort -u)
+	grep -v -e '^qnx/tests/cgo' -e '^qnx/tests/eintrnet' -e '^qnx/tests/serverdeath' -e '^qnx/tests/threadprio' \
+		-e '^qnx/tests/armrefuse' -e '^qnx/tests/selfserve' -e '^qnx/tests/rtlatency' | sort -u)
 for a in amd64 arm64; do
 	q="GOOS=qnx GOARCH=$a"
 	case $a in amd64) machine="Advanced Micro Devices X86-64" ;; *) machine=AArch64 ;; esac
@@ -133,6 +140,8 @@ for a in amd64 arm64; do
 		run "cd $d && GO111MODULE=off $q go build -o /dev/null $(cd "$QNX8GO_ROOT/$d" && echo *.go)"
 	done
 	run "cd qnx/tests/serverdeath && $q go build -o /dev/null ./..."
+	run "cd qnx/tests/threadprio && $q go build -o /dev/null ./..."
+	run "cd qnx/tests/rtlatency && $q go build -o /dev/null ./load ./gcload"
 	run "cd qnx/tests/eintrnet && GOWORK=$tmp/go.work $q go build -o /dev/null ./..."
 
 	begin "modules qnx/neutrino, qnx/tutorial, qnx/showcase, qnx/$a"
@@ -157,7 +166,18 @@ for a in amd64 arm64; do
 	ok "an executable" grep -Eq "^ *Type: +EXEC " "$tmp/out"
 	ok "for $machine" grep -Eq "^ *Machine: +$machine\$" "$tmp/out"
 	ok "the program interpreter is $interp" grep -Fq "[Requesting program interpreter: $interp]" "$tmp/out"
+
+	begin "hello-fmt with -buildmode=pie, qnx/$a"
+	run "cd qnx/hello/fmt && $q go build -buildmode=pie -o $tmp/$a/hello-fmt-pie main.go"
+	run "cd $tmp/$a && readelf -h -l hello-fmt-pie | grep -E '^ *(Type:|LOAD)|interpreter'"
+	ok "a position-independent executable" grep -Eq "^ *Type: +DYN " "$tmp/out"
+	ok "two load segments" [ "$(grep -c '^ *LOAD' "$tmp/out")" = 2 ]
+	ok "the program interpreter is $interp" grep -Fq "[Requesting program interpreter: $interp]" "$tmp/out"
 done
+
+begin "libraries: fetch, patch, build for qnx and other systems"
+need "scripts/libs-fetch.sh"
+run "scripts/libs-check.sh --build-only"
 
 begin "go test on the host: qnx/tutorial"
 run "cd qnx/tutorial && go test ./..."

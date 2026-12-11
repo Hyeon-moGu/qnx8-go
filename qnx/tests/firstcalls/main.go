@@ -15,7 +15,8 @@
 //	hostname  ask for the host name (confstr)
 //
 // A run fails when the process does not exit with status 0. The program
-// must not link libsocket, whose start-up code allocates.
+// must not link libsocket, so that no start-up code of another library
+// makes the first call.
 //
 // Usage:
 //

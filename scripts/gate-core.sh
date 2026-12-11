@@ -46,8 +46,6 @@ here=$(cd "$(dirname "$0")" && pwd)
 ev=$(qnx8go_gate_dir core)
 pkgs="runtime sync time os syscall os/exec"
 
-# Remove only the logs of this gate. Other files in the directory, such as
-# logs of single-test reruns and probes, are kept as evidence.
 mkdir -p "$ev"
 for p in $pkgs; do rm -f "$ev/${p//\//_}.txt"; done
 rm -f "$ev/SUMMARY.txt" "$ev/SKIPS.txt" "$ev/os-run2.txt" "$ev/os-run3.txt" "$ev/dirstress.txt"

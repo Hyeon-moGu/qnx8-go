@@ -145,12 +145,14 @@ func TestServerPriority(t *testing.T) {
 
 // TestPriorityClients is an experiment that runs when -prioclient is
 // given. C client processes at different priorities send one message each
-// to a Go server goroutine, which is not locked to a thread. After each
-// receive, the server records the priority of the thread it runs on and
-// replies. It then yields to another goroutine, which records the priority
-// it runs at. GOMAXPROCS is 1 for the test, so that goroutine runs on the
-// same thread. The server records the priority of its thread again before
-// it receives the next message. This is done on four channels:
+// to a Go server goroutine. The goroutine is locked to its thread only
+// from a receive until it has read the priority of the thread, so that it
+// reads the thread that received. After each receive, the server records
+// that priority and replies. It then yields to another goroutine, which
+// records the priority it runs at. GOMAXPROCS is 1 for the test, so that
+// goroutine runs on the same thread. The server records the priority of
+// its thread again before it receives the next message. This is done on
+// four channels:
 //
 //   - a channel made with ServerFlags
 //   - a channel made with ChannelUnblock|ChannelDisconnect
@@ -203,16 +205,23 @@ func TestPriorityClients(t *testing.T) {
 			tid, prio, cur, _ := threadSched()
 			t.Logf("  server goroutine before its first receive: thread %d, priority %d, running at %d", tid, prio, cur)
 			for i := 0; i < len(prios); {
+				// Without the lock the goroutine may continue on another
+				// thread when Receive returns, if its P was given away
+				// while it waited.
+				runtime.LockOSThread()
 				n, err := ch.Receive(buf, &m)
 				if err != nil {
+					runtime.UnlockOSThread()
 					t.Errorf("Receive: %v", err)
 					return
 				}
 				if m.IsPulse() {
+					runtime.UnlockOSThread()
 					continue // the disconnect of the previous client
 				}
 				i++
 				tid, prio, cur, err := threadSched()
+				runtime.UnlockOSThread()
 				var cprio, cpid int32
 				if n >= 8 {
 					cprio, cpid = int32(binary.NativeEndian.Uint32(buf)), int32(binary.NativeEndian.Uint32(buf[4:]))

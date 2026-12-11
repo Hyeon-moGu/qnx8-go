@@ -95,24 +95,12 @@ func (c *Connection) Close() error {
 //
 // The thread of the calling goroutine blocks in the kernel, and the Go
 // scheduler runs other goroutines meanwhile. Signals are blocked on that
-// thread for the duration of the call. Without that, a signal would end
-// MsgSend with EINTR. The signal may be the SIGURG of the runtime or any
-// process signal that lands on the thread. The caller could not tell
-// apart the two cases in which this happens:
-//
-//   - While MsgSend is SEND-blocked, the server has not received the
-//     message, and a retry is safe (facts.c, "eintr-send-blocked").
-//   - While MsgSend is REPLY-blocked on a channel without
-//     _NTO_CHF_UNBLOCK, the server has received the message. It will act
-//     on it but cannot reply any more (facts.c, "eintr-reply-blocked").
-//
-// Retrying would deliver the message twice, and returning EINTR would
-// lose the reply. With signals blocked neither happens, and each Send
-// delivers its message exactly once (TestSignalFlood). An EINTR from Send
-// therefore always comes from the server, which called
-// MsgError(rcvid, EINTR). A signal directed at the thread meanwhile stays
-// pending until the call returns. To give up on a Send, use SendTimeout,
-// or Close the connection from another goroutine.
+// thread for the duration of the call (see "Blocking, signals and
+// threads" in the package documentation). Each Send delivers its message
+// exactly once (TestSignalFlood). An EINTR from Send therefore always
+// comes from the server, which called MsgError(rcvid, EINTR). To give up
+// on a Send, use SendTimeout, or Close the connection from another
+// goroutine.
 //
 // Send does not allocate.
 func (c *Connection) Send(msg, reply []byte) (int, error) {

@@ -1,0 +1,119 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Thu, 10 Dec 2026 15:10:40 +0900
+Subject: [PATCH 5/5] cpu: read the arm64 features on qnx from __cpu_flags
+
+On qnx/arm64 the package fell back to setMinimalFeatures and reported
+no extension. QNX 8.0 has no AT_HWCAP and refuses MRS reads of the ID
+registers. The C library keeps the CPU flags of the system page in
+__cpu_flags, which the Go runtime reads too. Read it with dlsym.
+
+diff --git a/cpu/cpu_other_arm64.go b/cpu/cpu_other_arm64.go
+index 6c7c5bf..0440fc6 100644
+--- a/cpu/cpu_other_arm64.go
++++ b/cpu/cpu_other_arm64.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !darwin && !linux && !netbsd && !openbsd && !windows && arm64
++//go:build !darwin && !linux && !netbsd && !openbsd && !qnx && !windows && arm64
+ 
+ package cpu
+ 
+diff --git a/cpu/cpu_qnx_arm64.go b/cpu/cpu_qnx_arm64.go
+new file mode 100644
+index 0000000..49cd601
+--- /dev/null
++++ b/cpu/cpu_qnx_arm64.go
+@@ -0,0 +1,64 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++//go:build arm64 && qnx
++
++package cpu
++
++import (
++	"syscall"
++	"unsafe"
++)
++
++// QNX 8.0 passes no AT_HWCAP in the auxiliary vector, and reading an ID
++// register with MRS raises SIGILL in user space. The startup code records
++// the instruction set extensions in the CPU flags of the system page, and
++// the C library keeps a copy in the 64-bit variable __cpu_flags. The Go
++// runtime reads the same variable (runtime/os_qnx_arm64.go). There is no
++// flag for CRC32.
++
++// Values from the SDP 8.0 headers dlfcn.h and aarch64/syspage.h.
++const (
++	_RTLD_DEFAULT = ^uintptr(1) // ((void *)-2)
++
++	_AARCH64_CPU_FLAG_LSE    = 0x8000
++	_AARCH64_CPU_FLAG_AES    = 0x100000
++	_AARCH64_CPU_FLAG_PMULL  = 0x200000
++	_AARCH64_CPU_FLAG_SHA1   = 0x400000
++	_AARCH64_CPU_FLAG_SHA256 = 0x800000
++	_AARCH64_CPU_FLAG_SHA512 = 0x1000000
++	_AARCH64_CPU_FLAG_SHA3   = 0x2000000
++)
++
++// Implemented in the runtime package (runtime/sys_qnx.go).
++func syscall_syscall6X(fn, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2 uintptr, err syscall.Errno)
++
++//go:linkname syscall_syscall6X syscall.syscall6X
++
++var libc_dlsym_trampoline_addr uintptr
++
++//go:cgo_import_dynamic libc_dlsym dlsym "libc.so.6"
++
++// load64 returns the 64-bit value at addr, which is C memory.
++func load64(addr uintptr) uint64
++
++func doinit() {
++	setMinimalFeatures()
++
++	name := []byte("__cpu_flags\x00")
++	p, _, _ := syscall_syscall6X(libc_dlsym_trampoline_addr, _RTLD_DEFAULT, uintptr(unsafe.Pointer(&name[0])), 0, 0, 0, 0)
++	if p == 0 {
++		return
++	}
++	f := load64(p)
++	ARM64.HasAES = f&_AARCH64_CPU_FLAG_AES != 0
++	ARM64.HasPMULL = f&_AARCH64_CPU_FLAG_PMULL != 0
++	ARM64.HasSHA1 = f&_AARCH64_CPU_FLAG_SHA1 != 0
++	ARM64.HasSHA2 = f&_AARCH64_CPU_FLAG_SHA256 != 0
++	ARM64.HasSHA512 = f&_AARCH64_CPU_FLAG_SHA512 != 0
++	ARM64.HasSHA3 = f&_AARCH64_CPU_FLAG_SHA3 != 0
++	ARM64.HasATOMICS = f&_AARCH64_CPU_FLAG_LSE != 0
++
++	Initialized = true
++}
+diff --git a/cpu/cpu_qnx_arm64.s b/cpu/cpu_qnx_arm64.s
+new file mode 100644
+index 0000000..5be9a26
+--- /dev/null
++++ b/cpu/cpu_qnx_arm64.s
+@@ -0,0 +1,20 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++//go:build arm64 && qnx
++
++#include "textflag.h"
++
++TEXT libc_dlsym_trampoline<>(SB),NOSPLIT,$0-0
++	JMP	libc_dlsym(SB)
++
++GLOBL	·libc_dlsym_trampoline_addr(SB), RODATA, $8
++DATA	·libc_dlsym_trampoline_addr(SB)/8, $libc_dlsym_trampoline<>(SB)
++
++// func load64(addr uintptr) uint64
++TEXT ·load64(SB),NOSPLIT,$0-16
++	MOVD	addr+0(FP), R0
++	MOVD	(R0), R0
++	MOVD	R0, ret+8(FP)
++	RET

@@ -131,8 +131,8 @@ func (s *Server) setAttr(m *neutrino.Message, msg []byte, resolve func(ctx conte
 		rcvid.Error(syscall.EINVAL)
 		return
 	}
-	// The C framework reads the cur_flag of _io_utime, at offset 4, from
-	// both forms of the message. In _io_utime64 that field is always 0.
+	// now is the cur_flag of _io_utime, at offset 4. It is read at that
+	// offset from both forms of the message.
 	now := a.Set == AttrTimes && binary.NativeEndian.Uint32(msg[4:8]) != 0
 	s.start(rcvid, func(ctx context.Context) reply {
 		h, _, err := resolve(ctx)

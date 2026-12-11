@@ -31,23 +31,61 @@
 // MsgReceive and MsgSend block the calling thread in the kernel. They are
 // made through the runtime's blocking system-call entry point, so other
 // goroutines keep running. Each blocked goroutine holds one OS thread.
+//
 // A signal makes a blocked call return EINTR, because QNX has no
 // SA_RESTART. Receive repeats MsgReceive, which is safe because nothing is
-// dequeued. Send instead blocks signals on its thread for the duration of
-// MsgSend, because an EINTR there can mean that the server already has the
-// message (see Connection.Send).
-//
-// A thread that receives a message takes the sender's priority, unless the
-// channel has ChannelFixedPriority. ServerFlags includes that flag because
-// goroutines move between threads, so an inherited priority would carry
-// over to unrelated goroutines. The channel that Attach creates does
-// inherit the priority. See ServerFlags for the details.
+// dequeued (facts.c, "eintr-receive"). For MsgSend an EINTR would be
+// ambiguous. While MsgSend is SEND-blocked, the server has not received
+// the message (facts.c, "eintr-send-blocked"). While it is REPLY-blocked
+// on a channel without ChannelUnblock, the server has received the
+// message but cannot reply any more (facts.c, "eintr-reply-blocked").
+// Retrying would deliver the message twice, and returning EINTR would lose
+// the reply. So Send blocks signals on its thread for the duration of
+// MsgSend. Every call whose interruption would leave its effect unknown is
+// made the same way, such as MsgRegisterEvent, MsgDeliverEvent and
+// name_attach. A signal directed at the thread stays pending until the
+// call returns.
 //
 // Channel and connection IDs are process-wide, and a received message may
 // be replied to from any goroutine, on any thread. Channel and Connection
 // are safe for concurrent use. Closing one ends the calls blocked on it.
 //
 // The steady-state operations (Receive, Reply, Send) do not allocate.
+//
+// # Priorities
+//
+// A thread that receives a message takes the sender's priority, higher or
+// lower than its own, unless the channel has ChannelFixedPriority. The
+// thread keeps that priority until it receives again. In Go, goroutines
+// move between threads. The inherited priority would land on the
+// goroutines that the scheduler runs on that thread in the meantime, and
+// their work is unrelated to the client (TestServerPriority,
+// TestPriorityClients). ServerFlags therefore includes
+// ChannelFixedPriority. A server on such a channel runs at the priority
+// its process was started with, as long as no thread of the process has
+// taken another priority elsewhere, for example from the channel of
+// Attach. The flag keeps the priority of a thread, but it does not restore
+// it.
+//
+// A server that wants to handle each message at its sender's priority
+// creates its channel with ChannelUnblock|ChannelDisconnect instead. It
+// handles the message on the goroutine that received it, locked to its
+// thread with runtime.LockOSThread. Package resmgr does so with its option
+// InheritPriority.
+//
+// # Clients that go away
+//
+// When a client process has detached its last connection to a channel
+// with ChannelDisconnect, or has ended, the server receives a
+// PulseDisconnect with the client's server connection ID (scoid). The
+// scoid stays allocated until the server detaches it (facts.c,
+// "disconnect"). After that a new client may get the same scoid. Receive
+// detaches it before it returns the pulse, so a server that keeps state
+// per client by scoid should drop that state before it receives again. A
+// server that receives on several goroutines cannot ensure that, because
+// another goroutine may receive the first message of the new client
+// before the state is gone. It sets Channel.SetManualDetach and detaches
+// the connection itself, after it has dropped the state of the client.
 //
 // # Events, vectors, several receivers
 //
@@ -70,8 +108,8 @@
 // longer than the receive buffer can be read into several buffers.
 //
 // Any number of goroutines may receive on one Channel. A server that does
-// so and keeps state per client sets Channel.SetManualDetach and detaches
-// a client's server connection itself, after dropping its state.
+// so and keeps state per client detaches the server connections itself
+// (see "Clients that go away").
 //
 // The package is built only for qnx/amd64 and qnx/arm64, and without cgo.
 // It reaches the C library through assembly trampolines and the runtime's

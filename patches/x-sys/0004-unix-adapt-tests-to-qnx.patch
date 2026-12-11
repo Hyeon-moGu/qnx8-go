@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Mon, 30 Nov 2026 08:28:47 +0900
-Subject: [PATCH 4/4] unix: adapt tests to qnx
+Subject: [PATCH 4/5] unix: adapt tests to qnx
 
 Run the portable tests on qnx: dirent_test.go, example_exec_test.go,
 example_flock_test.go, fdset_test.go, mmap_unix_test.go, pipe2_test.go,

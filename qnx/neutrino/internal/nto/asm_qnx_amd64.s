@@ -28,7 +28,7 @@ TEXT callHelper<>(SB),NOSPLIT|NOFRAME,$0
 	JZ	nomask
 	MOVL	$const_SIG_BLOCK, DI
 	LEAQ	Call_Old(BX), DX
-	XORL	AX, AX
+	XORL	AX, AX // AL=0, no vector registers for a variadic call
 	CALL	libc_pthread_sigmask(SB)
 nomask:
 	// TimerTimeout(CLOCK_MONOTONIC, c.TFlags, NULL, &c.NTime, NULL)
@@ -39,7 +39,7 @@ nomask:
 	XORL	DX, DX
 	LEAQ	Call_NTime(BX), CX
 	XORL	R8, R8
-	XORL	AX, AX
+	XORL	AX, AX // AL=0, as above
 	CALL	libc_TimerTimeout(SB)
 notimeout:
 	// c.Fn(c.Args[i] + c.Ptrs[i], i = 0..7)
@@ -62,7 +62,7 @@ notimeout:
 	MOVQ	(Call_Args+5*8)(BX), R9
 	ADDQ	(Call_Ptrs+5*8)(BX), R9
 	MOVQ	Call_Fn(BX), R11
-	XORL	AX, AX
+	XORL	AX, AX // AL=0, as above
 	CALL	R11
 	MOVQ	AX, 16(SP)
 
@@ -78,7 +78,7 @@ notimeout:
 	MOVL	$const_SIG_SETMASK, DI
 	LEAQ	Call_Old(BX), SI
 	XORL	DX, DX
-	XORL	AX, AX
+	XORL	AX, AX // AL=0, as above
 	CALL	libc_pthread_sigmask(SB)
 done:
 	MOVQ	16(SP), AX
@@ -278,3 +278,28 @@ TEXT libc_procmgr_ability_lookup_trampoline<>(SB),NOSPLIT,$0-0
 	JMP	libc_procmgr_ability_lookup(SB)
 GLOBL	·libc_procmgr_ability_lookup_trampoline_addr(SB), RODATA, $8
 DATA	·libc_procmgr_ability_lookup_trampoline_addr(SB)/8, $libc_procmgr_ability_lookup_trampoline<>(SB)
+
+TEXT libc_ThreadCtl_r_trampoline<>(SB),NOSPLIT,$0-0
+	JMP	libc_ThreadCtl_r(SB)
+GLOBL	·libc_ThreadCtl_r_trampoline_addr(SB), RODATA, $8
+DATA	·libc_ThreadCtl_r_trampoline_addr(SB)/8, $libc_ThreadCtl_r_trampoline<>(SB)
+
+TEXT libc_SchedGetCpuNum_trampoline<>(SB),NOSPLIT,$0-0
+	JMP	libc_SchedGetCpuNum(SB)
+GLOBL	·libc_SchedGetCpuNum_trampoline_addr(SB), RODATA, $8
+DATA	·libc_SchedGetCpuNum_trampoline_addr(SB)/8, $libc_SchedGetCpuNum_trampoline<>(SB)
+
+TEXT libc_sched_get_priority_min_trampoline<>(SB),NOSPLIT,$0-0
+	JMP	libc_sched_get_priority_min(SB)
+GLOBL	·libc_sched_get_priority_min_trampoline_addr(SB), RODATA, $8
+DATA	·libc_sched_get_priority_min_trampoline_addr(SB)/8, $libc_sched_get_priority_min_trampoline<>(SB)
+
+TEXT libc_sched_get_priority_max_trampoline<>(SB),NOSPLIT,$0-0
+	JMP	libc_sched_get_priority_max(SB)
+GLOBL	·libc_sched_get_priority_max_trampoline_addr(SB), RODATA, $8
+DATA	·libc_sched_get_priority_max_trampoline_addr(SB)/8, $libc_sched_get_priority_max_trampoline<>(SB)
+
+TEXT libc_sysconf_trampoline<>(SB),NOSPLIT,$0-0
+	JMP	libc_sysconf(SB)
+GLOBL	·libc_sysconf_trampoline_addr(SB), RODATA, $8
+DATA	·libc_sysconf_trampoline_addr(SB)/8, $libc_sysconf_trampoline<>(SB)

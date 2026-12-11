@@ -49,11 +49,14 @@ for c in "${cmds[@]}"; do
 	bash -o pipefail -c "$c"
 done
 
-# mkerrors.sh exits 0 even when cgo rejects a constant. A complete file
-# ends with the signal table.
+# mkerrors.sh exits 0 even when cgo rejects a constant. The file then has
+# no Errno constants, though it still ends with the signal table. A
+# complete file has both.
 if [ "$what" = errors ] || [ "$what" = all ]; then
-	grep -q '^var signalList = ' "zerrors_qnx_$goarch.go" ||
-		{ echo "zerrors_qnx_$goarch.go is incomplete" >&2; exit 1; }
+	for want in '= syscall.Errno(' '^var signalList = '; do
+		grep -q "$want" "zerrors_qnx_$goarch.go" ||
+			{ echo "zerrors_qnx_$goarch.go is incomplete: no line matches '$want'" >&2; exit 1; }
+	done
 fi
 
 # Every imported symbol must exist in the SDP library it is bound to.

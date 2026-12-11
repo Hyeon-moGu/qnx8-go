@@ -1,17 +1,16 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Wed, 9 Dec 2026 15:05:24 +0900
-Subject: [PATCH 19/22] runtime: on qnx, call malloc once before a second
+Subject: [PATCH 19/25] runtime: on qnx, call malloc once before a second
  thread starts
 
 The C library sets up its allocator in the first call to malloc, and it
 expects that call while the process has one thread. A C program makes
-it in its start-up code, before main, when crt1.o registers the exit
-functions. A Go program without cgo does not link crt1.o. Its first
-call came from the first C library function that allocates, such as
-posix_spawn, fdopendir or confstr, and several threads can be in one of
-them at once. A process whose threads started its first children at the
-same moment failed in about one run of fifty.
+it in its start-up code, before main. A Go program without cgo does not
+link crt1.o. Its first call came from the first C library function that
+allocates, such as posix_spawn, fdopendir or confstr, and several
+threads can be in one of them at once. A process whose threads started
+its first children at the same moment could fail.
 
 osinit now calls malloc and frees the block while the process has one
 thread.
@@ -47,10 +46,10 @@ index 2a33d41808..572a603a46 100644
 +	}
 +}
 diff --git a/src/runtime/os_qnx.go b/src/runtime/os_qnx.go
-index a813aaaa82..8d057fc1f2 100644
+index 39f0a28089..bd12d2c53e 100644
 --- a/src/runtime/os_qnx.go
 +++ b/src/runtime/os_qnx.go
-@@ -87,6 +87,15 @@ func osinit() {
+@@ -124,6 +124,15 @@ func osinit() {
  	physPageSize = getPageSize()
  	archCPUFeatures()
  
@@ -67,12 +66,12 @@ index a813aaaa82..8d057fc1f2 100644
  	// system then discards the status of every child, and waiting for
  	// one fails with ECHILD. SIGCHLD keeps its default action in a Go
 diff --git a/src/runtime/sys_qnx.go b/src/runtime/sys_qnx.go
-index e09c60d9dd..30b0d1f52b 100644
+index bc4db431af..659ae9759a 100644
 --- a/src/runtime/sys_qnx.go
 +++ b/src/runtime/sys_qnx.go
-@@ -214,6 +214,14 @@ func sysconf(name int32) (ret int64) {
+@@ -265,6 +265,14 @@ func threadCtl_r(cmd int32, data unsafe.Pointer) int32 {
  }
- func sysconf_trampoline()
+ func threadCtl_r_trampoline()
  
 +// firstMalloc calls malloc once and frees the result. See osinit.
 +//
@@ -85,9 +84,9 @@ index e09c60d9dd..30b0d1f52b 100644
  // dlsym returns the address of the symbol name (NUL-terminated), looked
  // up from handle, or nil if there is none.
  //
-@@ -757,6 +765,8 @@ func syscall_rawSyscall10X(fn, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10 uintptr)
- //go:cgo_import_dynamic libc_sched_yield sched_yield "libc.so.6"
+@@ -814,6 +822,8 @@ func syscall_rawSyscall10X(fn, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10 uintptr)
  //go:cgo_import_dynamic libc_sysconf sysconf "libc.so.6"
+ //go:cgo_import_dynamic libc_ThreadCtl_r ThreadCtl_r "libc.so.6"
  //go:cgo_import_dynamic libc_dlsym dlsym "libc.so.6"
 +//go:cgo_import_dynamic libc_malloc malloc "libc.so.6"
 +//go:cgo_import_dynamic libc_free free "libc.so.6"
@@ -95,17 +94,18 @@ index e09c60d9dd..30b0d1f52b 100644
  //go:cgo_import_dynamic libc_mmap mmap "libc.so.6"
  //go:cgo_import_dynamic libc_munmap munmap "libc.so.6"
 diff --git a/src/runtime/sys_qnx_amd64.s b/src/runtime/sys_qnx_amd64.s
-index 3639dbfefe..7c9914b493 100644
+index 7e1ce7cc34..e656b8ee69 100644
 --- a/src/runtime/sys_qnx_amd64.s
 +++ b/src/runtime/sys_qnx_amd64.s
-@@ -268,6 +268,13 @@ TEXT runtime·sysconf_trampoline(SB),NOSPLIT,$0
- 	MOVQ	AX, 8(BX)		// return value (long)
+@@ -299,6 +299,14 @@ TEXT runtime·threadCtl_r_trampoline(SB),NOSPLIT,$0
+ 	CALL	libc_ThreadCtl_r(SB)
  	RET
  
++// Only the call to malloc matters, so any small size will do.
 +TEXT runtime·firstMalloc_trampoline(SB),NOSPLIT,$0
-+	MOVQ	$16, DI			// arg 1 size
++	MOVQ	$16, DI			// arg 1 - size
 +	CALL	libc_malloc(SB)
-+	MOVQ	AX, DI			// arg 1 the block
++	MOVQ	AX, DI			// arg 1 - the block
 +	CALL	libc_free(SB)
 +	RET
 +
@@ -113,13 +113,14 @@ index 3639dbfefe..7c9914b493 100644
  	MOVQ	DI, BX			// BX is callee-saved
  	MOVQ	8(BX), SI		// arg 2 - name
 diff --git a/src/runtime/sys_qnx_arm64.s b/src/runtime/sys_qnx_arm64.s
-index d05fa94435..aa987f64d0 100644
+index 97eaf89ff3..4a7b6f73ba 100644
 --- a/src/runtime/sys_qnx_arm64.s
 +++ b/src/runtime/sys_qnx_arm64.s
-@@ -260,6 +260,12 @@ TEXT runtime·sysconf_trampoline(SB),NOSPLIT,$0
- 	MOVD	R0, 8(R19)		// return value (long)
+@@ -292,6 +292,13 @@ TEXT runtime·threadCtl_r_trampoline(SB),NOSPLIT,$0
+ 	CALL	libc_ThreadCtl_r(SB)
  	RET
  
++// Only the call to malloc matters, so any small size will do.
 +TEXT runtime·firstMalloc_trampoline(SB),NOSPLIT,$0
 +	MOVD	$16, R0			// arg 1 - size
 +	CALL	libc_malloc(SB)

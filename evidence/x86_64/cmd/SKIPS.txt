@@ -1,0 +1,255 @@
+# skipped top-level tests: package, test, reason printed by the test
+cmd/api	TestIssue21181	skipping with -short
+cmd/api	TestIssue29837	skipping with -short
+cmd/api	TestIssue64958	skipping with -short
+cmd/api	TestCheck	-check not specified
+cmd/asm/internal/asm	TestARM64SVEEncoder	test requires GOEXPERIMENT=simd
+cmd/asm/internal/asm	TestARM64SVEErrors	test requires GOEXPERIMENT=simd
+cmd/cgo/internal/swig	TestStdio	skipping test: no cgo
+cmd/cgo/internal/swig	TestCall	skipping test: no cgo
+cmd/cgo/internal/swig	TestCallback	skipping test: no cgo
+cmd/cgo/internal/testcarchive	TestInstall	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testcarchive	TestEarlySignalHandler	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testcarchive	TestSignalForwarding	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testcarchive	TestSignalForwardingExternal	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testcarchive	TestSignalForwardingGo	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testcarchive	TestOsSignal	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testcarchive	TestSigaltstack	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testcarchive	TestExtar	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testcarchive	TestPIE	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testcarchive	TestSIGPROF	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testcarchive	TestCompileWithoutShared	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testcarchive	TestCachedInstall	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testcarchive	TestManyCalls	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testcarchive	TestPreemption	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testcarchive	TestDeepStack	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testcarchive	TestSharedObject	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testcshared	TestExportedSymbols	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testcshared	TestNumberOfExportedFunctions	skipping windows only test
+cmd/cgo/internal/testcshared	TestExportedSymbolsWithDynamicLoad	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testcshared	TestUnexportedSymbols	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testcshared	TestMainExportedOnAndroid	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testcshared	TestPIE	Skipping on 
+cmd/cgo/internal/testcshared	TestCachedInstall	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testcshared	TestGo2C2Go	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testcshared	TestIssue36233	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testcshared	TestIssue68411	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testcshared	TestSymbolicFunctions	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testcshared	TestSignalHandlers	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testcshared	TestSignalHandlersWithNotify	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testerrors	TestArgumentsPositions	skipping test: no cgo
+cmd/cgo/internal/testerrors	TestBadSymbol	skipping test: no cgo
+cmd/cgo/internal/testerrors	TestReportsTypeErrors	skipping test: no cgo
+cmd/cgo/internal/testerrors	TestMallocCrashesOnNil	skipping test: no cgo
+cmd/cgo/internal/testerrors	TestIncompatibleDeclarations	skipping test: no cgo
+cmd/cgo/internal/testerrors	TestPointerChecks	skipping test: no cgo
+cmd/cgo/internal/testfortran	TestFortran	skipping test: no cgo
+cmd/cgo/internal/testgodefs	TestGoDefs	skipping test: no cgo
+cmd/cgo/internal/testlife	TestTestRun	skipping test: no cgo
+cmd/cgo/internal/testout	TestDisallowSmuggledCode	skipping test: no cgo
+cmd/cgo/internal/testout	TestAligned	skipping test: no cgo
+cmd/cgo/internal/testplugin	TestDWARFSections	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testplugin	TestBuildID	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testplugin	TestRunHost	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testplugin	TestUniqueTypesAndItabs	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testplugin	TestIssue18676	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testplugin	TestIssue19534	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testplugin	TestIssue18584	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testplugin	TestIssue19418	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testplugin	TestIssue19529	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testplugin	TestIssue22175	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testplugin	TestIssue22295	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testplugin	TestIssue24351	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testplugin	TestIssue25756	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testplugin	TestIssue25756pie	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testplugin	TestMethod	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testplugin	TestMethod2	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testplugin	TestMethod3	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testplugin	TestIssue44956	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testplugin	TestIssue52937	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testplugin	TestIssue53989	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testplugin	TestForkExec	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testplugin	TestSymbolNameMangle	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testplugin	TestIssue62430	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testplugin	TestTextSectionSplit	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testplugin	TestIssue67976	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testplugin	TestIssue75102	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testplugin	TestIssue81303	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testshared	TestSOBuilt	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testshared	TestNoTextrel	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testshared	TestNoDupSymbols	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testshared	TestShlibnameFiles	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testshared	TestTrivialExecutable	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testshared	TestTrivialExecutablePIE	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testshared	TestDivisionExecutable	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testshared	TestCgoExecutable	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testshared	TestTrivialPIE	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testshared	TestCgoPIE	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testshared	TestGopathShlib	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testshared	TestNotes	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testshared	TestTwoGopathShlibs	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testshared	TestThreeGopathShlibs	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testshared	TestGoPathShlibGccgo	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testshared	TestTwoGopathShlibsGccgo	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testshared	TestRebuilding	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testshared	TestABIChecking	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testshared	TestImplicitInclusion	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testshared	TestInterface	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testshared	TestGlobal	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testshared	TestTestInstalledShared	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testshared	TestGeneratedMethod	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testshared	TestGeneratedHash	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testshared	TestPackageOrder	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testshared	TestGCData	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testshared	TestIssue44031	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testshared	TestIssue47873	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testshared	TestIssue62277	short mode and $GO_BUILDER_NAME not set
+cmd/cgo/internal/testshared	TestStd	skip in short mode
+cmd/cgo/internal/testso	TestSO	skipping test: no cgo
+cmd/cgo/internal/testso	TestSOVar	skipping test: no cgo
+cmd/cgo/internal/teststdio	TestTestRun	skipping test: no cgo
+cmd/cgo/internal/testtls	TestTLS	cgo not supported
+cmd/compile/internal/amd64	TestGoAMD64v1	test only works on elf or macho platforms
+cmd/compile/internal/importer	TestImportStdLib	the imports can be expensive, and this test is especially slow when the build cache is empty
+cmd/compile/internal/loopvar	TestLoopVarGo1_21	Slow test, usually avoid it, os=qnx not linux or darwin
+cmd/compile/internal/loopvar	TestLoopVarInlinesGo1_21	Slow test, usually avoid it, os=qnx not linux or darwin
+cmd/compile/internal/loopvar	TestLoopVarHashes	Slow test, usually avoid it, os=qnx not linux or darwin
+cmd/compile/internal/loopvar	TestLoopVarVersionEnableFlag	Slow test, usually avoid it, os=qnx not linux or darwin
+cmd/compile/internal/loopvar	TestLoopVarVersionEnableGoBuild	Slow test, usually avoid it, os=qnx not linux or darwin
+cmd/compile/internal/loopvar	TestLoopVarVersionDisableFlag	Slow test, usually avoid it, os=qnx not linux or darwin
+cmd/compile/internal/loopvar	TestLoopVarVersionDisableGoBuild	Slow test, usually avoid it, os=qnx not linux or darwin
+cmd/compile/internal/loopvar	TestLoopVarLineDirective	Slow test, usually avoid it, os=qnx not linux or darwin
+cmd/compile/internal/ssa	TestMagicExhaustive16	slow test; skipping
+cmd/compile/internal/ssa	TestMagicExhaustive16U	slow test; skipping
+cmd/compile/internal/ssa	TestDivisibleExhaustive16U	slow test; skipping
+cmd/compile/internal/ssa	TestDivisibleExhaustive16	slow test; skipping
+cmd/compile/internal/ssa	TestDebugLinesSayHi	this test depends on creating a file with a wonky name, only works for sure on Linux and Darwin
+cmd/compile/internal/ssa	TestDebugLinesPushback	this test depends on creating a file with a wonky name, only works for sure on Linux and Darwin
+cmd/compile/internal/ssa	TestDebugLinesConvert	this test depends on creating a file with a wonky name, only works for sure on Linux and Darwin
+cmd/compile/internal/ssa	TestDebugLines_53456	this test depends on creating a file with a wonky name, only works for sure on Linux and Darwin
+cmd/compile/internal/ssa	TestDebugLines_74576	this test depends on creating a file with a wonky name, only works for sure on Linux and Darwin
+cmd/compile/internal/ssa	TestNexting	skipping known flaky test without the -flaky flag; see golang.org/issue/37404
+cmd/compile/internal/ssa	TestFmaHash	Slow test, usually avoid it, os=qnx not linux or darwin
+cmd/compile/internal/syntax	TestDump	skipping test in short mode
+cmd/compile/internal/syntax	TestStdLib	skipping test in short mode
+cmd/compile/internal/syntax	TestPrint	skipping test in short mode
+cmd/compile/internal/syntax	TestScanner	skipping test in short mode
+cmd/compile/internal/test	TestClobberDead	skip in short mode
+cmd/compile/internal/test	TestClobberDeadReg	skip in short mode
+cmd/compile/internal/test	TestIssue77597	race detector not supported on qnx/amd64
+cmd/compile/internal/test	TestIntendedInlining	skipping in short mode
+cmd/compile/internal/test	TestIssue56044	skipping test: too long for short mode
+cmd/compile/internal/test	TestIssue81478	race detector not supported on qnx/amd64
+cmd/compile/internal/test	TestGenFlowGraph	not run in short mode.
+cmd/compile/internal/types2	TestIssue59944	skipping test: no cgo
+cmd/compile/internal/types2	TestStdlib	skipping in short mode
+cmd/compile/internal/types2	TestStdTest	skipping in short mode
+cmd/compile/internal/types2	TestStdFixed	skipping in short mode
+cmd/covdata	TestCovTool	(no message)
+cmd/go	TestNewReleaseRebuildsStalePackagesInGOPATH	skipping lengthy test in short mode
+cmd/go	TestGoTestWithPackageListedMultipleTimes	skipping test in -short mode: links and runs a test
+cmd/go	TestGoListHasAConsistentOrder	skipping test in -short mode: walks all of GOROOT/src twice
+cmd/go	TestGoListStdDoesNotIncludeCommands	skipping test in -short mode: walks all of GOROOT/src
+cmd/go	TestGoListCmdOnlyShowsCommands	skipping test in -short mode: walks all of GOROOT/src/cmd
+cmd/go	TestGoListCompiledCgo	skipping test in -short mode: compiles cgo files
+cmd/go	TestGoListExport	skipping test in -short mode: runs build for -export
+cmd/go	TestLdflagsArgumentsWithSpacesIssue3941	skipping test in -short mode: compiles and links a binary
+cmd/go	TestLdFlagsLongArgumentsIssue42295	skipping test in -short mode: compiles and links a binary
+cmd/go	TestGoTestDashCDashOControlsBinaryLocation	skipping test in -short mode: compiles and links a test binary
+cmd/go	TestGoTestDashOWritesBinary	skipping test in -short mode: compiles and runs a test binary
+cmd/go	TestInstallWithTags	skipping test in -short mode: compiles and links binaries
+cmd/go	TestCgoShowsFullPathNames	skipping test: no cgo
+cmd/go	TestCgoHandlesWlORIGIN	skipping test in -short mode: compiles cgo files
+cmd/go	TestCgoPkgConfig	skipping test in -short mode: compiles cgo files
+cmd/go	TestImportLocal	skipping test in -short mode: builds a lot of sequential packages
+cmd/go	TestGoInstallPkgdir	skipping test in -short mode: builds a package with cgo dependencies
+cmd/go	TestParallelTest	skipping test in -short mode: links and runs test binaries
+cmd/go	TestBinaryOnlyPackages	skipping test in -short mode: compiles several packages sequentially
+cmd/go	TestLinkSysoFiles	not linux/amd64
+cmd/go	TestFFLAGS	skipping test: no cgo
+cmd/go	TestDuplicateGlobalAsmSymbols	skipping test in -short mode: links a binary with cgo dependencies
+cmd/go	TestBuildmodePIE	skipping test in -short mode: links binaries
+cmd/go	TestWindowsDefaultBuildmodIsPIE	skipping windows only test
+cmd/go	TestUpxCompression	skipping upx test on qnx/amd64
+cmd/go	TestCacheListStale	skipping test in -short mode: links a binary
+cmd/go	TestCacheCoverage	skipping test in -short mode: links and runs a test binary with coverage enabled
+cmd/go	TestIssue22531	skipping test in -short mode: links binaries
+cmd/go	TestIssue22596	skipping test in -short mode: links binaries
+cmd/go	TestTestCache	skipping test in -short mode: links and runs test binaries
+cmd/go	TestTestVetRebuild	skipping test in -short mode: links and runs test binaries
+cmd/go	TestInstallDeps	skipping test in -short mode: links a binary
+cmd/go	TestImportPath	skipping test in -short mode: links and runs a test binary
+cmd/go	TestTwoPkgConfigs	skipping test: no cgo
+cmd/go	TestCgoCache	skipping test: no cgo
+cmd/go	TestLinkerTmpDirIsDeleted	skipping test: no cgo
+cmd/go	TestCoverpkgTestOnly	skipping test in -short mode: links and runs a test binary with coverage enabled
+cmd/go	TestNoteReading	skipping test in -short mode: runs build
+cmd/go/internal/doc	TestMultiplePackages	scanning file system takes too long
+cmd/go/internal/doc	TestInternalPackagesArePreferredLast	scanning file system takes too long
+cmd/go/internal/doc	TestTwoArgLookup	scanning file system takes too long
+cmd/go/internal/doc	TestDotSlashLookup	scanning file system takes too long
+cmd/go/internal/modfetch	TestCodeRepo	skipping test: no external network in -short mode
+cmd/go/internal/modfetch	TestCodeRepoVersions	skipping test: no external network in -short mode
+cmd/go/internal/modfetch	TestLatest	skipping test: no external network in -short mode
+cmd/go/internal/modfetch/codehost	TestLatest	skipping test: git: exec: "git": executable file not found in $PATH
+cmd/go/internal/modfetch/zip_sum_test	TestZipSums	TestZipSum not enabled with -zipsum
+cmd/go/internal/modload	TestQueryImport	skipping test: no external network in -short mode
+cmd/go/internal/modload	TestQuery	skipping test: no external network in -short mode
+cmd/go/internal/str	TestTrimFilePathPrefixWindows	test requires Windows file paths
+cmd/go/internal/work	TestEncodeDecodeFuzz	fuzz test is slow
+cmd/gofmt	TestPermissions	skipping permission test when running as root
+cmd/internal/archive	TestParseCGOArchive	skipping test: no cgo
+cmd/internal/bootstrap_test	TestRepeatBootstrap	skipping test that rebuilds the entire toolchain
+cmd/internal/goobj	TestIssue41621LargeNumberOfRelocations	Skipping large number of relocations test in short mode or on amd64
+cmd/internal/obj/arm64	TestLarge	Skip in short mode
+cmd/internal/obj/loong64	TestLargeBranch	Skipping test in short mode
+cmd/internal/obj/loong64	TestLargeCall	Skipping test in short mode
+cmd/internal/obj/ppc64	TestLarge	Skip in short mode
+cmd/internal/obj/riscv	TestLargeBranch	Skipping test in short mode
+cmd/internal/obj/riscv	TestLargeCall	Skipping test in short mode
+cmd/internal/obj/riscv	TestLargeJump	Skipping test in short mode
+cmd/internal/obj/riscv	TestBranch	Requires riscv64 to run
+cmd/internal/obj/riscv	TestMinMax	Requires riscv64 to run
+cmd/internal/objabi	TestRuntimePackageList	TODO: XXX
+cmd/link	TestCGOLTO	skipping test: no cgo
+cmd/link	TestDWARF	skipping test: no cgo
+cmd/link	TestDWARFiOS	skipping in short mode
+cmd/link	TestDWARFLocationList	skipping test on non-linux OS
+cmd/link	TestSectionsWithSameName	skipping test: no cgo
+cmd/link	TestMinusRSymsWithSameName	skipping test: no cgo
+cmd/link	TestPIESize	skipping test: no cgo
+cmd/link	TestIssue33979	skipping test: no cgo
+cmd/link	TestBuildForTvOS	skipping test: no cgo
+cmd/link	TestMachOBuildVersion	skip on non-Mach-O platforms
+cmd/link	TestMachOUUID	this is only for darwin
+cmd/link	TestIssue34788Android386TLSSequence	skipping on non-{linux,darwin}/amd64 platform
+cmd/link	TestFuncAlign	skipping on non-linux/{arm64,loong64} platform
+cmd/link	TestTrampoline	trampoline insertion is not implemented on amd64
+cmd/link	TestTrampolineCgo	trampoline insertion is not implemented on amd64
+cmd/link	TestPErsrcBinutils	this is only for windows/amd64 and windows/386
+cmd/link	TestPErsrcLLVM	this is a windows-only test
+cmd/link	TestIssue42396	no race detector support
+cmd/link	TestExtLinkCmdlineDeterminism	skipping test: no cgo
+cmd/link	TestDynimportVar	skip on non-darwin platform
+cmd/link	TestLargeText	Skipping large text section test in short mode or on amd64
+cmd/link	TestResponseFile	skipping test: no cgo
+cmd/link	TestUnlinkableObj	TODO(mdempsky): Fix ICE when importing unlinkable objects for GOEXPERIMENT=unified
+cmd/link/internal/ld	TestAbstractOriginSanity	skipping test in short mode.
+cmd/link/internal/ld	TestRuntimeTypeAttrExternal	skipping test: no cgo
+cmd/link/internal/ld	TestMachoIssue32233	skipping test: no cgo
+cmd/link/internal/ld	TestWindowsIssue36495	skipping: test only on windows
+cmd/link/internal/ld	TestDedupLibrariesOpenBSDLink	test only useful on openbsd
+cmd/link/internal/ld	TestLargeTextSectionSplitting	text section splitting is not done in qnx/amd64
+cmd/link/internal/ld	TestWindowsBuildmodeCSharedASLR	skipping windows amd64/386 only test
+cmd/link/internal/ld	TestWindowsBuildmodeCSharedTrailingDotOutput	skipping windows only test
+cmd/link/internal/ld	TestNooptCgoBuild	skipping test in short mode.
+cmd/link/internal/ld	TestMMap	unsupported OS
+cmd/link/internal/ld	TestArchiveBuildInvokeWithExec	skipping test: no cgo
+cmd/link/internal/ld	TestConsistentGoKindAndRuntimeType	skipping test in short mode.
+cmd/link/internal/ld	TestZeroSizedVariable	skipping test in short mode.
+cmd/nm	TestInternalLinkerCgoExec	skipping test: no cgo
+cmd/nm	TestExternalLinkerCgoExec	skipping test: no cgo
+cmd/nm	TestCgoLib	skipping test: no cgo
+cmd/objdump	TestDisasmExtld	skipping test: no cgo
+cmd/pack	TestLargeDefs	skipping in -short mode
+cmd/relnote	TestCheckAPIFragments	-check not specified

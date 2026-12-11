@@ -333,8 +333,8 @@ func TestDir(t *testing.T) {
 
 	// Errors. scripts/neutrino-check.sh checks the EISDIR of read(2) on a
 	// directory from C, with dirfacts -raw. The Go port reopens a
-	// directory as a path descriptor, so a Go program's read of one never
-	// reaches the server.
+	// directory as an O_DIRECTORY descriptor, so a Go program's read of
+	// one never reaches the server.
 	for _, c := range []struct {
 		err  error
 		want syscall.Errno

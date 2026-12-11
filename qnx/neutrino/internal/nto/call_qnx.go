@@ -4,9 +4,10 @@
 
 //go:build qnx
 
-// Package nto is the C-library layer under packages neutrino and
-// neutrino/resmgr. It is internal. Its functions take raw numbers and
-// pointers and return the C results undecoded.
+// Package nto is the C-library layer under packages neutrino,
+// neutrino/resmgr, neutrino/sched and neutrino/slog2. It is internal. Its
+// functions take raw numbers and pointers and return the C results
+// undecoded.
 //
 // # How a call reaches the C library
 //
@@ -14,14 +15,14 @@
 // program that uses it builds with CGO_ENABLED=0 and needs no C compiler,
 // neither on the build host nor on the target. Every C function is reached
 // through an assembly trampoline, as golang.org/x/sys/unix does on darwin
-// and openbsd. The
-// trampoline is a JMP to a symbol bound with //go:cgo_import_dynamic. The
-// call goes through the runtime's entry point for package syscall, here
-// syscall.syscall6X, pulled in with //go:linkname. The runtime pushes that
-// symbol itself (runtime/sys_qnx.go), so no change to the standard library
-// is needed. syscall6X is the blocking entry point. It calls entersyscall
-// before the C function runs, so a thread blocked in MsgReceive or MsgSend
-// gives up its P and the scheduler runs other goroutines meanwhile.
+// and openbsd. The trampoline is a JMP to a symbol bound with
+// //go:cgo_import_dynamic. The call goes through the runtime's entry point
+// for package syscall, here syscall.syscall6X, pulled in with
+// //go:linkname. The runtime pushes that symbol itself
+// (runtime/sys_qnx.go), so no change to the standard library is needed.
+// syscall6X is the blocking entry point. It calls entersyscall before the
+// C function runs, so a thread blocked in MsgReceive or MsgSend gives up
+// its P and the scheduler runs other goroutines meanwhile.
 //
 // syscall6X does not call the C function directly. It calls callHelper
 // (asm_qnx_$GOARCH.s), a function with the C calling convention that
@@ -38,11 +39,10 @@
 //     make kernel calls on the same thread between two separate Go calls.
 //     For example, entersyscall wakes sysmon with a semaphore post. So the
 //     timeout must be armed after entersyscall.
-//   - QNX has no SA_RESTART, and signal.h says it is "not supported yet".
-//     A signal to a thread blocked in MsgSend returns EINTR even after the
-//     server has received the message, unless the server's channel has
-//     _NTO_CHF_UNBLOCK (facts.c, "eintr-reply-blocked"). Blocking signals
-//     for the duration of the call makes such an EINTR impossible.
+//   - QNX has no SA_RESTART. An EINTR from MsgSend can leave it unknown
+//     whether the server has the message (see "Blocking, signals and
+//     threads" in the documentation of package neutrino). Blocking
+//     signals for the duration of the call makes such an EINTR impossible.
 //
 // Every argument slot of Call has an integer part and a pointer part, and
 // the helper passes their sum. Pointer arguments are thus held in
@@ -122,10 +122,12 @@ func CString(s string) (*byte, error) {
 	return p, nil
 }
 
-// The C functions used by packages neutrino and resmgr are all in
-// libc.so.6. scripts/gen-neutrino.sh checks this with nm -D against the
-// SDP 8.0 libraries. The _r forms of the kernel calls return -errno on
-// failure and leave errno alone (facts.c, "r-convention").
+// The C functions used by packages neutrino, resmgr and sched are all in
+// libc.so.6. Those of package slog2 are in libslog2.so.1 (slog2_qnx.go).
+// scripts/gen-neutrino.sh checks both. The _r forms of the kernel calls
+// return an error number on failure and leave errno alone. Most return
+// -errno (facts.c, "r-convention"). ThreadCtl_r returns +errno
+// (TestThreadCtlErrno).
 
 //go:cgo_import_dynamic libc_ChannelCreate_r ChannelCreate_r "libc.so.6"
 //go:cgo_import_dynamic libc_ChannelDestroy_r ChannelDestroy_r "libc.so.6"
@@ -166,6 +168,11 @@ func CString(s string) (*byte, error) {
 //go:cgo_import_dynamic libc_ConnectClientInfoAble ConnectClientInfoAble "libc.so.6"
 //go:cgo_import_dynamic libc_ConnectDupFd_r ConnectDupFd_r "libc.so.6"
 //go:cgo_import_dynamic libc_procmgr_ability_lookup procmgr_ability_lookup "libc.so.6"
+//go:cgo_import_dynamic libc_ThreadCtl_r ThreadCtl_r "libc.so.6"
+//go:cgo_import_dynamic libc_SchedGetCpuNum SchedGetCpuNum "libc.so.6"
+//go:cgo_import_dynamic libc_sched_get_priority_min sched_get_priority_min "libc.so.6"
+//go:cgo_import_dynamic libc_sched_get_priority_max sched_get_priority_max "libc.so.6"
+//go:cgo_import_dynamic libc_sysconf sysconf "libc.so.6"
 //go:cgo_import_dynamic libc_errno __get_errno_ptr "libc.so.6"
 
 // Trampoline addresses, set by asm_qnx_$GOARCH.s.
@@ -207,4 +214,9 @@ var (
 	libc_ConnectClientInfoAble_trampoline_addr  uintptr
 	libc_ConnectDupFd_r_trampoline_addr         uintptr
 	libc_procmgr_ability_lookup_trampoline_addr uintptr
+	libc_ThreadCtl_r_trampoline_addr            uintptr
+	libc_SchedGetCpuNum_trampoline_addr         uintptr
+	libc_sched_get_priority_min_trampoline_addr uintptr
+	libc_sched_get_priority_max_trampoline_addr uintptr
+	libc_sysconf_trampoline_addr                uintptr
 )

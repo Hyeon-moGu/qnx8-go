@@ -1,0 +1,8 @@
+# name repository-URL tag commit
+# Go libraries with qnx support, at their release tags.
+# scripts/libs-fetch.sh checks each one out into $QNX8GO_WORK/libs/<name>
+# and applies patches/libs/<name>/*.patch.
+go-isatty https://github.com/mattn/go-isatty v0.0.24 c44dc0b9c702c76577fdb7898032969e0611efc2
+term https://go.googlesource.com/term v0.49.0 504b3f6df96ac2ca81b53baeeeb2421bab40dd36
+pty https://github.com/creack/pty v1.1.24 edfbf75025b0ba4ee17c19f52d9b600fad80a787
+net https://go.googlesource.com/net v0.65.0 58ee280cb858adbec19a82a7ed60523faa49953b

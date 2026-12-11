@@ -89,8 +89,6 @@ export CGOTP_TIMEOUT=${CGOTP_TIMEOUT:-$tpdef}
 export QNX8GO_GOTOOL=0
 export QNX8GO_TEST_TIMEOUT=${QNX8GO_TEST_TIMEOUT:-10m}
 
-# Remove only the files of this gate. Other files in the directory, such as
-# logs of single-test reruns and probes, are kept as evidence.
 mkdir -p "$ev" "$ev/netcgo"
 for p in $pkgs; do rm -f "$ev/${p//\//_}.txt"; done
 rm -f "$ev/SUMMARY.txt" "$ev/SKIPS.txt" "$ev/programs.txt" "$ev/testprogcgo.txt" "$ev/eintr.txt"
@@ -100,17 +98,18 @@ rdir=/data/tmp/cgoeintr.$$
 trap 'rm -rf "$tmp"; qnx_ssh "slay -f -Q -s KILL cgo-eintr >/dev/null 2>&1; rm -rf $rdir" </dev/null >/dev/null 2>&1' EXIT
 rc=0
 
-# buildline adds the cgo build line and the result of the cgo check of the
-# logs to the header of a summary. scripts/evidence-slim.sh writes the
-# header but does not carry these lines.
+# buildline adds the result of the cgo check of the logs to the header of
+# a summary, after the cgo build line. scripts/evidence-slim.sh writes the
+# header with the build line ("# test binary build:") but does not carry
+# the cgo check lines.
 buildline() { # SUMMARY LOG...
-	local s=$1 b c
+	local s=$1 c at
 	shift
-	b=$(grep -h -m1 '^# test binary build: ' "$@" 2>/dev/null | sort -u)
 	c=$(grep -h -m1 '^# cgo check: ' "$@" 2>/dev/null | sort | uniq -c | sed -E 's/^ *([0-9]+) # cgo check: (.*)/# cgo check, \1 test binaries: \2/')
-	[ -n "$b$c" ] || return 0
-	b=$(printf '%s\n%s' "$b" "$c" | sed '/^$/d')
-	B=$b awk '{ print } /^# test binary args: / && !done { print ENVIRON["B"]; done = 1 }' "$s" >"$tmp/sum"
+	[ -n "$c" ] || return 0
+	at='^# test binary args: '
+	! grep -q '^# test binary build: ' "$s" || at='^# test binary build: '
+	C=$c AT=$at awk '{ print } $0 ~ ENVIRON["AT"] && !done { print ENVIRON["C"]; done = 1 }' "$s" >"$tmp/sum"
 	cat "$tmp/sum" >"$s"
 }
 
@@ -165,6 +164,8 @@ echo "== eintr.txt (qnx/tests/cgo/eintr $eargs)"
 	qnx8go_target_header
 	echo "# build: GOOS=qnx GOARCH=$goarch CGO_ENABLED=1 CC=$cc go build -trimpath -o cgo-eintr ."
 } >"$ev/eintr.txt"
+# Sockets left from earlier runs are counted here. The run is made only on
+# a target with few of them, as after a reboot.
 socks=$(qnx_ssh "sysctl -n kern.ipc.numopensockets" 2>/dev/null | tr -d '\r')
 if ! [[ $socks =~ ^[0-9]+$ ]] || [ "$socks" -gt 2000 ]; then
 	msg="eintr not run: the target reports ${socks:-no count of} open sockets (sysctl kern.ipc.numopensockets) and the run needs a count of 2000 or less. Reboot the target and run the gate again."

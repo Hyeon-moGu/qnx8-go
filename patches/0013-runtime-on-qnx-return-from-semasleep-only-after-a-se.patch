@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Mon, 7 Dec 2026 00:00:00 +0000
-Subject: [PATCH 13/22] runtime: on qnx, return from semasleep only after a
+Subject: [PATCH 13/25] runtime: on qnx, return from semasleep only after a
  semawakeup
 
 notesleep and lock2 take a return from semasleep(-1) as proof of a
@@ -30,10 +30,10 @@ between checks, because sched_yield gives the CPU only to threads of the
 same priority.
 
 diff --git a/src/runtime/os_qnx.go b/src/runtime/os_qnx.go
-index 549c2b6e77..aa7b9d2b8c 100644
+index 94f99eb8be..754bc8484c 100644
 --- a/src/runtime/os_qnx.go
 +++ b/src/runtime/os_qnx.go
-@@ -25,6 +25,14 @@ type mOS struct {
+@@ -24,6 +24,14 @@ type mOS struct {
  	sem     semt
  	seminit bool
  
@@ -48,7 +48,7 @@ index 549c2b6e77..aa7b9d2b8c 100644
  	// profTimer is this thread's CPU-time profiling timer. It is valid
  	// if profTimerSet. See setThreadCPUProfiler.
  	profTimer    timert
-@@ -130,8 +138,8 @@ func semacreate(mp *m) {
+@@ -186,8 +194,8 @@ func semacreate(mp *m) {
  }
  
  // semasleep waits on the current M's semaphore for at most ns
@@ -59,7 +59,7 @@ index 549c2b6e77..aa7b9d2b8c 100644
  //
  // QNX has no SA_RESTART, so every signal delivered to this thread
  // interrupts the wait with EINTR. The SIGURG used for goroutine
-@@ -139,18 +147,27 @@ func semacreate(mp *m) {
+@@ -195,18 +203,27 @@ func semacreate(mp *m) {
  // and on CLOCK_MONOTONIC, the clock of nanotime, so retries do not
  // extend it.
  //
@@ -91,7 +91,7 @@ index 549c2b6e77..aa7b9d2b8c 100644
  		}
  	}
  	var ts timespec
-@@ -158,14 +175,31 @@ func semasleep(ns int64) int32 {
+@@ -214,14 +231,31 @@ func semasleep(ns int64) int32 {
  	for {
  		ret := sem_clockwait(&mp.sem, _CLOCK_MONOTONIC, &ts)
  		switch ret {
@@ -128,7 +128,7 @@ index 549c2b6e77..aa7b9d2b8c 100644
  	}
  }
  
-@@ -173,11 +207,18 @@ func semasleep(ns int64) int32 {
+@@ -229,11 +263,18 @@ func semasleep(ns int64) int32 {
  // semasleep return immediately. It can be called on a signal stack,
  // because sem_post is async-signal-safe.
  //
@@ -147,7 +147,7 @@ index 549c2b6e77..aa7b9d2b8c 100644
  }
  
  //go:nosplit
-@@ -302,6 +343,26 @@ func mdestroy(mp *m) {
+@@ -377,6 +418,26 @@ func mdestroy(mp *m) {
  		timer_delete(mp.profTimer)
  		mp.profTimerSet = false
  	}

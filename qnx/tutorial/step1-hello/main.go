@@ -3,8 +3,8 @@
 // license that can be found in the LICENSE file.
 
 // Step 1 is the smallest Go program worth running on QNX. It says where it
-// runs. The binary is static and needs nothing else on the target. Build
-// it on the development host and copy it to the target:
+// runs. The binary needs only the target's C library. Build it on the
+// development host and copy it to the target:
 //
 //	GOOS=qnx GOARCH=amd64 CGO_ENABLED=0 go build -o hello ./step1-hello
 //

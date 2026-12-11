@@ -29,6 +29,18 @@
 #   - qnx/tests/firstcalls: the first C library calls of a process, made
 #     by four threads at the same moment, 300 new processes for each kind
 #     of call.
+#   - qnx/tests/facts/cpucount-go: runtime.NumCPU() and GOMAXPROCS of a
+#     program started with "on -C", with the helper readmask/readmask.c,
+#     which reads the runmask the way the runtime does.
+#   - qnx/tests/threadprio: the policy and priority of the threads that
+#     the runtime creates while one of its threads runs at the priority of
+#     a client started with "on -p 30". It is a module that uses
+#     qnx/neutrino. cprio.c in its directory shows the same for C threads.
+#   - qnx/tests/armrefuse: a Read that waits first on a descriptor whose
+#     server refuses the arm while input is there. It is a module that
+#     uses qnx/neutrino, built with cgo and the GCC driver of the SDP.
+#   - qnx/tests/selfserve: os.NewFile with GOMAXPROCS=1 on a descriptor
+#     that a goroutine of the same process serves. Built like armrefuse.
 #
 # A fact that needs several files is a directory qnx/tests/facts/NAME/
 # with a build.sh. Such files are objects, shared libraries or custom start
@@ -58,7 +70,7 @@ case "$QNX_ARCH" in
 esac
 
 if [ $# -eq 0 ]; then
-	set -- $(cd "$src" && ls *.c */build.sh | sed 's/\.c$//; s#/build\.sh$##') spawnsem memreturn rootswap-go eintrnet spawn-eintr-go nofile-go firstcalls
+	set -- $(cd "$src" && ls *.c */build.sh | sed 's/\.c$//; s#/build\.sh$##') spawnsem memreturn rootswap-go eintrnet spawn-eintr-go nofile-go firstcalls threadprio armrefuse selfserve cpucount-go
 fi
 
 # gofact NAME CFILE...: build the Go program qnx/tests/facts/NAME as
@@ -214,6 +226,47 @@ EOF
 ./child exec-blocked-term ./spawn-eintr-go mask ./child $(./child mask)
 ./spawn-eintr-go stall ./child 20 -1 1000 1000@1'
 		gofact "$name" spawn-eintr-go/child/child.c || { rc=1; continue; }
+	elif [ "$name" = threadprio ]; then
+		d=$QNX8GO_ROOT/qnx/tests/threadprio
+		qcc -V"$variant" -Wall -Wextra -Werror -o "$tmp/cprio" "$d/cprio.c" 2>&1 | tee -a "$tmp/build.out" >&2 ||
+			{ build_failed "$name" "qnx/tests/threadprio/{main.go,cprio.c}"; continue; }
+		(cd "$d" && GOOS=qnx GOARCH=$goarch CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS= \
+			"$QNX8GO_GOROOT/bin/go" build -trimpath -o "$tmp/threadprio" .) 2>&1 | tee -a "$tmp/build.out" >&2 ||
+			{ build_failed "$name" "qnx/tests/threadprio/{main.go,cprio.c}"; continue; }
+		rdir=/data/tmp/qnx8go-facts.$name.$$
+		qnx_ssh "mkdir -p $rdir" || { rc=1; continue; }
+		for f in cprio threadprio; do
+			qnx_ssh "cat > $rdir/$f && chmod +x $rdir/$f" < "$tmp/$f"
+		done
+		{
+			header "$name" "qnx/tests/threadprio/{main.go,cprio.c}"
+			echo "# checkout: $(cd "$QNX8GO_GOROOT" && git rev-parse --short HEAD)"
+			for f in cprio threadprio; do
+				echo "\$ ./$f 30"
+				qnx_ssh "cd $rdir && ./$f 30" < /dev/null 2>&1
+				echo "exit status: $?"
+			done
+		} > "$log"
+		qnx_ssh "rm -rf $rdir" || true
+	elif [ "$name" = armrefuse ] || [ "$name" = selfserve ]; then
+		d=$QNX8GO_ROOT/qnx/tests/$name
+		(cd "$d" && GOOS=qnx GOARCH=$goarch CGO_ENABLED=1 CC=$cc GOTOOLCHAIN=local GOFLAGS= \
+			"$QNX8GO_GOROOT/bin/go" build -trimpath -o "$tmp/$name" .) 2>&1 | tee -a "$tmp/build.out" >&2 ||
+			{ build_failed "$name" "qnx/tests/$name/main.go"; continue; }
+		{
+			header "$name" "qnx/tests/$name/main.go"
+			echo "# checkout: $(cd "$QNX8GO_GOROOT" && git rev-parse --short HEAD)"
+			echo "\$ ./$name"
+			"$here/qnx-run.sh" "$tmp/$name" 2>&1
+			echo "exit status: $?"
+		} > "$log"
+	elif [ "$name" = cpucount-go ]; then
+		cmds='./readmask
+on -C 0 ./readmask
+./cpucount-go
+on -C 0 ./cpucount-go 1
+on -C 1 ./cpucount-go 1'
+		gofact "$name" cpucount-go/readmask/readmask.c || { rc=1; continue; }
 	elif [ "$name" = nofile-go ]; then
 		cmds='./nofile-go ./nofile 50
 ulimit -S -n 500 && ./nofile-go -soft 500 ./nofile 50'
