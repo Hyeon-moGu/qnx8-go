@@ -61,12 +61,14 @@
 //
 // # Runmask
 //
-// QNX 8.0 does not accept every set of CPUs as a runmask. On the 4-CPU
-// QEMU targets SetRunMask accepts each single CPU and all four CPUs.
-// Each of the ten masks of two or three CPUs fails with EINVAL and
-// leaves the runmask as it was. TestRunMask tries every set of CPUs and
-// logs the answer. It requires only that single CPUs and all CPUs are
-// accepted, because another system may accept more. SetRunMask leaves
+// On QNX 8.0 a runmask must match a cluster, a group of CPUs that the
+// system predefines or the startup program defines (ThreadCtl in the C
+// Library Reference). On the 4-CPU QEMU targets SetRunMask accepts each
+// single CPU and all four CPUs. Each of the ten masks of two or three
+// CPUs fails with EINVAL and leaves the runmask as it was. TestRunMask
+// tries every set of CPUs and logs the answer. It requires only that
+// single CPUs and all CPUs are accepted, because a system with other
+// clusters accepts more. SetRunMask leaves
 // the inherit mask alone, and it restricts only the calling thread. While
 // the locked thread of TestRuntimeThreads runs on one CPU, the goroutines
 // on the other threads read the runmask of all CPUs.

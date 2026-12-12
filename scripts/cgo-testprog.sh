@@ -274,7 +274,6 @@ main() {
 				short) [ "$long" = 1 ] || why="short (the test skips in -short mode, CGOTP_LONG=1 runs it)" ;;
 				os-only:*) [ "$all" = 1 ] || why="$reason (the test skips on every OS but ${reason#os-only:})" ;;
 				needs-race) why="needs-race (the test runs only when the runtime tests are built with -race)" ;;
-				no-pie) why="no-pie (needs -buildmode=pie, which the go command does not support for qnx)" ;;
 				no-ucontext) why="no-ucontext (needs getcontext, makecontext and swapcontext, absent from the QNX 8.0 C library)" ;;
 				linux-only-source) why="linux-only-source (the entry point is defined in a _linux.go file, and the test runs it on linux only)" ;;
 				*) echo "TABLE: unknown reason '$reason' for $test"; tablebad=$((tablebad + 1)); why="$reason" ;;

@@ -20,8 +20,9 @@
 #   programs.txt     scripts/cgo-check.sh. The cgo programs of
 #                    qnx/tests/cgo/, in C and C++, built and run three
 #                    times each on the target. Also the ELF facts of cgo
-#                    executables, the refusal of the build modes other than
-#                    exe, and go build std cmd with cgo.
+#                    executables, the same programs as position-independent
+#                    executables, the refusal of the other build modes, and
+#                    go build std cmd with cgo.
 #   testprogcgo.txt  scripts/cgo-testprog.sh. The cgo test program of the
 #                    runtime (runtime/testdata/testprogcgo) built on the
 #                    host. Each entry point that the tests of the runtime

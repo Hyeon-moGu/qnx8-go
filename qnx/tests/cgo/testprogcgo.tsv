@@ -69,8 +69,6 @@
 #                                CGOTP_LONG=1)
 #              needs-race        the test runs only in a -race build of the
 #                                runtime tests (testprogcgo built with -race)
-#              no-pie            needs -buildmode=pie, which the go command
-#                                does not support for qnx
 #              no-ucontext       needs getcontext, makecontext and
 #                                swapcontext, which the QNX 8.0 C library
 #                                does not provide. The entry point's files
@@ -107,7 +105,7 @@ TestCgoTracebackContext	TestCgoTracebackContext	runTestProg	default	TracebackCon
 TestCgoTracebackContextPreemption	TestCgoTracebackContextPreemption	runTestProg	default	TracebackContextPreemption	-	exact:OK\n	any	run	-
 TestCgoTracebackContextProfile	TestCgoTracebackContextProfile	runTestProg	default	TracebackContextProfile	-	exact:OK\n	any	run	-
 TestCgoPprof	TestCgoPprof	exec	default	CgoPprof	-	status:0 && pprof:cpuHog:runtime.main	any	not-run	os-only:linux
-TestCgoPprofPIE	TestCgoPprofPIE	exec	pie	CgoPprof	-	status:0 && pprof:cpuHog:runtime.main	any	not-run	no-pie
+TestCgoPprofPIE	TestCgoPprofPIE	exec	pie	CgoPprof	-	status:0 && pprof:cpuHog:runtime.main	any	not-run	os-only:linux
 TestCgoPprofThread	TestCgoPprofThread	exec	default	CgoPprofThread	-	status:0 && pprof:cpuHogThread:cpuHogThread2	any	not-run	os-only:linux
 TestCgoPprofThreadNoTraceback	TestCgoPprofThreadNoTraceback	exec	default	CgoPprofThreadNoTraceback	-	status:0 && pprof:cpuHogThread:runtime._ExternalCode	any	not-run	os-only:linux
 TestRaceProf	TestRaceProf	exec	default	CgoRaceprof	-	status:0 && exact:OK\n	any	not-run	needs-race
