@@ -14,6 +14,9 @@ will be listed here and kept in separate, marked patches.
   - go-qnx, a Go port for QNX Neutrino 6.5 / BlackBerry 10 (32-bit),
     https://github.com/XIAZY/go-qnx
   - qnx65-armv7-toolchain, https://github.com/luka-dev/qnx65-armv7-toolchain
+  - go-on-qnx, a Go port for QNX 8.0 on amd64 published on 2026-12-09,
+    https://github.com/krishnakumar-101/go-on-qnx. Only its README was
+    read.
 
 patches/x-sys/ modifies golang.org/x/sys, https://go.googlesource.com/sys,
 Copyright 2009 The Go Authors, BSD 3-Clause license. The tree is fetched

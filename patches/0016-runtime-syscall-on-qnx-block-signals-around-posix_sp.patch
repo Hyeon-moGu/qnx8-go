@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Mon, 7 Dec 2026 00:00:00 +0000
-Subject: [PATCH 16/25] runtime, syscall: on qnx, block signals around
+Subject: [PATCH 16/28] runtime, syscall: on qnx, block signals around
  posix_spawn
 
 A signal that arrives on the thread that calls posix_spawn makes the

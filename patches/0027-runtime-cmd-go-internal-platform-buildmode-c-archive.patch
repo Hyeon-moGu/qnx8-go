@@ -1,0 +1,359 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Sat, 12 Dec 2026 14:13:12 +0900
+Subject: [PATCH 27/28] runtime, cmd/go, internal/platform:
+ -buildmode=c-archive on qnx
+
+Go code as an archive that a C or C++ program links, for qnx/amd64 and
+qnx/arm64. The program is linked by the GCC driver of the SDP with the
+archive and, when the Go code uses package net, with -lsocket.
+
+Start
+
+The linker puts the entry of the archive, _rt0_amd64_qnx_lib or
+_rt0_arm64_qnx_lib, in the init array of the Go object, and the start
+file crt1.o of the program calls it before main. QNX calls the functions
+of an init array without arguments, so the entry cannot take argc and
+argv from the argument registers as the systems that share _rt0_amd64_lib
+do. The C library keeps them in its variables _argc and _argv, which are
+set by then. _argv is the vector on the initial stack, with the
+environment and the auxiliary vector after it, so the runtime reads all
+three as it does in a Go program. The entry finds the two variables with
+dlsym, which needs no relocation against data of the C library. It does
+not call _init_libc, because the start file has called it.
+
+libpreinit makes the first call to malloc before the thread that
+initializes the runtime is created, through runtime/cgo as on other
+systems. That thread runs beside the C program, and the first call to
+malloc of a process must not come from two threads at once.
+
+runtime/cgo creates that thread with every signal blocked, as it creates
+the other threads of the runtime, because the handlers are installed by
+then. The thread takes the signal mask of its creator before it runs.
+The scheduling policy and priority of the start are recorded there too,
+since the constructor that records them may run after the function of
+the init array.
+
+Signals
+
+libpreinit installs the handlers that the Unix ports install in a
+library, for the synchronous signals, SIGPIPE and the preemption signal.
+A handler that the C program installed earlier for another signal is
+given SA_ONSTACK by setsigstack. That function was not reached on qnx
+before and threw.
+
+The go command
+
+c-archive is compiled with -shared, as on the other ELF systems. On
+arm64 that selects the initial exec access to g, which the C linker
+relaxes in an executable. On amd64 the access to g keeps its local exec
+form, as for -buildmode=pie. The archive goes into a position-independent
+executable, which the driver of the SDP makes by default, and the C
+linker refuses to put an amd64 archive into a shared library.
+
+Tests
+
+cmd/cgo/internal/testcarchive passes for both architectures. It runs on
+a host with the SDP and starts its programs on the target through
+go_qnx_amd64_exec or go_qnx_arm64_exec. The directory it installs to has
+the suffix _shared on qnx as on the other ELF systems.
+
+qnx/tests/facts/lib-args in qnx8-go shows where an init-array function
+finds the arguments, and qnx/tests/cgo/carchive holds C and C++ programs
+that link a Go archive.
+
+diff --git a/src/cmd/cgo/internal/testcarchive/carchive_test.go b/src/cmd/cgo/internal/testcarchive/carchive_test.go
+index a04959e859..948c2cc998 100644
+--- a/src/cmd/cgo/internal/testcarchive/carchive_test.go
++++ b/src/cmd/cgo/internal/testcarchive/carchive_test.go
+@@ -160,7 +160,7 @@ func testMain(m *testing.M) int {
+ 			if GOARCH == "arm64" {
+ 				libbase += "_shared"
+ 			}
+-		case "dragonfly", "freebsd", "linux", "netbsd", "openbsd", "solaris", "illumos":
++		case "dragonfly", "freebsd", "linux", "netbsd", "openbsd", "qnx", "solaris", "illumos":
+ 			libbase += "_shared"
+ 		}
+ 	}
+diff --git a/src/cmd/dist/test.go b/src/cmd/dist/test.go
+index bea870c25e..ee9ed0f85e 100644
+--- a/src/cmd/dist/test.go
++++ b/src/cmd/dist/test.go
+@@ -1804,6 +1804,8 @@ func buildModeSupported(compiler, buildmode, goos, goarch string) bool {
+ 			}
+ 		case "freebsd":
+ 			return goarch == "amd64"
++		case "qnx":
++			return goarch == "amd64" || goarch == "arm64"
+ 		}
+ 		return false
+ 
+diff --git a/src/cmd/go/internal/work/init.go b/src/cmd/go/internal/work/init.go
+index 9226dd3fd6..42f5c6a76a 100644
+--- a/src/cmd/go/internal/work/init.go
++++ b/src/cmd/go/internal/work/init.go
+@@ -240,6 +240,14 @@ func buildModeInit() {
+ 				// suitable for inclusion in a PIE or
+ 				// shared library.
+ 				codegenArg = "-shared"
++
++			case "qnx":
++				// Use -shared so that the result is
++				// suitable for inclusion in a PIE. On
++				// amd64 the access to g keeps its local
++				// exec form, which no shared library
++				// can hold.
++				codegenArg = "-shared"
+ 			}
+ 		}
+ 		cfg.ExeSuffix = ".a"
+diff --git a/src/internal/platform/supported.go b/src/internal/platform/supported.go
+index ed65f829a0..4a342985db 100644
+--- a/src/internal/platform/supported.go
++++ b/src/internal/platform/supported.go
+@@ -179,6 +179,8 @@ func BuildModeSupported(compiler, buildmode, goos, goarch string) bool {
+ 			}
+ 		case "freebsd":
+ 			return goarch == "amd64"
++		case "qnx":
++			return goarch == "amd64" || goarch == "arm64"
+ 		}
+ 		return false
+ 
+diff --git a/src/runtime/cgo/pthread_unix.c b/src/runtime/cgo/pthread_unix.c
+index 0244a482fe..dc3bdcd515 100644
+--- a/src/runtime/cgo/pthread_unix.c
++++ b/src/runtime/cgo/pthread_unix.c
+@@ -33,6 +33,29 @@ record_start_sched(void)
+ {
+ 	start_sched_ok = pthread_getschedparam(pthread_self(), &start_sched_policy, &start_sched_param) == 0;
+ }
++
++// The thread that x_cgo_sys_thread_create starts for a C archive or a C
++// shared library is created with every signal blocked, as the threads of
++// _cgo_sys_thread_start are. The runtime has installed its signal
++// handlers by then, and on aarch64le the local storage of a new thread
++// is set up after the thread starts (qnx/tests/facts/cgo-exitsig.c). The
++// thread takes the signal mask of its creator before it runs func, so
++// the runtime records that mask as the one of the program.
++struct createarg {
++	void *(*func)(void*);
++	sigset_t mask;
++};
++
++static void*
++createentry(void *v)
++{
++	struct createarg a;
++
++	a = *(struct createarg*)v;
++	free(v);
++	pthread_sigmask(SIG_SETMASK, &a.mask, nil);
++	return a.func(nil);
++}
+ #endif
+ 
+ void
+@@ -114,10 +137,33 @@ x_cgo_sys_thread_create(void* (*func)(void*)) {
+ 	pthread_attr_t attr;
+ 	pthread_t p;
+ 	int err;
++#if defined(__QNX__)
++	struct createarg *a;
++	sigset_t all, old;
++
++	// This runs in a function of the init array, on the main thread.
++	// The constructor that records the policy and priority of the start
++	// may come after that function, so they are recorded here.
++	record_start_sched();
++
++	a = malloc(sizeof *a);
++	if (a == nil) {
++		fatalf("malloc failed: %s", strerror(errno));
++	}
++	sigfillset(&all);
++	pthread_sigmask(SIG_SETMASK, &all, &old);
++	a->func = func;
++	a->mask = old;
++#endif
+ 
+ 	pthread_attr_init(&attr);
+ 	pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
++#if defined(__QNX__)
++	err = _cgo_try_pthread_create(&p, &attr, createentry, a);
++	pthread_sigmask(SIG_SETMASK, &old, nil);
++#else
+ 	err = _cgo_try_pthread_create(&p, &attr, func, NULL);
++#endif
+ 	if (err != 0) {
+ 		fatalf("pthread_create failed: %s", strerror(err));
+ 	}
+diff --git a/src/runtime/os_qnx.go b/src/runtime/os_qnx.go
+index bd12d2c53e..60f6703546 100644
+--- a/src/runtime/os_qnx.go
++++ b/src/runtime/os_qnx.go
+@@ -466,9 +466,18 @@ func mdestroy(mp *m) {
+ 	}
+ }
+ 
++// libpreinit runs in the init-array function of a C archive, on the
++// thread of the C program that runs the constructors, before the runtime
++// has a thread of its own. The thread that initializes the runtime is
++// created next and runs beside the C program, so the first call to
++// malloc is made here (see osinit).
++//
+ //go:nowritebarrierrec
+ //go:nosplit
+-func libpreinit() {}
++func libpreinit() {
++	firstMalloc()
++	initsig(true)
++}
+ 
+ // ---- Signals ---------------------------------------------------------------
+ 
+@@ -492,10 +501,21 @@ func setsig(i uint32, fn uintptr) {
+ 	sigaction(i, &sa, nil)
+ }
+ 
++// setsigstack makes the handler that the C program installed for signal
++// i run on the alternate signal stack, so that it does not run on a
++// goroutine stack. A thread without an alternate stack runs such a handler
++// on its own stack (qnx/tests/facts/cgo-sigstack.c of qnx8-go).
++//
+ //go:nosplit
+ //go:nowritebarrierrec
+ func setsigstack(i uint32) {
+-	throw("setsigstack")
++	var sa sigactiont
++	sigaction(i, nil, &sa)
++	if sa.sa_flags&_SA_ONSTACK != 0 {
++		return
++	}
++	sa.sa_flags |= _SA_ONSTACK
++	sigaction(i, &sa, nil)
+ }
+ 
+ //go:nosplit
+diff --git a/src/runtime/rt0_qnx_amd64.s b/src/runtime/rt0_qnx_amd64.s
+index bd5c85aacc..692c1dd8aa 100644
+--- a/src/runtime/rt0_qnx_amd64.s
++++ b/src/runtime/rt0_qnx_amd64.s
+@@ -2,6 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
++#include "go_asm.h"
+ #include "textflag.h"
+ 
+ // _rt0_amd64_qnx is the ELF entry point, entered from the QNX dynamic
+@@ -42,3 +43,54 @@ envdone:
+ 	MOVQ	R12, SP
+ 
+ 	JMP	_rt0_amd64(SB)
++
++// _rt0_amd64_qnx_lib is the function that the linker puts in the init
++// array of a C archive (-buildmode=c-archive). The C start-up code of the
++// program calls it before main.
++//
++// QNX calls the functions of an init array without arguments
++// (qnx/tests/facts/cgo-init of qnx8-go), so argc and argv are not in DI
++// and SI as on the systems that share _rt0_amd64_lib. The C library keeps
++// them in its variables _argc and _argv, which are set by the time an
++// init-array function runs. _argv is the vector on the initial stack, so
++// the environment and the auxiliary vector follow it, as the runtime
++// expects (qnx/tests/facts/lib-args of qnx8-go). The variables are looked
++// up with dlsym, which needs no relocation against data of the C library.
++// If one is missing or _argv is not set, the runtime gets an empty argv
++// with an empty environment after it.
++//
++// The C library is initialized by then, so _init_libc is not called.
++TEXT _rt0_amd64_qnx_lib(SB),NOSPLIT|NOFRAME,$0
++	PUSHQ	BX			// callee-saved in the C ABI
++	SUBQ	$16, SP			// keep the C ABI stack alignment
++	MOVQ	$const__RTLD_DEFAULT, DI
++	LEAQ	argcname<>(SB), SI
++	CALL	libc_dlsym(SB)
++	MOVQ	AX, BX			// &_argc
++	MOVQ	$const__RTLD_DEFAULT, DI
++	LEAQ	argvname<>(SB), SI
++	CALL	libc_dlsym(SB)		// &_argv
++	XORL	DI, DI
++	LEAQ	noargs<>(SB), SI
++	TESTQ	BX, BX
++	JEQ	done
++	TESTQ	AX, AX
++	JEQ	done
++	MOVQ	0(AX), AX
++	TESTQ	AX, AX
++	JEQ	done
++	MOVL	0(BX), DI		// argc, an int
++	MOVQ	AX, SI			// argv
++done:
++	ADDQ	$16, SP
++	POPQ	BX
++	JMP	_rt0_amd64_lib(SB)
++
++DATA argcname<>+0(SB)/6, $"_argc\x00"
++GLOBL argcname<>(SB), RODATA, $6
++DATA argvname<>+0(SB)/6, $"_argv\x00"
++GLOBL argvname<>(SB), RODATA, $6
++
++// noargs is an argv without arguments. It is followed by an environment
++// without variables and an auxiliary vector without entries.
++GLOBL noargs<>(SB), NOPTR, $32
+diff --git a/src/runtime/rt0_qnx_arm64.s b/src/runtime/rt0_qnx_arm64.s
+index 9c6ed91f10..cd2378e463 100644
+--- a/src/runtime/rt0_qnx_arm64.s
++++ b/src/runtime/rt0_qnx_arm64.s
+@@ -2,6 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
++#include "go_asm.h"
+ #include "textflag.h"
+ 
+ // _rt0_arm64_qnx is the ELF entry point, entered from the QNX dynamic
+@@ -36,3 +37,42 @@ envloop:				// arg 4 - auxv follows envp's NULL
+ 	CBNZ	R16, envloop
+ 	BL	libc__init_libc(SB)	// RSP is 16-byte aligned at entry
+ 	JMP	_rt0_arm64(SB)
++
++// _rt0_arm64_qnx_lib is the function that the linker puts in the init
++// array of a C archive (-buildmode=c-archive). See _rt0_amd64_qnx_lib in
++// rt0_qnx_amd64.s: QNX passes no arguments to it, so argc and argv are
++// read from the variables _argc and _argv of the C library.
++TEXT _rt0_arm64_qnx_lib(SB),NOSPLIT|NOFRAME,$0
++	SUB	$32, RSP
++	MOVD	R30, 0(RSP)
++	MOVD	R19, 16(RSP)		// callee-saved in the C ABI
++	MOVD	$const__RTLD_DEFAULT, R0
++	MOVD	$argcname<>(SB), R1
++	BL	libc_dlsym(SB)
++	MOVD	R0, R19			// &_argc
++	MOVD	$const__RTLD_DEFAULT, R0
++	MOVD	$argvname<>(SB), R1
++	BL	libc_dlsym(SB)		// &_argv
++	MOVD	R0, R2
++	MOVD	$0, R0
++	MOVD	$noargs<>(SB), R1
++	CBZ	R19, done
++	CBZ	R2, done
++	MOVD	0(R2), R2
++	CBZ	R2, done
++	MOVW	0(R19), R0		// argc, an int
++	MOVD	R2, R1			// argv
++done:
++	MOVD	16(RSP), R19
++	MOVD	0(RSP), R30
++	ADD	$32, RSP
++	JMP	_rt0_arm64_lib(SB)
++
++DATA argcname<>+0(SB)/6, $"_argc\x00"
++GLOBL argcname<>(SB), RODATA, $6
++DATA argvname<>+0(SB)/6, $"_argv\x00"
++GLOBL argvname<>(SB), RODATA, $6
++
++// noargs is an argv without arguments. It is followed by an environment
++// without variables and an auxiliary vector without entries.
++GLOBL noargs<>(SB), NOPTR, $32

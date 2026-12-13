@@ -4,7 +4,7 @@
 
 //go:build qnx
 
-// Step 3 is the hub of step 2, which also appears in the QNX path name
+// Step 3 is the hub of step 2, which also appears in the QNX pathname
 // space as the directory /dev/hub. A resource manager written in Go
 // serves the directory (package devfile):
 //

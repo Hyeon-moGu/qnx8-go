@@ -173,6 +173,8 @@ func CString(s string) (*byte, error) {
 //go:cgo_import_dynamic libc_sched_get_priority_min sched_get_priority_min "libc.so.6"
 //go:cgo_import_dynamic libc_sched_get_priority_max sched_get_priority_max "libc.so.6"
 //go:cgo_import_dynamic libc_sysconf sysconf "libc.so.6"
+//go:cgo_import_dynamic libc_devctl devctl "libc.so.6"
+//go:cgo_import_dynamic libc_devctlv devctlv "libc.so.6"
 //go:cgo_import_dynamic libc_errno __get_errno_ptr "libc.so.6"
 
 // Trampoline addresses, set by asm_qnx_$GOARCH.s.
@@ -219,4 +221,6 @@ var (
 	libc_sched_get_priority_min_trampoline_addr uintptr
 	libc_sched_get_priority_max_trampoline_addr uintptr
 	libc_sysconf_trampoline_addr                uintptr
+	libc_devctl_trampoline_addr                 uintptr
+	libc_devctlv_trampoline_addr                uintptr
 )

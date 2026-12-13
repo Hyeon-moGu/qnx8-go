@@ -1,0 +1,153 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Sat, 12 Dec 2026 13:52:31 +0900
+Subject: [PATCH 26/28] syscall: on qnx, leave the limit on open files as it is
+
+At start package syscall raises the soft RLIMIT_NOFILE to the hard
+limit and remembers the original, so that exec can give it back to
+the child. posix_spawn has no attribute for a resource limit. With a
+raised limit every exec on qnx therefore went through fork, which
+commits a copy of the private memory of the parent. On the x86_64
+target, with a soft limit of 500 under a hard limit of 1000, starting
+a child took 6.3 ms against 2.7 ms at a small heap and 60 ms against
+2.7 ms at a live heap of 128 MB (qnx/tests/facts/nofile-go in
+qnx8-go).
+
+On the QNX OS 8.0 targets a shell starts programs with a soft limit of
+1000 and a hard limit of 1000, so the raise did nothing there. It only
+took effect on a system that sets a lower soft limit on purpose.
+
+On qnx, do not raise the limit. A program that wants more calls
+Setrlimit. canSpawn keeps its look at the remembered limit, which is
+now never set on qnx.
+
+TestFileLimitKept lowers the soft limit of the test to half and
+starts a helper, which must report the lowered limit. TestOpenFileLimit
+skips when the soft limit is too low for the files it opens.
+
+diff --git a/src/syscall/rlimit.go b/src/syscall/rlimit.go
+index 3812303feb..ab11a2c0d0 100644
+--- a/src/syscall/rlimit.go
++++ b/src/syscall/rlimit.go
+@@ -7,6 +7,7 @@
+ package syscall
+ 
+ import (
++	"runtime"
+ 	"sync/atomic"
+ )
+ 
+@@ -28,6 +29,15 @@ var origRlimitNofile atomic.Pointer[Rlimit]
+ // Code that really wants Go to leave the limit alone can set the hard limit,
+ // which Go of course has no choice but to respect.
+ func init() {
++	// On qnx the limit stays as the program was given it. posix_spawn
++	// cannot set a limit for the child, so with a raised limit every
++	// exec would have to go through fork to give the child the original
++	// one, and fork on QNX commits a copy of the private memory of the
++	// parent. The default soft limit there equals the hard limit, so
++	// there is usually nothing to raise.
++	if runtime.GOOS == "qnx" {
++		return
++	}
+ 	var lim Rlimit
+ 	if err := Getrlimit(RLIMIT_NOFILE, &lim); err == nil && lim.Max > 0 && lim.Cur < lim.Max-1 {
+ 		origRlimitNofile.Store(&lim)
+diff --git a/src/syscall/rlimit_test.go b/src/syscall/rlimit_test.go
+index 53904c0bb1..acde71c8f1 100644
+--- a/src/syscall/rlimit_test.go
++++ b/src/syscall/rlimit_test.go
+@@ -9,6 +9,7 @@ package syscall_test
+ import (
+ 	"os"
+ 	"runtime"
++	"syscall"
+ 	"testing"
+ )
+ 
+@@ -26,9 +27,14 @@ func TestOpenFileLimit(t *testing.T) {
+ 		fileCount = 768
+ 	}
+ 
+-	// QNX 8.0 has a default soft and hard limit of 1000.
++	// QNX 8.0 has a default soft and hard limit of 1000, and on qnx
++	// the soft limit is not raised.
+ 	if runtime.GOOS == "qnx" {
+ 		fileCount = 768
++		var lim syscall.Rlimit
++		if err := syscall.Getrlimit(syscall.RLIMIT_NOFILE, &lim); err == nil && lim.Cur < 800 {
++			t.Skipf("soft RLIMIT_NOFILE is %d, too low to open %d files", lim.Cur, fileCount)
++		}
+ 	}
+ 
+ 	var files []*os.File
+diff --git a/src/syscall/spawn_qnx.go b/src/syscall/spawn_qnx.go
+index c0717e40ae..4b801ea5ec 100644
+--- a/src/syscall/spawn_qnx.go
++++ b/src/syscall/spawn_qnx.go
+@@ -38,7 +38,7 @@ func canSpawn(chroot *byte, sys *SysProcAttr) bool {
+ 	return chroot == nil && // no chroot in posix_spawn
+ 		sys.Credential == nil && // supplementary groups cannot be set
+ 		!sys.Setctty && !sys.Noctty && !sys.Foreground && // no controlling-terminal control
+-		origRlimitNofile.Load() == nil // the fork path restores RLIMIT_NOFILE in the child
++		origRlimitNofile.Load() == nil // always so on qnx, where rlimit.go does not raise the limit
+ }
+ 
+ // spawnChild starts argv0 with posix_spawn. fd maps child descriptor i to
+diff --git a/src/syscall/spawn_qnx_test.go b/src/syscall/spawn_qnx_test.go
+index 07d2283ede..bfde081500 100644
+--- a/src/syscall/spawn_qnx_test.go
++++ b/src/syscall/spawn_qnx_test.go
+@@ -145,3 +145,52 @@ func TestSpawnDirSearchOnly(t *testing.T) {
+ 		t.Fatalf("helper: %v\n%s", err, out)
+ 	}
+ }
++
++// TestFileLimitKept checks that a Go program on qnx starts with the soft
++// RLIMIT_NOFILE it was given. On other systems package syscall raises the
++// soft limit to the hard one at start. The test lowers its own soft limit
++// to half and starts a helper. The helper must report the lowered limit.
++func TestFileLimitKept(t *testing.T) {
++	if os.Getenv("GO_FILE_LIMIT_KEPT") == "1" {
++		var lim syscall.Rlimit
++		if err := syscall.Getrlimit(syscall.RLIMIT_NOFILE, &lim); err != nil {
++			os.Stderr.WriteString("getrlimit: " + err.Error() + "\n")
++			os.Exit(1)
++		}
++		os.Stdout.WriteString(strconv.FormatUint(uint64(lim.Cur), 10) + "\n")
++		os.Exit(0)
++	}
++	testenv.MustHaveExec(t)
++
++	var lim syscall.Rlimit
++	if err := syscall.Getrlimit(syscall.RLIMIT_NOFILE, &lim); err != nil {
++		t.Fatal(err)
++	}
++	if lim.Cur < 64 {
++		t.Skipf("soft RLIMIT_NOFILE is %d, too low to halve", lim.Cur)
++	}
++	low := lim
++	low.Cur = lim.Cur / 2
++	if low.Cur > 1<<16 {
++		low.Cur = 1 << 16 // the soft limit may be unlimited
++	}
++	if err := syscall.Setrlimit(syscall.RLIMIT_NOFILE, &low); err != nil {
++		t.Fatal(err)
++	}
++	defer syscall.Setrlimit(syscall.RLIMIT_NOFILE, &lim)
++
++	cmd := exec.Command(testenv.Executable(t), "-test.run=^TestFileLimitKept$")
++	cmd.Env = append(os.Environ(), "GO_FILE_LIMIT_KEPT=1")
++	cmd.Stderr = os.Stderr
++	out, err := cmd.Output()
++	if err != nil {
++		t.Fatalf("helper: %v\n%s", err, out)
++	}
++	got, err := strconv.ParseUint(strings.TrimSpace(string(out)), 10, 64)
++	if err != nil {
++		t.Fatalf("helper printed %q", out)
++	}
++	if got != uint64(low.Cur) {
++		t.Errorf("the helper started with a soft limit of %d, want %d (hard limit %d)", got, low.Cur, low.Max)
++	}
++}

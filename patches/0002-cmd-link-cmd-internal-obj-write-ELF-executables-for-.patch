@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Tue, 1 Dec 2026 12:02:00 +0000
-Subject: [PATCH 02/25] cmd/link, cmd/internal/obj: write ELF executables for
+Subject: [PATCH 02/28] cmd/link, cmd/internal/obj: write ELF executables for
  qnx
 
 QNX 8.0 executables are ordinary ELF64 files. These points differ from

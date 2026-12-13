@@ -122,10 +122,10 @@ runtime	TestSUID	unable to set permissions on test binary, likely no passwordles
 runtime	TestSyscallArgs	skipping test: GOARCH=arm64
 runtime	TestUnsafePointTailCall	test not enabled for arm64
 runtime	TestGdbPanic	skipping: error executing gdb: exec: "gdb": executable file not found in $PATH
-runtime	TestGdbConst	skipping: error executing gdb: exec: "gdb": executable file not found in $PATH
+runtime	TestGdbConst	(no message)
 runtime	TestGdbAutotmpTypes	skipping: error executing gdb: exec: "gdb": executable file not found in $PATH
-runtime	TestGdbBacktrace	skipping: error executing gdb: exec: "gdb": executable file not found in $PATH
-runtime	TestGdbPython	skipping: error executing gdb: exec: "gdb": executable file not found in $PATH
+runtime	TestGdbBacktrace	(no message)
+runtime	TestGdbPython	(no message)
 runtime/debug	TestSetGCPercent	skipping known flaky test without the -flaky flag; see golang.org/issue/20076
 runtime/pprof	TestMapping	skipping test: no cgo
 sort	TestSearchWrappersDontAlloc	skipping; GOMAXPROCS>1

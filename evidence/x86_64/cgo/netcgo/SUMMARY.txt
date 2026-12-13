@@ -1,6 +1,6 @@
 # go test on QNX, one line per package (scripts/qnx-test.sh). The [pass skip fail] counts are of top-level tests.
-# first log: 2026-12-11T07:23:55Z, last log: 2026-12-11T07:23:55Z
-# upstream: go1.27.4, checkout c0216360ed
+# first log: 2026-12-12T13:52:50Z, last log: 2026-12-12T13:52:50Z
+# upstream: go1.27.4, checkout c7bd119a21
 # target: QNX qnx8go 8.0.0 2026/10/30-09:10:05EDT x86pc x86_64
 # target: accel=kvm cpus=4 ram=2G
 # test binary args: -test.short -test.timeout=10m -test.paniconexit0 -test.v
@@ -9,4 +9,4 @@
 # go command on the target: no (tests that need it skip)
 # target memory: 2047MB
 # full logs are kept for packages that did not pass. Skipped tests are listed in SKIPS.txt.
-ok         net -tags netcgo (6s) [pass 268 skip 48 fail 0]
+ok         net -tags netcgo (7s) [pass 268 skip 48 fail 0]

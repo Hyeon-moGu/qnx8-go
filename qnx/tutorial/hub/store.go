@@ -5,7 +5,7 @@
 // Package hub is the core of the sensor hub of the tutorial. It holds an
 // in-memory store of the latest reading of named sensors, the HTTP
 // interface to it and a simulator that feeds it. It is plain Go and
-// builds and tests on any system. The QNX interfaces, the path name space
+// builds and tests on any system. The QNX interfaces, the pathname space
 // and message passing, are in the packages devfile and hubmsg below it.
 package hub
 

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Tue, 1 Dec 2026 12:03:00 +0000
-Subject: [PATCH 03/25] runtime, internal/cpu: add the qnx OS layer for amd64
+Subject: [PATCH 03/28] runtime, internal/cpu: add the qnx OS layer for amd64
  and arm64
 
 Port the runtime to QNX OS 8.0 on x86_64 and aarch64le. The network

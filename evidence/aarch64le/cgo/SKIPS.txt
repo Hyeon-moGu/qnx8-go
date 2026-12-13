@@ -134,52 +134,52 @@ runtime	TestTypelinksRace	skipping test: 'go build' unavailable: exec: "go": exe
 runtime	TestUnsafePoint	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
 runtime	TestUnsafePointTailCall	test not enabled for arm64
 runtime	TestAbortInCgo	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
-runtime	TestSignalBogus	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
-runtime	TestSpuriousWakeupsNeverHangSemasleep	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
-runtime	TestFakeTime	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
-runtime	TestBigGOMAXPROCS	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestCgoTracebackSigpanic	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestSigStackSwapping	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestCgoLockOSThreadExit	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestCatchPanic	skipping test: 'go run' not available on qnx/arm64
+runtime	TestCgoNumGoroutine	(no message)
+runtime	TestCgoPanicCallback	not yet supported on qnx/arm64
+runtime	TestFakeTime	(no message)
+runtime	TestCgoPprof	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestCgoPprofThreadNoTraceback	(no message)
+runtime	TestCgoPprofThread	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestCgoTracebackContextProfile	(no message)
+runtime	TestCgoPprofPIE	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestCgoCrashTraceback	(no message)
+runtime	TestCgoTracebackContext	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestCgoTracebackContextPreemption	(no message)
+runtime	TestCgoCheckBytes	(no message)
+runtime	TestCgoCCodeSIGPROF	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestCgoPanicDeadlock	(no message)
+runtime	TestCgoCrashTracebackGo	(no message)
+runtime	TestEnsureDropM	(no message)
+runtime	TestCgoExecSignalMask	(no message)
+runtime	TestCgoExternalThreadSignal	(no message)
+runtime	TestCgoExternalThreadSIGPROF	(no message)
+runtime	TestCgoExternalThreadPanic	(no message)
+runtime	TestSecretCgo	(no message)
+runtime	TestCgoCallbackX15	(no message)
+runtime	TestCgoCallbackPprof	(no message)
+runtime	TestCgoCallbackGC	(no message)
+runtime	TestCgoTraceback	(no message)
+runtime	TestCgoCrashHandler	(no message)
+runtime	TestSignalBogus	(no message)
+runtime	TestSpuriousWakeupsNeverHangSemasleep	(no message)
+runtime	TestBigGOMAXPROCS	(no message)
 runtime	TestSmhasherWindowed	Skipping in short mode
+runtime	TestRecoverBeforePanicAfterGoexit2	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
 runtime	TestStartChildrenFirst	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
 runtime	TestNetpollWaiters	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
 runtime	TestPanicTraceback	(no message)
-runtime	TestNetpollDeadlock	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
-runtime	TestRecoverBeforePanicAfterGoexit2	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
-runtime	TestRecoverBeforePanicAfterGoexit	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
-runtime	TestVDSO	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestNetpollDeadlock	(no message)
 runtime	TestEnsureBindM	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
-runtime	TestStackSwitchCallback	(no message)
-runtime	TestDestructorCallback	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
-runtime	TestCgoSigfwd	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
-runtime	TestEINTR	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
-runtime	TestCgoCrashTraceback	not yet supported on qnx/arm64
-runtime	TestCgoPanicCallback	(no message)
-runtime	TestCgoTracebackSigpanic	(no message)
-runtime	TestCatchPanic	skipping test: 'go run' not available on qnx/arm64
-runtime	TestCgoLockOSThreadExit	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
-runtime	TestSigStackSwapping	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
-runtime	TestCgoNumGoroutine	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
-runtime	TestCgoPprofThreadNoTraceback	not yet supported on qnx/arm64
-runtime	TestCgoPprofThread	(no message)
-runtime	TestCgoPprofPIE	not yet supported on qnx/arm64
-runtime	TestCgoPprof	not yet supported on qnx/arm64
-runtime	TestCgoTracebackContextProfile	(no message)
-runtime	TestCgoTracebackContextPreemption	(no message)
-runtime	TestCgoTracebackContext	(no message)
-runtime	TestCgoExternalThreadPanic	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
-runtime	TestCgoCrashTracebackGo	(no message)
-runtime	TestCgoCCodeSIGPROF	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
-runtime	TestCgoCheckBytes	(no message)
-runtime	TestCgoPanicDeadlock	(no message)
-runtime	TestCgoExecSignalMask	(no message)
-runtime	TestEnsureDropM	GC 4 25.0% 1014158->4045187->4204994 (goal: 4194304)
-runtime	TestCgoExternalThreadSIGPROF	(no message)
-runtime	TestCgoExternalThreadSignal	(no message)
-runtime	TestCgoCallbackGC	(no message)
-runtime	TestCgoCallbackPprof	(no message)
-runtime	TestSecretCgo	(no message)
-runtime	TestCgoCrashHandler	(no message)
-runtime	TestCgoTraceback	(no message)
-runtime	TestCgoCallbackX15	(no message)
+runtime	TestVDSO	(no message)
+runtime	TestRecoverBeforePanicAfterGoexit	skipping test on qnx
+runtime	TestStackSwitchCallback	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
+runtime	TestCgoSigfwd	(no message)
+runtime	TestDestructorCallback	(no message)
+runtime	TestEINTR	GC 3 25.0% 554977->4023681->4116696 (goal: 4194304)
 runtime/pprof	TestMapping	skipping test: 'go run' not available on qnx/arm64
 os	TestProcessReleaseTwice	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
 os	TestErrProcessDone	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
@@ -205,8 +205,8 @@ os	TestStatConsole	skipping on non-Windows
 os	TestVariousDeadlines1Proc	skipping in short mode
 os	TestVariousDeadlines4Proc	skipping in short mode
 os	TestTTYClose	skipping because opening /dev/tty failed: open /dev/tty: no such device or address
-os	TestReadFileProc	stat /proc/sys/fs/pipe-max-size: no such file or directory
 os	TestDirFSReadFileProc	(no message)
+os	TestReadFileProc	stat /proc/sys/fs/pipe-max-size: no such file or directory
 os/exec	TestExtraFiles	skipping test in short mode that would build a helper binary
 os/exec	TestAbsPathExec	skipping test: 'go build' unavailable: exec: "go": executable file not found in $PATH
 os/exec	TestCommandRelativeName	skipping; running test at root somehow
@@ -261,6 +261,6 @@ net	TestVariousDeadlines4Proc	skipping in short mode
 net	TestUDPConnLocalName	skipping test: no external network in -short mode
 net	TestIPv6LinkLocalUnicastUDP	skipping test: no external network in -short mode
 net	TestLookupGoogleSRV	skipping test: no external network in -short mode
-net	TestLookupGmailNS	(no message)
-net	TestLookupGmailMX	(no message)
+net	TestLookupGmailNS	skipping test: no external network in -short mode
 net	TestLookupGmailTXT	(no message)
+net	TestLookupGmailMX	skipping test: no external network in -short mode

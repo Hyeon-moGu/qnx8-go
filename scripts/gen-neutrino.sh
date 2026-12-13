@@ -28,7 +28,11 @@
 # and system page structures (timer_t, struct timespec, struct itimerspec,
 # struct _itimer, struct _timer_info, struct _clockperiod,
 # syspage_entry_info, struct qtime_entry) against the sizes and offsets
-# the C compiler gave when the ztypes files were generated.
+# the C compiler gave when the ztypes files were generated. It does the same
+# for layout_devctl_qnx_test.go: the devctl commands that the macros of
+# devctl.h made in types_qnx.go must equal those built in Go from the
+# generated classes, sizes and direction bits. TestDevctlConstants makes
+# these comparisons again on the target.
 # The qcc of each architecture compiles qnx/tests/neutrino/sizes.c with
 # -DLAYOUT_ASM -S, which puts every size and offset it knows into the
 # assembly output. TestCrossLayout (internal/nto, run on the build host)
@@ -85,7 +89,7 @@ done
 for goarch in amd64 arm64; do
 	GOOS=qnx GOARCH=$goarch CGO_ENABLED=0 go vet .
 done
-echo "timer, clock and system page layouts agree (go vet, qnx/amd64 and qnx/arm64)"
+echo "timer, clock and system page layouts and devctl commands agree (go vet, qnx/amd64 and qnx/arm64)"
 
 mkdir "$tmp/layout"
 for arch in x86_64 aarch64le; do

@@ -111,13 +111,36 @@
 // so and keeps state per client detaches the server connections itself
 // (see "Clients that go away").
 //
+// # Device control
+//
+// Devctl sends a device control command to the resource manager behind a
+// file descriptor, with devctl of the C library. A command holds a class,
+// a number, a data size and the direction of the data. DevctlNone,
+// DevctlFrom, DevctlTo and DevctlToFrom build one as the macros of
+// devctl.h do. DevctlCommand, DevctlSize and DevctlDirection take it
+// apart. A file of the file system and a Server of package resmgr answer
+// DcmdAllGetFlags and DcmdAllSetFlags, which get and set the file status
+// flags of the open:
+//
+//	var b [4]byte
+//	_, err := neutrino.Devctl(fd, neutrino.DcmdAllGetFlags, b[:])
+//	flags := binary.NativeEndian.Uint32(b[:])
+//
+// devctl sends one message and waits for the reply, so Devctl blocks and
+// handles signals as Send does. DevctlTimeout sets a time limit, as
+// SendTimeout does. DevctlV gathers and scatters the data as SendV does.
+// The errors of the server arrive as their errno, except ENOSYS, which the
+// C library turns into ENOTTY. A server of package resmgr answers devctl
+// through a File that is a Devctler.
+//
 // The package is built only for qnx/amd64 and qnx/arm64, and without cgo.
 // It reaches the C library through assembly trampolines and the runtime's
 // entry points for package syscall, as golang.org/x/sys/unix does on
 // darwin and openbsd. Structure layouts and constants come from the QNX
 // SDP 8.0 headers through cgo -godefs (scripts/gen-neutrino.sh). Every
 // statement here about the behavior of QNX 8.0 was checked on QNX 8.0
-// targets. The reproducer is qnx/tests/neutrino/facts.c.
+// targets. The reproducers are qnx/tests/neutrino/facts.c and, for device
+// control, qnx/tests/neutrino/devctlfacts.c.
 //
 // Package resmgr, below this one, implements a QNX resource manager on top
 // of it.

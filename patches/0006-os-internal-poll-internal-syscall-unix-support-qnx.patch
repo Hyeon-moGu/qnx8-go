@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Tue, 1 Dec 2026 12:06:00 +0000
-Subject: [PATCH 06/25] os, internal/poll, internal/syscall/unix: support qnx
+Subject: [PATCH 06/28] os, internal/poll, internal/syscall/unix: support qnx
 
   - internal/syscall/unix: the *at functions through libc (at_qnx.go),
     with AT_* and UTIME_OMIT from the QNX SDP 8.0 headers. posix_openpt,

@@ -12,7 +12,7 @@
 #   step 1  hello, cross-compiled on the host and run on the target
 #   step 2  the hub over HTTP, with hubctl on the target and curl on the
 #           host through an ssh tunnel. SIGTERM shuts it down.
-#   step 3  the hub in the path name space, one directory served on one
+#   step 3  the hub in the pathname space, one directory served on one
 #           channel. ls -l, find, cat, echo and rm on /dev/hub. Entries
 #           appear and disappear with the sensors.
 #   step 4  the hub as a message-passing server. The C client and the C
@@ -255,7 +255,7 @@ expect "clean exit" "step2-http exited cleanly"
 gone
 end
 
-begin 3 "the hub in the path name space"
+begin 3 "the hub in the pathname space"
 host "$build go build -o bin/ ./step3-devfile"
 host "scp bin/step3-devfile qnx:$rdir/"
 qnx_bg "./step3-devfile" step3.log

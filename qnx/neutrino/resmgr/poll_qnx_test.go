@@ -216,8 +216,8 @@ func TestNotifyFactsClient(t *testing.T) {
 }
 
 // TestPollC waits for a Go-served path with poll(), select() and a
-// blocking read in C. Data that arrives after 200 ms wakes the client.
-// With no data, poll and select time out.
+// blocking read in C. Data that arrives 200 ms after the client's open
+// wakes the client. With no data, poll and select time out.
 func TestPollC(t *testing.T) {
 	if *pollClient == "" {
 		t.Skip("no -pollclient")
@@ -227,12 +227,21 @@ func TestPollC(t *testing.T) {
 	run := func(addAfter time.Duration, args ...string) string {
 		t.Helper()
 		if addAfter > 0 {
+			// An open reads the lines added after it. So the time
+			// starts at the client's open, however long the client
+			// process takes to start.
+			opens := q.opens.Load()
 			go func() {
+				for end := time.Now().Add(time.Minute); q.opens.Load() == opens && time.Now().Before(end); {
+					time.Sleep(time.Millisecond)
+				}
 				time.Sleep(addAfter)
 				q.add("hello")
 			}()
 		}
-		out, err := exec.Command(*pollClient, args...).CombinedOutput()
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		out, err := exec.CommandContext(ctx, *pollClient, args...).CombinedOutput()
 		if err != nil {
 			t.Errorf("pollclient %v: %v\n%s", args, err, out)
 		}
@@ -252,9 +261,9 @@ func TestPollC(t *testing.T) {
 		if !strings.Contains(out, mode+" -> 0") || ms(out, "after ") < 290 || ms(out, "after ") > 1300 {
 			t.Errorf("%s with no data: %q, want a timeout after 300 ms", mode, out)
 		}
-		// The 200 ms start before the client process does. The client
-		// counts from its call, a little later. So the read that follows
-		// the wake-up must find the line.
+		// The 200 ms start at the client's open. The client counts
+		// from its call, a little later. The read that follows the
+		// wake-up must find the line.
 		out = run(200*time.Millisecond, mode, path, "2000")
 		if !strings.Contains(out, mode+" -> 1") || !strings.Contains(out, `"hello"`) || ms(out, "after ") < 100 || ms(out, "after ") > 1200 {
 			t.Errorf("%s with data after 200 ms: %q, want woken after about 200 ms", mode, out)

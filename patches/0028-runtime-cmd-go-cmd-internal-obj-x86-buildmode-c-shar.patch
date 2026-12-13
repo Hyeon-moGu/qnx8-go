@@ -1,0 +1,390 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: qnx8go <qnx8go@invalid>
+Date: Sat, 12 Dec 2026 14:50:50 +0900
+Subject: [PATCH 28/28] runtime, cmd/go, cmd/internal/obj/x86:
+ -buildmode=c-shared on qnx
+
+A Go shared library starts as a C archive does. The linker puts
+_rt0_GOARCH_qnx_lib in the init array of the library. The QNX loader
+runs it before the entry point of a program that links the library.
+The thread that the runtime creates there runs beside the rest of the
+start of the program. The C library is initialized by then, and what
+crt1.o does afterwards changes nothing such a thread relies on
+(qnx/tests/facts/lib-start).
+
+The code of a shared library must reach g with the initial exec access
+to thread-local storage. On arm64 code compiled with -shared does that
+already. On amd64 the port compiles -shared code with the local exec
+access, which the C linker accepts in an executable only. That stays
+as it is, so programs in the default mode and in pie mode are built as
+before. The assembler and the compiler get the flag -tlsie. With
+-shared on qnx/amd64 it selects the access through the global offset
+table that linux uses for -shared. The go command passes it for
+-buildmode=c-shared on qnx/amd64.
+
+The loader gives static thread-local storage to the program and to the
+libraries the program links, not to a library loaded with dlopen. On
+x86_64 it refuses a library with an initial exec access in dlopen. On
+aarch64le it accepts the library, and the initial exec access then
+reads other memory of the thread, so a store of g would change a word
+that is not g. On arm64 runtime/cgo has a thread-local variable with
+an initial value that it reads with the same access. When the value is
+not there, x_cgo_sys_thread_create prints a message and ends the
+program with status 2, before any code stores g.
+
+In the assembler an operand off(TLS) that is not rewritten is an error
+with -tlsie, as it is for linux with -shared.
+
+cmd/cgo/internal/testcshared runs its programs through the exec
+wrapper when it is built for another system. Its tests that load the
+library with dlopen are skipped on qnx. libgo2 is built for qnx.
+
+diff --git a/src/cmd/asm/internal/flags/flags.go b/src/cmd/asm/internal/flags/flags.go
+index a02dcae2c6..a95efa3d0d 100644
+--- a/src/cmd/asm/internal/flags/flags.go
++++ b/src/cmd/asm/internal/flags/flags.go
+@@ -20,6 +20,7 @@ var (
+ 	OutputFile = flag.String("o", "", "output file; default foo.o for /a/b/c/foo.s as first argument")
+ 	TrimPath   = flag.String("trimpath", "", "remove prefix from recorded source file paths")
+ 	Shared     = flag.Bool("shared", false, "generate code that can be linked into a shared library")
++	TLSIE      = flag.Bool("tlsie", false, "with -shared on qnx/amd64, reach thread-local storage through the global offset table")
+ 	Dynlink    = flag.Bool("dynlink", false, "support references to Go symbols defined in other shared libraries")
+ 	Linkshared = flag.Bool("linkshared", false, "generate code that will be linked against Go shared libraries")
+ 	AllErrors  = flag.Bool("e", false, "no limit on number of errors reported")
+diff --git a/src/cmd/asm/main.go b/src/cmd/asm/main.go
+index d553fc8c32..772420a07e 100644
+--- a/src/cmd/asm/main.go
++++ b/src/cmd/asm/main.go
+@@ -46,6 +46,7 @@ func main() {
+ 	ctxt.Flag_dynlink = *flags.Dynlink
+ 	ctxt.Flag_linkshared = *flags.Linkshared
+ 	ctxt.Flag_shared = *flags.Shared || *flags.Dynlink
++	ctxt.Flag_tlsie = *flags.TLSIE
+ 	ctxt.Flag_maymorestack = flags.DebugFlags.MayMoreStack
+ 	ctxt.Debugpcln = flags.DebugFlags.PCTab
+ 	ctxt.IsAsm = true
+diff --git a/src/cmd/cgo/internal/testcshared/cshared_test.go b/src/cmd/cgo/internal/testcshared/cshared_test.go
+index abaa75587e..ec3386a820 100644
+--- a/src/cmd/cgo/internal/testcshared/cshared_test.go
++++ b/src/cmd/cgo/internal/testcshared/cshared_test.go
+@@ -118,7 +118,7 @@ func testMain(m *testing.M) int {
+ 		if GOARCH == "arm64" {
+ 			libgodir += "_shared"
+ 		}
+-	case "dragonfly", "freebsd", "linux", "netbsd", "openbsd", "solaris", "illumos":
++	case "dragonfly", "freebsd", "linux", "netbsd", "openbsd", "qnx", "solaris", "illumos":
+ 		libgodir += "_shared"
+ 	}
+ 	cc = append(cc, "-I", filepath.Join("pkg", libgodir))
+@@ -208,9 +208,29 @@ func run(t *testing.T, extraEnv []string, args ...string) string {
+ 
+ func runExe(t *testing.T, extraEnv []string, args ...string) string {
+ 	t.Helper()
++	if GOOS != runtime.GOOS || GOARCH != runtime.GOARCH {
++		// A program for another system runs through the exec
++		// wrapper, as it does under go test.
++		if executor, err := exec.LookPath("go_" + GOOS + "_" + GOARCH + "_exec"); err == nil {
++			args = append([]string{executor}, args...)
++		}
++	}
+ 	return run(t, extraEnv, args...)
+ }
+ 
++// skipDlopen skips a test that loads the Go library with dlopen where
++// that cannot work.
++func skipDlopen(t *testing.T) {
++	if GOOS == "qnx" {
++		// A Go shared library reaches g with the initial exec
++		// access to thread-local storage. The QNX loader gives
++		// static storage only to the libraries that the program
++		// links. On amd64 it refuses the library in dlopen, on
++		// arm64 the start code of the runtime ends the program.
++		t.Skip("skipping on qnx: a Go shared library cannot be loaded with dlopen")
++	}
++}
++
+ func runCC(t *testing.T, args ...string) string {
+ 	t.Helper()
+ 	// This function is run in parallel, so append to a copy of cc
+@@ -501,6 +521,7 @@ func TestExportedSymbolsWithDynamicLoad(t *testing.T) {
+ 	if GOOS == "windows" {
+ 		t.Skipf("Skipping on %s", GOOS)
+ 	}
++	skipDlopen(t)
+ 	globalSkip(t)
+ 	testenv.MustHaveCGO(t)
+ 	testenv.MustHaveExec(t)
+@@ -602,6 +623,7 @@ func testSignalHandlers(t *testing.T, pkgname, cfile, cmd string) {
+ 	if GOOS == "windows" {
+ 		t.Skipf("Skipping on %s", GOOS)
+ 	}
++	skipDlopen(t)
+ 	globalSkip(t)
+ 	testenv.MustHaveGoBuild(t)
+ 	testenv.MustHaveCGO(t)
+diff --git a/src/cmd/cgo/internal/testcshared/testdata/libgo2/dup2.go b/src/cmd/cgo/internal/testcshared/testdata/libgo2/dup2.go
+index d50e0c42ab..977c6a3e99 100644
+--- a/src/cmd/cgo/internal/testcshared/testdata/libgo2/dup2.go
++++ b/src/cmd/cgo/internal/testcshared/testdata/libgo2/dup2.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || (linux && !arm64 && !loong64 && !riscv64) || netbsd || openbsd
++//go:build darwin || dragonfly || freebsd || (linux && !arm64 && !loong64 && !riscv64) || netbsd || openbsd || qnx
+ 
+ package main
+ 
+diff --git a/src/cmd/cgo/internal/testcshared/testdata/libgo2/libgo2.go b/src/cmd/cgo/internal/testcshared/testdata/libgo2/libgo2.go
+index 5f6cfd0039..c06a298774 100644
+--- a/src/cmd/cgo/internal/testcshared/testdata/libgo2/libgo2.go
++++ b/src/cmd/cgo/internal/testcshared/testdata/libgo2/libgo2.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || linux || netbsd || openbsd || solaris
++//go:build darwin || dragonfly || freebsd || linux || netbsd || openbsd || qnx || solaris
+ 
+ package main
+ 
+diff --git a/src/cmd/compile/internal/base/flag.go b/src/cmd/compile/internal/base/flag.go
+index c8f1b2db30..6b80044589 100644
+--- a/src/cmd/compile/internal/base/flag.go
++++ b/src/cmd/compile/internal/base/flag.go
+@@ -123,6 +123,7 @@ type CmdFlags struct {
+ 	Spectre            string       "help:\"enable spectre mitigations in `list` (all, index, ret)\""
+ 	Std                bool         "help:\"compiling standard library\""
+ 	SymABIs            string       "help:\"read symbol ABIs from `file`\""
++	TLSIE              *bool        "help:\"with -shared on qnx/amd64, reach thread-local storage through the global offset table\"" // &Ctxt.Flag_tlsie, set below
+ 	TraceProfile       string       "help:\"write an execution trace to `file`\""
+ 	TrimPath           string       "help:\"remove `prefix` from recorded source file paths\""
+ 	WB                 bool         "help:\"enable write barrier\"" // TODO: remove
+@@ -175,6 +176,7 @@ func ParseFlags() {
+ 	Flag.CoverageCfg = readCoverageCfg
+ 	Flag.LinkShared = &Ctxt.Flag_linkshared
+ 	Flag.Shared = &Ctxt.Flag_shared
++	Flag.TLSIE = &Ctxt.Flag_tlsie
+ 	Flag.WB = true
+ 
+ 	Debug.ConcurrentOk = true
+diff --git a/src/cmd/dist/test.go b/src/cmd/dist/test.go
+index ee9ed0f85e..5a8cdb21be 100644
+--- a/src/cmd/dist/test.go
++++ b/src/cmd/dist/test.go
+@@ -1815,6 +1815,7 @@ func buildModeSupported(compiler, buildmode, goos, goarch string) bool {
+ 			"android/amd64", "android/arm", "android/arm64", "android/386",
+ 			"freebsd/amd64",
+ 			"darwin/amd64", "darwin/arm64",
++			"qnx/amd64", "qnx/arm64",
+ 			"windows/amd64", "windows/386", "windows/arm64",
+ 			"wasip1/wasm":
+ 			return true
+diff --git a/src/cmd/go/internal/work/init.go b/src/cmd/go/internal/work/init.go
+index 42f5c6a76a..a60635835a 100644
+--- a/src/cmd/go/internal/work/init.go
++++ b/src/cmd/go/internal/work/init.go
+@@ -260,6 +260,17 @@ func buildModeInit() {
+ 			switch cfg.Goos {
+ 			case "linux", "android", "freebsd":
+ 				codegenArg = "-shared"
++			case "qnx":
++				codegenArg = "-shared"
++				if cfg.Goarch == "amd64" {
++					// On qnx/amd64 code compiled with -shared
++					// reaches g with the local exec access, which
++					// only an executable can hold. With -tlsie it
++					// reads the offset of g from the global offset
++					// table, as a shared library must.
++					forcedAsmflags = append(forcedAsmflags, "-tlsie")
++					forcedGcflags = append(forcedGcflags, "-tlsie")
++				}
+ 			case "windows":
+ 				// Do not add usual .exe suffix to the .dll file.
+ 				cfg.ExeSuffix = ""
+diff --git a/src/cmd/internal/obj/link.go b/src/cmd/internal/obj/link.go
+index d35c4154c7..f19295fafd 100644
+--- a/src/cmd/internal/obj/link.go
++++ b/src/cmd/internal/obj/link.go
+@@ -1166,6 +1166,7 @@ type Link struct {
+ 	Debugvlog            bool
+ 	Debugpcln            string
+ 	Flag_shared          bool
++	Flag_tlsie           bool // with Flag_shared on qnx/amd64: g is reached with the initial exec access
+ 	Flag_dynlink         bool
+ 	Flag_linkshared      bool
+ 	Flag_optimize        bool
+diff --git a/src/cmd/internal/obj/x86/asm6.go b/src/cmd/internal/obj/x86/asm6.go
+index 30dc405fff..7739830a01 100644
+--- a/src/cmd/internal/obj/x86/asm6.go
++++ b/src/cmd/internal/obj/x86/asm6.go
+@@ -2559,11 +2559,16 @@ func prefixof(ctxt *obj.Link, a *obj.Addr) int {
+ 					return 0x64 // FS
+ 				}
+ 
++			case objabi.Hqnx:
++				if ctxt.Flag_shared && ctxt.Flag_tlsie {
++					log.Fatalf("unknown TLS base register for qnx with -shared -tlsie")
++				}
++				return 0x64 // FS
++
+ 			case objabi.Hdragonfly,
+ 				objabi.Hfreebsd,
+ 				objabi.Hnetbsd,
+ 				objabi.Hopenbsd,
+-				objabi.Hqnx,
+ 				objabi.Hsolaris:
+ 				return 0x64 // FS
+ 
+@@ -3555,10 +3560,14 @@ func vaddr(ctxt *obj.Link, p *obj.Prog, a *obj.Addr, r *obj.Reloc) int64 {
+ 			log.Fatalf("reloc")
+ 		}
+ 
+-		// On qnx -shared is only used for position-independent
++		// On qnx -shared is used for position-independent
++		// executables and for C archives, which are linked into
+ 		// executables, and in an executable the offset of g from
+-		// the thread pointer is known when it is linked.
+-		if !ctxt.Flag_shared || isAndroid || ctxt.Headtype == objabi.Hdarwin || ctxt.Headtype == objabi.Hqnx {
++		// the thread pointer is known when it is linked. Code for
++		// a shared library is compiled with -tlsie as well and
++		// reads the offset from the global offset table, as code
++		// compiled with -shared does on linux.
++		if !ctxt.Flag_shared || isAndroid || ctxt.Headtype == objabi.Hdarwin || ctxt.Headtype == objabi.Hqnx && !ctxt.Flag_tlsie {
+ 			r.Type = objabi.R_TLS_LE
+ 			r.Siz = 4
+ 			r.Off = -1 // caller must fill in
+@@ -5150,9 +5159,9 @@ func (ab *AsmBuf) doasm(ctxt *obj.Link, cursym *obj.LSym, p *obj.Prog) {
+ 					default:
+ 						log.Fatalf("unknown TLS base location for %v", ctxt.Headtype)
+ 
+-					case objabi.Hlinux, objabi.Hfreebsd:
++					case objabi.Hlinux, objabi.Hfreebsd, objabi.Hqnx:
+ 						if !ctxt.Flag_shared {
+-							log.Fatalf("unknown TLS base location for linux/freebsd without -shared")
++							log.Fatalf("unknown TLS base location for linux/freebsd/qnx without -shared")
+ 						}
+ 						// Note that this is not generating the same insn as the other cases.
+ 						//     MOV TLS, R_to
+diff --git a/src/cmd/internal/obj/x86/obj6.go b/src/cmd/internal/obj/x86/obj6.go
+index 8125acfa29..a211eda097 100644
+--- a/src/cmd/internal/obj/x86/obj6.go
++++ b/src/cmd/internal/obj/x86/obj6.go
+@@ -64,6 +64,9 @@ func CanUse1InsnTLS(ctxt *obj.Link) bool {
+ 		return false
+ 	case objabi.Hlinux, objabi.Hfreebsd:
+ 		return !ctxt.Flag_shared
++	case objabi.Hqnx:
++		// See the comment in vaddr in asm6.go.
++		return !ctxt.Flag_tlsie
+ 	}
+ 
+ 	return true
+diff --git a/src/internal/platform/supported.go b/src/internal/platform/supported.go
+index 4a342985db..ac4af3d567 100644
+--- a/src/internal/platform/supported.go
++++ b/src/internal/platform/supported.go
+@@ -190,6 +190,7 @@ func BuildModeSupported(compiler, buildmode, goos, goarch string) bool {
+ 			"android/amd64", "android/arm", "android/arm64", "android/386",
+ 			"freebsd/amd64",
+ 			"darwin/amd64", "darwin/arm64",
++			"qnx/amd64", "qnx/arm64",
+ 			"windows/amd64", "windows/386", "windows/arm64",
+ 			"wasip1/wasm":
+ 			return true
+diff --git a/src/runtime/cgo/pthread_unix.c b/src/runtime/cgo/pthread_unix.c
+index dc3bdcd515..b2e60506fe 100644
+--- a/src/runtime/cgo/pthread_unix.c
++++ b/src/runtime/cgo/pthread_unix.c
+@@ -12,6 +12,7 @@
+ #include <string.h>
+ #include <signal.h>
+ #include <errno.h>
++#include <unistd.h>
+ #include "libcgo.h"
+ #include "libcgo_unix.h"
+ 
+@@ -56,6 +57,19 @@ createentry(void *v)
+ 	pthread_sigmask(SIG_SETMASK, &a.mask, nil);
+ 	return a.func(nil);
+ }
++
++#if defined(__aarch64__)
++// The Go code of a C shared library reaches g with the initial exec
++// access to thread-local storage. That needs the static storage which
++// the loader gives to the program and to the libraries the program
++// links. The loader also loads such a library in dlopen and gives it no
++// static storage. The access then reads other memory of the thread
++// (qnx/tests/facts/lib-start). static_tls_probe is read with the same
++// access, so in a library that was loaded with dlopen it does not hold
++// its initial value. On x86_64 the loader refuses such a library.
++#define STATIC_TLS_PROBE 0x676f5154
++static __thread volatile int static_tls_probe __attribute__((tls_model("initial-exec"))) = STATIC_TLS_PROBE;
++#endif
+ #endif
+ 
+ void
+@@ -141,6 +155,16 @@ x_cgo_sys_thread_create(void* (*func)(void*)) {
+ 	struct createarg *a;
+ 	sigset_t all, old;
+ 
++#if defined(__aarch64__)
++	// No code has stored g yet.
++	if (static_tls_probe != STATIC_TLS_PROBE) {
++		static const char msg[] = "runtime: a Go library on qnx must be linked to the program, it cannot be loaded with dlopen\n";
++
++		write(2, msg, sizeof msg - 1);
++		_exit(2);
++	}
++#endif
++
+ 	// This runs in a function of the init array, on the main thread.
+ 	// The constructor that records the policy and priority of the start
+ 	// may come after that function, so they are recorded here.
+diff --git a/src/runtime/rt0_qnx_amd64.s b/src/runtime/rt0_qnx_amd64.s
+index 692c1dd8aa..4f824439a7 100644
+--- a/src/runtime/rt0_qnx_amd64.s
++++ b/src/runtime/rt0_qnx_amd64.s
+@@ -45,8 +45,14 @@ envdone:
+ 	JMP	_rt0_amd64(SB)
+ 
+ // _rt0_amd64_qnx_lib is the function that the linker puts in the init
+-// array of a C archive (-buildmode=c-archive). The C start-up code of the
+-// program calls it before main.
++// array of a C archive or a C shared library (-buildmode=c-archive,
++// -buildmode=c-shared). For an archive the C start-up code of the program
++// calls it before main. For a shared library that the program links the
++// loader calls it before the entry point of the program. The thread that
++// the runtime starts there runs beside the rest of the start of the
++// program (qnx/tests/facts/lib-start of qnx8-go). A shared library
++// reaches g with the initial exec access, and the loader refuses such a
++// library in dlopen (qnx/tests/facts/cgo-init).
+ //
+ // QNX calls the functions of an init array without arguments
+ // (qnx/tests/facts/cgo-init of qnx8-go), so argc and argv are not in DI
+diff --git a/src/runtime/rt0_qnx_arm64.s b/src/runtime/rt0_qnx_arm64.s
+index cd2378e463..379f1b8d3e 100644
+--- a/src/runtime/rt0_qnx_arm64.s
++++ b/src/runtime/rt0_qnx_arm64.s
+@@ -39,9 +39,18 @@ envloop:				// arg 4 - auxv follows envp's NULL
+ 	JMP	_rt0_arm64(SB)
+ 
+ // _rt0_arm64_qnx_lib is the function that the linker puts in the init
+-// array of a C archive (-buildmode=c-archive). See _rt0_amd64_qnx_lib in
+-// rt0_qnx_amd64.s: QNX passes no arguments to it, so argc and argv are
+-// read from the variables _argc and _argv of the C library.
++// array of a C archive or a C shared library (-buildmode=c-archive,
++// -buildmode=c-shared). See _rt0_amd64_qnx_lib in rt0_qnx_amd64.s: QNX
++// passes no arguments to it, so argc and argv are read from the variables
++// _argc and _argv of the C library.
++//
++// The code of a library reaches g with the initial exec access. That
++// needs the static thread-local storage which the loader gives to the
++// program and to the libraries the program links. The loader also loads
++// such a library in dlopen, but gives it no static storage
++// (qnx/tests/facts/lib-start of qnx8-go). x_cgo_sys_thread_create of
++// runtime/cgo, which _rt0_arm64_lib calls before any code stores g, sees
++// that and ends the program with a message.
+ TEXT _rt0_arm64_qnx_lib(SB),NOSPLIT|NOFRAME,$0
+ 	SUB	$32, RSP
+ 	MOVD	R30, 0(RSP)

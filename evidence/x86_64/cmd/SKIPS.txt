@@ -191,7 +191,7 @@ cmd/go/internal/doc	TestDotSlashLookup	scanning file system takes too long
 cmd/go/internal/modfetch	TestCodeRepo	skipping test: no external network in -short mode
 cmd/go/internal/modfetch	TestCodeRepoVersions	skipping test: no external network in -short mode
 cmd/go/internal/modfetch	TestLatest	skipping test: no external network in -short mode
-cmd/go/internal/modfetch/codehost	TestLatest	skipping test: git: exec: "git": executable file not found in $PATH
+cmd/go/internal/modfetch/codehost	TestLatest	(no message)
 cmd/go/internal/modfetch/zip_sum_test	TestZipSums	TestZipSum not enabled with -zipsum
 cmd/go/internal/modload	TestQueryImport	skipping test: no external network in -short mode
 cmd/go/internal/modload	TestQuery	skipping test: no external network in -short mode
@@ -246,7 +246,7 @@ cmd/link/internal/ld	TestNooptCgoBuild	skipping test in short mode.
 cmd/link/internal/ld	TestMMap	unsupported OS
 cmd/link/internal/ld	TestArchiveBuildInvokeWithExec	skipping test: no cgo
 cmd/link/internal/ld	TestConsistentGoKindAndRuntimeType	skipping test in short mode.
-cmd/link/internal/ld	TestZeroSizedVariable	skipping test in short mode.
+cmd/link/internal/ld	TestZeroSizedVariable	(no message)
 cmd/nm	TestInternalLinkerCgoExec	skipping test: no cgo
 cmd/nm	TestExternalLinkerCgoExec	skipping test: no cgo
 cmd/nm	TestCgoLib	skipping test: no cgo

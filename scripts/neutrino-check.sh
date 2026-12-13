@@ -19,8 +19,8 @@
 #   - the test binaries of qnx/neutrino/{internal/nto,.,resmgr,sched,slog2,timer,memlock}
 #   - the Go programs qnx/tests/serverdeath/{goclient,goserver}
 #   - the C programs qnx/tests/neutrino/{facts,dirfacts,notifyfacts,
-#     pollclient,rmfacts,sizes,client,server}.c, qnx/tests/serverdeath/cserver.c
-#     and qnx/tests/serverprio/prioclient.c
+#     devctlfacts,pollclient,rmfacts,sizes,client,server}.c,
+#     qnx/tests/serverdeath/cserver.c and qnx/tests/serverprio/prioclient.c
 # The Go programs are built with GOOS=qnx, CGO_ENABLED=0 and -trimpath. The
 # C programs are built with qcc -Wall -Wextra -Werror. The script copies
 # them to a scratch directory on the target and runs the steps below. It
@@ -36,6 +36,8 @@
 #                                    fcntl() and the poller of the Go runtime
 #                                    send to a C framework server with
 #                                    notification, and what it stores
+#   devctlfacts                      the behaviour of devctl() and devctlv()
+#                                    that Devctl relies on
 #   nto.test -sizes=./sizes          Go and C structure layouts agree
 #   sched.test                       package sched as root, then as user
 #                                    1000 (on -u): priorities, runmasks, and
@@ -61,7 +63,11 @@
 #                                    user 1000, and its log read back with
 #                                    slog2info
 #   neutrino.test                    package neutrino with a SIGURG flood,
-#                                    events and vectored messages
+#     -devctlfacts=./devctlfacts     events and vectored messages. Devctl
+#                                    under a SIGURG flood and garbage
+#                                    collection, and against QNX's own
+#                                    servers, compared with devctlfacts
+#                                    calls.
 #   neutrino.test                    C clients at priorities 6, 15 and 30
 #     TestPriorityClients,           send to a Go server goroutine. The step
 #     prioclient                     shows the priority its thread runs at
@@ -75,7 +81,9 @@
 #                                    Permission checks, dup, devctl,
 #                                    pathconf and priority inheritance
 #                                    against a C server (rmfacts) and a
-#                                    directory of the file system.
+#                                    directory of the file system. Devctl
+#                                    from this process and from another
+#                                    one to a Go server with a Devctler.
 #   resmgr.test TestDirStress        16 client processes for the stress
 #                                    duration against a directory served by
 #                                    4 goroutines, under a SIGURG flood
@@ -126,7 +134,7 @@ csrc=$QNX8GO_ROOT/qnx/tests/neutrino
 sdsrc=$QNX8GO_ROOT/qnx/tests/serverdeath
 tmp=$(mktemp -d)
 rdir=${NEUTRINO_TARGET_DIR:-/data/tmp}/neutrinocheck.$$
-progs="neutrino-msgserver neutrino-gostats neutrino-memdir neutrino-cserver neutrino-client neutrino-facts neutrino-dirfacts neutrino-notifyfacts neutrino-pollclient neutrino-sizes neutrino-nto.test neutrino-neutrino.test neutrino-resmgr.test neutrino-rmfacts"
+progs="neutrino-msgserver neutrino-gostats neutrino-memdir neutrino-cserver neutrino-client neutrino-facts neutrino-dirfacts neutrino-notifyfacts neutrino-devctlfacts neutrino-pollclient neutrino-sizes neutrino-nto.test neutrino-neutrino.test neutrino-resmgr.test neutrino-rmfacts"
 progs="$progs neutrino-sdclient neutrino-sdgoserver neutrino-sdcserver neutrino-prioclient"
 progs="$progs neutrino-prioserver neutrino-sched.test neutrino-slog2.test"
 progs="$progs neutrino-periodic neutrino-timer.test neutrino-memlock.test"
@@ -221,7 +229,7 @@ echo "# build (host)"
 	"$go" build -trimpath -o "$tmp/neutrino-sdclient" ./goclient
 	"$go" build -trimpath -o "$tmp/neutrino-sdgoserver" ./goserver
 )
-for c in facts dirfacts notifyfacts pollclient rmfacts sizes client server; do
+for c in facts dirfacts notifyfacts devctlfacts pollclient rmfacts sizes client server; do
 	out=$c
 	[ "$c" = server ] && out=cserver
 	qcc -V"$variant" -Wall -Wextra -Werror -o "$tmp/neutrino-$out" "$csrc/$c.c"
@@ -275,7 +283,9 @@ done
 step "./neutrino-facts"
 step "./neutrino-dirfacts"
 step "./neutrino-notifyfacts ./neutrino-resmgr.test"
+step "./neutrino-devctlfacts"
 step "./neutrino-nto.test -test.v -sizes=./neutrino-sizes"
+expect "^--- PASS: TestDevctlConstants" "the devctl commands built in Go equal those the macros of devctl.h made when the constants were generated"
 
 echo
 echo "# thread scheduling (package sched): as root, then as user 1000 through on -u"
@@ -341,7 +351,12 @@ expect " periodic\.$pid .* 0  5  done ticks=2000 late_min=" "and the lateness st
 step "on -u 1000:1000 ./neutrino-periodic -period 1ms -n 2000 -prio 40"
 expect "^periodic: pid [0-9]+, 2000 ticks of 1ms at FIFO 40, tick period 1ms, tolerance 0s \(high resolution false\), memory locked: mlockall: operation not permitted; lateness min " "user 1000: the loop runs without the lock and without a tolerance"
 
-step "./neutrino-neutrino.test -test.v -flood=$flood -floodmin=$floodmin"
+step "./neutrino-neutrino.test -test.v -flood=$flood -floodmin=$floodmin -devctlfacts=./neutrino-devctlfacts"
+expect "^--- PASS: TestDevctlWire" "Devctl and DevctlV: the data of each direction, dev_info, the server's errors and reply status reach the caller"
+expect "devctlfacts calls prints the same [0-9]+ lines from C" "Devctl on a file, /dev/null and /proc/self/as gives the flags and errors that devctl gives from C"
+expect "^--- PASS: TestDevctlTimeout" "DevctlTimeout: ETIMEDOUT without delivery, or the server's answer after its unblock pulse"
+expect "^--- PASS: TestDevctlAllocs" "a Devctl round trip does not allocate"
+expect "Devctl round trips in .*: 0 duplicated, 0 lost, 0 corrupted" "8 goroutines call Devctl under a SIGURG flood and garbage collection: no command lost, duplicated or corrupted"
 
 echo
 echo "# C clients at different priorities sending to a Go server goroutine (qnx/tests/serverprio)"
@@ -391,6 +406,9 @@ expect "a directory of the file system .* gives the same answers" "create, mkdir
 expect "^--- PASS: TestDupVerify" "_IO_DUP: forged messages refused, a dupfd handle used once, fork, posix_spawn and the shell pass descriptors"
 expect "^--- PASS: TestCalls" "devctl, isatty, fsync, fpathconf and pathconf answer as a C framework server"
 expect "^--- PASS: TestInheritPriority" "with InheritPriority each read is served at the client's priority, as rmfacts serve does"
+expect "a client process got the same [0-9]+ answers" "neutrino.Devctl to a Devctler: the same answers in this process and in another one"
+expect "rmfacts calls prints the same [0-9]+ devctl lines from C" "neutrino.Devctl gets the answers that devctl gets from C"
+expect "^--- PASS: TestDevctlClientTimeout" "DevctlTimeout cancels the context of a Devctler that waits, and the client gets EINTR"
 step "./neutrino-resmgr.test -test.v -test.run '^TestDirStress\$' -stress=$stress -stressclients=16"
 expect "badreads 0, .*badlists 0, .*errors 0; .*, 0 did not" "16 client processes for $stress: no wrong content, no error"
 expect "^--- PASS: TestDirStress" "every client ended in time and every open was closed"

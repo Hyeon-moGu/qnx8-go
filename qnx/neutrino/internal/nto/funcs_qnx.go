@@ -248,6 +248,36 @@ func MsgUnregisterEvent(ev *Sigevent) syscall.Errno {
 	return eok(int32(c.Do()))
 }
 
+// devctl and devctlv send one message and take the same options as
+// MsgSend. They return their result undecoded. It is EOK, a positive
+// error number, or the negated status of a server that replied with a
+// status other than 0 (qnx/tests/neutrino/devctlfacts.c, "return" and
+// "reply-status"). A call that fails leaves errno alone ("return").
+
+// Devctl is devctl(fd, dcmd, data, n, info).
+func Devctl(fd int32, dcmd uint32, data unsafe.Pointer, n int, info *int32, mask *Sigset, tflags uint32, ntime uint64) int32 {
+	c := Call{Fn: libc_devctl_trampoline_addr, Mask: mask, TFlags: uintptr(tflags), NTime: ntime}
+	c.Args[0] = uintptr(fd)
+	c.Args[1] = uintptr(dcmd)
+	c.Ptrs[2] = data
+	c.Args[3] = uintptr(n)
+	c.Ptrs[4] = unsafe.Pointer(info)
+	return int32(c.Do())
+}
+
+// Devctlv is devctlv(fd, dcmd, sparts, rparts, siov, riov, info).
+func Devctlv(fd int32, dcmd uint32, siov *Iovec, sparts int, riov *Iovec, rparts int, info *int32, mask *Sigset, tflags uint32, ntime uint64) int32 {
+	c := Call{Fn: libc_devctlv_trampoline_addr, Mask: mask, TFlags: uintptr(tflags), NTime: ntime}
+	c.Args[0] = uintptr(fd)
+	c.Args[1] = uintptr(dcmd)
+	c.Args[2] = uintptr(sparts)
+	c.Args[3] = uintptr(rparts)
+	c.Ptrs[4] = unsafe.Pointer(siov)
+	c.Ptrs[5] = unsafe.Pointer(riov)
+	c.Ptrs[6] = unsafe.Pointer(info)
+	return int32(c.Do())
+}
+
 // The C library functions below report errors in errno, which callHelper
 // reads right after the call. They are called with signals blocked, so
 // that an EINTR cannot leave it open whether the name or path was

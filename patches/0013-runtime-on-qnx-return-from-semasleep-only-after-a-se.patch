@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: qnx8go <qnx8go@invalid>
 Date: Mon, 7 Dec 2026 00:00:00 +0000
-Subject: [PATCH 13/25] runtime: on qnx, return from semasleep only after a
+Subject: [PATCH 13/28] runtime: on qnx, return from semasleep only after a
  semawakeup
 
 notesleep and lock2 take a return from semasleep(-1) as proof of a

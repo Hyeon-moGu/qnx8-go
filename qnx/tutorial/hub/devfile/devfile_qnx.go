@@ -4,7 +4,7 @@
 
 //go:build qnx
 
-// Package devfile puts the sensor hub into the QNX path name space with a
+// Package devfile puts the sensor hub into the QNX pathname space with a
 // resource manager written in Go (package resmgr):
 //
 //	cat /dev/hub/sensors           every reading, one line each

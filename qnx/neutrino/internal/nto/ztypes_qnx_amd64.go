@@ -550,9 +550,39 @@ const (
 	DCMD_ALL_GETFLAGS        = 0x40040101
 	DCMD_ALL_SETFLAGS        = -0x7ffbfefe
 
+	DEVDIR_NONE     = 0x0
 	DEVDIR_TO       = 0x80000000
 	DEVDIR_FROM     = 0x40000000
+	DEVDIR_TOFROM   = 0xc0000000
 	DEVDIR_CMD_MASK = 0xffff
+
+	DCMD_SIZE_UNIT  = 0x10000
+	DCMD_CLASS_UNIT = 0x100
+	DCMD_ALL        = 0x1
+	DCMD_FSYS       = 0x2
+	DCMD_CHR        = 0x3
+	DCMD_NET        = 0x4
+	DCMD_MISC       = 0x5
+	DCMD_IP         = 0x6
+	DCMD_MIXER      = 0x7
+	DCMD_PROC       = 0x8
+	DCMD_MEM        = 0x9
+	DCMD_INPUT      = 0xa
+	DCMD_CAM        = 0xc
+	DCMD_USB        = 0xd
+	DCMD_MEDIA      = 0xe
+	DCMD_CAM_SIM    = 0xf
+	DCMD_MEMCLASS   = 0x10
+	DCMD_PARTITION  = 0x11
+	DCMD_FSEVMGR    = 0x12
+
+	DCMD_SAMPLE_NONE        = 0x12ff
+	DCMD_SAMPLE_FROM        = 0x40040101
+	DCMD_SAMPLE_TO          = 0x80100552
+	DCMD_SAMPLE_TOFROM      = 0xffff08fe
+	DCMD_SAMPLE_TOFROM_CMD  = 0x8fe
+	DCMD_SAMPLE_TOFROM_SIZE = 0x3fff
+	DCMD_SAMPLE_TOFROM_DIR  = 0xc0000000
 
 	LINK_MAX    = 0xffff
 	SYMLOOP_MAX = 0x10

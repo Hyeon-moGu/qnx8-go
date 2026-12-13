@@ -62,9 +62,10 @@
 #   - where the C linker put the runtime's TLS slot for g. That is,
 #     the relocations against it in go.o and the instructions that use it.
 #   - that a cgo program cannot be linked by the internal linker of Go.
-#   - that the build modes c-shared, c-archive, shared and plugin and
-#     -linkshared are refused for qnx. The toolchain prints its "not
-#     supported on qnx/ARCH" message and writes nothing.
+#   - that the build modes shared and plugin and -linkshared are refused
+#     for qnx. The toolchain prints its "not supported on qnx/ARCH"
+#     message and writes nothing. The build modes c-archive and c-shared
+#     are checked by scripts/cbuildmode-check.sh.
 #   - that "go env CGO_ENABLED" is 0 for a cross build that does not set
 #     it.
 #   - that "go build std cmd" succeeds with cgo, with GOOS=qnx,
@@ -334,7 +335,7 @@ echo "exit status: $rc"
 if [ "$rc" -ne 0 ] && [ ! -e "$tmp/cgo-internal" ] && grep -q 'external linking required' "$tmp/out"; then ok "refused, no binary written"; else bad "internal linking of a cgo program"; fi
 
 echo
-echo "# the build modes other than exe and pie, and -linkshared, are refused for qnx with a message"
+echo "# the build modes plugin and shared, and -linkshared, are refused for qnx with a message"
 # refused NAME WANT DIR CMD...: run CMD in DIR on the host. It must fail,
 # print exactly the line WANT and write nothing into $tmp/mode.
 refused() {
@@ -351,7 +352,7 @@ refused() {
 		bad "$name: not refused with \"$want\" (exit status $rc)"
 	fi
 }
-for mode in c-shared c-archive plugin; do
+for mode in plugin; do
 	echo "\$ cd qnx/tests/cgo/hello && GOOS=qnx GOARCH=$goarch CGO_ENABLED=1 CC=$cc go build -buildmode=$mode -o \$tmp/mode/cgo-$mode ."
 	refused "-buildmode=$mode" "-buildmode=$mode not supported on qnx/$goarch" "$src/hello" "$go" build -buildmode=$mode -o "$tmp/mode/cgo-$mode" .
 done

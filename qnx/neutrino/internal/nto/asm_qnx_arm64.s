@@ -301,3 +301,13 @@ TEXT libc_sysconf_trampoline<>(SB),NOSPLIT,$0-0
 	JMP	libc_sysconf(SB)
 GLOBL	·libc_sysconf_trampoline_addr(SB), RODATA, $8
 DATA	·libc_sysconf_trampoline_addr(SB)/8, $libc_sysconf_trampoline<>(SB)
+
+TEXT libc_devctl_trampoline<>(SB),NOSPLIT,$0-0
+	JMP	libc_devctl(SB)
+GLOBL	·libc_devctl_trampoline_addr(SB), RODATA, $8
+DATA	·libc_devctl_trampoline_addr(SB)/8, $libc_devctl_trampoline<>(SB)
+
+TEXT libc_devctlv_trampoline<>(SB),NOSPLIT,$0-0
+	JMP	libc_devctlv(SB)
+GLOBL	·libc_devctlv_trampoline_addr(SB), RODATA, $8
+DATA	·libc_devctlv_trampoline_addr(SB)/8, $libc_devctlv_trampoline<>(SB)

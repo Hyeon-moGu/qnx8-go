@@ -194,7 +194,7 @@ net	TestVariousDeadlines1Proc	skipping in short mode
 net	TestVariousDeadlines4Proc	skipping in short mode
 net	TestUDPConnLocalName	skipping test: no external network in -short mode
 net	TestIPv6LinkLocalUnicastUDP	skipping test: no external network in -short mode
-net	TestLookupGoogleSRV	(no message)
+net	TestLookupGoogleSRV	skipping test: no external network in -short mode
 net	TestLookupGmailNS	skipping test: no external network in -short mode
 net	TestLookupGmailTXT	skipping test: no external network in -short mode
 net	TestLookupGmailMX	skipping test: no external network in -short mode
@@ -205,7 +205,7 @@ net/http	TestRequestBodyTimeoutClosesConnection	skipping in -short mode
 net/http	TestTransportPoolConnHTTP2StrictMaxConcurrentRequests	skipped until h2_bundle.go includes support for StrictMaxConcurrentRequests
 net/http	TestTransportTLSHandshakeTimeout	skipping in short mode
 net/http	TestHandlerBodyClose	(no message)
-net/http	TestLinuxSendfile	skipping; linux-only test
+net/http	TestLinuxSendfile	(no message)
 net/http/internal	TestChunkReaderAllocs	skipping in short mode
 net/http/internal/http2	TestTransportExternal	skipping external network test
 net/http/internal/http2	TestTransportFailureErrorForHTTP1Response	test is racy
@@ -231,8 +231,8 @@ os	TestStatConsole	skipping on non-Windows
 os	TestVariousDeadlines1Proc	skipping in short mode
 os	TestVariousDeadlines4Proc	skipping in short mode
 os	TestTTYClose	skipping because opening /dev/tty failed: open /dev/tty: no such device or address
-os	TestReadFileProc	(no message)
 os	TestDirFSReadFileProc	(no message)
+os	TestReadFileProc	stat /proc/sys/fs/pipe-max-size: no such file or directory
 os/exec	TestExtraFiles	skipping test in short mode that would build a helper binary
 os/exec	TestCommandRelativeName	skipping; running test at root somehow
 os/signal	TestDetectNohup	cannot find nohup; skipping second half of test
@@ -280,7 +280,7 @@ runtime	TestGdbInfCallstack	skipping test: no cgo
 runtime	TestGdbCoreSignalBacktrace	Test only supported on Linux
 runtime	TestGdbCoreCrashThreadBacktrace	Test only supported on Linux
 runtime	TestLldbPython	skipping known flaky test without the -flaky flag; see golang.org/issue/31188
-runtime	TestSUID	unable to set permissions on "/data/var/tmp/go-build3976337731", likely no passwordless sudo/su: exit status 1
+runtime	TestSUID	unable to set permissions on "/data/var/tmp/go-build340598768", likely no passwordless sudo/su: exit status 1
 runtime	TestSyscallArgs	skipping test: GOARCH=amd64
 runtime	TestUnsafePointTailCall	test not enabled for amd64
 runtime	TestGdbPanic	skipping: error executing gdb: exec: "gdb": executable file not found in $PATH

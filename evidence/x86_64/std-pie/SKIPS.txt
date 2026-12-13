@@ -7,7 +7,7 @@ archive/zip	TestZip64DirectoryOffset	skipping in short mode
 archive/zip	TestZip64ManyRecords	skipping in short mode
 archive/zip	TestZip64LargeDirectory	skipping in short mode
 compress/flate	TestVeryLongSparseChunk	skipping sparse chunk during short test
-compress/flate	TestDeflateInflateString	skipping in short mode
+compress/flate	TestDeflateInflateString	--testSync 5, 11, #4
 compress/gzip	TestGZIPFilesHaveZeroMTimes	skipping test on non-builder
 crypto/dsa	TestParameterGeneration	skipping parameter generation test in short mode
 crypto/dsa	TestDSAWycheproof	skipping test: no external network in -short mode
@@ -193,7 +193,7 @@ net	TestVariousDeadlines1Proc	skipping in short mode
 net	TestVariousDeadlines4Proc	skipping in short mode
 net	TestUDPConnLocalName	skipping test: no external network in -short mode
 net	TestIPv6LinkLocalUnicastUDP	skipping test: no external network in -short mode
-net	TestLookupGoogleSRV	skipping test: no external network in -short mode
+net	TestLookupGoogleSRV	(no message)
 net	TestLookupGmailNS	skipping test: no external network in -short mode
 net	TestLookupGmailTXT	skipping test: no external network in -short mode
 net	TestLookupGmailMX	skipping test: no external network in -short mode
@@ -291,7 +291,7 @@ runtime	TestGdbConst	skipping: error executing gdb: exec: "gdb": executable file
 runtime	TestGdbAutotmpTypes	skipping: error executing gdb: exec: "gdb": executable file not found in $PATH
 runtime	TestGdbBacktrace	skipping: error executing gdb: exec: "gdb": executable file not found in $PATH
 runtime	TestGdbPython	skipping: error executing gdb: exec: "gdb": executable file not found in $PATH
-runtime	TestSmhasherWindowed	(no message)
+runtime	TestSmhasherWindowed	Skipping in short mode
 runtime/debug	TestSetGCPercent	skipping known flaky test without the -flaky flag; see golang.org/issue/20076
 runtime/pprof	TestMapping	skipping test: no cgo
 sort	TestSearchWrappersDontAlloc	skipping malloc count in short mode

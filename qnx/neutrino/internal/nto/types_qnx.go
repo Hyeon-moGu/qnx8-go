@@ -18,7 +18,9 @@ an offset or a constant value by hand. qnx/tests/neutrino/sizes.c prints
 the same layouts from C, and TestLayout compares them on the target. The
 slog2 and runmask layouts come with their sizes and offsets from the C
 compiler, which TestLayoutSlog2 compares. So do the timer, clock and
-system page layouts, which TestLayoutTimer compares.
+system page layouts, which TestLayoutTimer compares. The devctl commands
+come with samples made by the macros of devctl.h, which
+TestDevctlConstants builds again.
 */
 
 package nto
@@ -111,6 +113,23 @@ enum {
 	qtime_flags_off         = offsetof(struct qtime_entry, flags),
 	qtime_tick_cc_off       = offsetof(struct qtime_entry, tick_period_cc),
 };
+
+// devctl commands (devctl.h). __DIO_RAW(class, cmd, size, dir) adds the
+// size times dcmd_size_unit, the class times dcmd_class_unit, the command
+// and the direction bits. The samples are made by the macros of devctl.h,
+// and TestDevctlConstants and the tests of package neutrino build them
+// again in Go. They are unsigned, as the commands are in Go.
+enum {
+	dcmd_size_unit  = __DIO_RAW(0, 0, 1, DEVDIR_NONE),
+	dcmd_class_unit = __DIO_RAW(1, 0, 0, DEVDIR_NONE),
+};
+#define dcmd_sample_none        ((unsigned)__DION(_DCMD_FSEVMGR, 0xff))
+#define dcmd_sample_from        ((unsigned)__DIOF(_DCMD_ALL, 0x01, int))
+#define dcmd_sample_to          ((unsigned)__DIOT(_DCMD_MISC, 0x52, char[16]))
+#define dcmd_sample_tofrom      ((unsigned)__DIOTF(_DCMD_PROC, 0xfe, char[16383]))
+#define dcmd_sample_tofrom_cmd  get_device_command(dcmd_sample_tofrom)
+#define dcmd_sample_tofrom_size get_device_size(dcmd_sample_tofrom)
+#define dcmd_sample_tofrom_dir  get_device_direction(dcmd_sample_tofrom)
 */
 import "C"
 
@@ -427,9 +446,43 @@ const (
 
 	// The direction bits of a devctl command (devctl.h). The size of the
 	// data is in the bits above DEVDIR_CMD_MASK and below the direction.
+	DEVDIR_NONE     = C.DEVDIR_NONE
 	DEVDIR_TO       = C.DEVDIR_TO
 	DEVDIR_FROM     = C.DEVDIR_FROM
+	DEVDIR_TOFROM   = C.DEVDIR_TOFROM
 	DEVDIR_CMD_MASK = C.DEVDIR_CMD_MASK
+
+	// How __DIO_RAW of devctl.h places the size and the class of a devctl
+	// command, and the classes (_DCMD_*).
+	DCMD_SIZE_UNIT  = C.dcmd_size_unit
+	DCMD_CLASS_UNIT = C.dcmd_class_unit
+	DCMD_ALL        = C._DCMD_ALL
+	DCMD_FSYS       = C._DCMD_FSYS
+	DCMD_CHR        = C._DCMD_CHR
+	DCMD_NET        = C._DCMD_NET
+	DCMD_MISC       = C._DCMD_MISC
+	DCMD_IP         = C._DCMD_IP
+	DCMD_MIXER      = C._DCMD_MIXER
+	DCMD_PROC       = C._DCMD_PROC
+	DCMD_MEM        = C._DCMD_MEM
+	DCMD_INPUT      = C._DCMD_INPUT
+	DCMD_CAM        = C._DCMD_CAM
+	DCMD_USB        = C._DCMD_USB
+	DCMD_MEDIA      = C._DCMD_MEDIA
+	DCMD_CAM_SIM    = C._DCMD_CAM_SIM
+	DCMD_MEMCLASS   = C._DCMD_MEMCLASS
+	DCMD_PARTITION  = C._DCMD_PARTITION
+	DCMD_FSEVMGR    = C._DCMD_FSEVMGR
+
+	// Commands made by the macros of devctl.h, and what get_device_command,
+	// get_device_size and get_device_direction give for the last one.
+	DCMD_SAMPLE_NONE        = C.dcmd_sample_none
+	DCMD_SAMPLE_FROM        = C.dcmd_sample_from
+	DCMD_SAMPLE_TO          = C.dcmd_sample_to
+	DCMD_SAMPLE_TOFROM      = C.dcmd_sample_tofrom
+	DCMD_SAMPLE_TOFROM_CMD  = C.dcmd_sample_tofrom_cmd
+	DCMD_SAMPLE_TOFROM_SIZE = C.dcmd_sample_tofrom_size
+	DCMD_SAMPLE_TOFROM_DIR  = C.dcmd_sample_tofrom_dir
 
 	// Limits (limits.h).
 	LINK_MAX    = C.LINK_MAX
