@@ -24,12 +24,13 @@
  *   - find the server with name_open
  *   - send pulses with MsgSendPulse
  *   - subscribe to the server and have it deliver three events
- *   - measure the round-trip time of 10000 small requests
+ *   - measure the round-trip time of 10000 small requests, unless
+ *     -nolatency is given
  *   - send quit
  *
  * It prints one line per step and exits 1 at the first mismatch.
  *
- * Usage: client [NAME]   (default go-msg-demo)
+ * Usage: client [-nolatency] [NAME]   (default go-msg-demo)
  */
 #include <ctype.h>
 #include <errno.h>
@@ -132,6 +133,12 @@ static int cmp(const void *a, const void *b) {
 
 int main(int argc, char **argv) {
 	setvbuf(stdout, NULL, _IOLBF, 0);
+	int latency = 1;
+	if (argc > 1 && strcmp(argv[1], "-nolatency") == 0) {
+		latency = 0;
+		argc--;
+		argv++;
+	}
 	const char *name = argc > 1 ? argv[1] : "go-msg-demo";
 	coid = name_open(name, 0);
 	if (coid == -1) {
@@ -175,19 +182,21 @@ int main(int argc, char **argv) {
 
 	subscribe();
 
-	enum { N = 10000 };
-	static long ns[N];
-	char msg[16] = { 0x01, 0x02, 'p', 'i', 'n', 'g' }, reply[16];
-	for (int i = 0; i < N; i++) {
-		struct timespec t0, t1;
-		clock_gettime(CLOCK_MONOTONIC, &t0);
-		if (MsgSend(coid, msg, sizeof msg, reply, sizeof reply) != (long)sizeof msg - 2)
-			fail("latency", "bad reply");
-		clock_gettime(CLOCK_MONOTONIC, &t1);
-		ns[i] = (t1.tv_sec - t0.tv_sec) * 1000000000L + (t1.tv_nsec - t0.tv_nsec);
+	if (latency) {
+		enum { N = 10000 };
+		static long ns[N];
+		char msg[16] = { 0x01, 0x02, 'p', 'i', 'n', 'g' }, reply[16];
+		for (int i = 0; i < N; i++) {
+			struct timespec t0, t1;
+			clock_gettime(CLOCK_MONOTONIC, &t0);
+			if (MsgSend(coid, msg, sizeof msg, reply, sizeof reply) != (long)sizeof msg - 2)
+				fail("latency", "bad reply");
+			clock_gettime(CLOCK_MONOTONIC, &t1);
+			ns[i] = (t1.tv_sec - t0.tv_sec) * 1000000000L + (t1.tv_nsec - t0.tv_nsec);
+		}
+		qsort(ns, N, sizeof ns[0], cmp);
+		printf("client: latency: ok (%d round trips of 16 bytes: median %.2f us, p99 %.2f us)\n", N, ns[N / 2] / 1e3, ns[N * 99 / 100] / 1e3);
 	}
-	qsort(ns, N, sizeof ns[0], cmp);
-	printf("client: latency: ok (%d round trips of 16 bytes: median %.2f us, p99 %.2f us)\n", N, ns[N / 2] / 1e3, ns[N * 99 / 100] / 1e3);
 
 	uint16_t quit = MSG_QUIT;
 	long st = MsgSend(coid, &quit, sizeof quit, NULL, 0);

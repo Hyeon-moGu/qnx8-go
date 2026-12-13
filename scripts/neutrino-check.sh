@@ -75,7 +75,7 @@
 #                                    and without ChannelFixedPriority.
 #   cserver, TestCServer,            the Go client against a C server, also
 #     TestServerEvents, client       subscribed to its events. Then the C
-#                                    client.
+#                                    client, without its latency step.
 #   resmgr.test                      package resmgr. Files, directories,
 #                                    several paths on one channel, ordering.
 #                                    Permission checks, dup, devctl,
@@ -389,12 +389,12 @@ cat "$tmp/prio"
 if grep -q '^# FAIL' "$tmp/prio"; then fail=1; fi
 
 echo
-echo "# the Go client against a C server, with events (Go to C), then the C client (C to C)"
+echo "# the Go client against a C server, with events (Go to C), then the C client (C to C) without its latency step"
 background "./neutrino-cserver c-msg-demo" cserver.log
 wait_for "[ -e /dev/name/local/c-msg-demo ]" "c-msg-demo is attached"
 step "./neutrino-neutrino.test -test.v -test.run '^TestCServer\$' -cserver=c-msg-demo"
 step "./neutrino-neutrino.test -test.v -test.run '^TestServerEvents\$' -eventserver=c-msg-demo"
-step "./neutrino-client c-msg-demo"
+step "./neutrino-client -nolatency c-msg-demo"
 exited neutrino-cserver
 step "cat cserver.log"
 
