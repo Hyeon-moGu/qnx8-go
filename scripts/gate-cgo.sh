@@ -3,15 +3,17 @@
 # evidence/$QNX_ARCH/cgo/. On a boot other than the one $QNX_ARCH results
 # are published from, it goes outside the repository (qnx8go_gate_dir in
 # lib.sh).
-# Usage: scripts/gate-cgo.sh
+# Usage: scripts/gate-cgo.sh [--eintr-only]
+#   --eintr-only  run only the last step and replace only eintr.txt. The
+#                 other files of the gate are left as they are.
 # Environment: QNX_ARCH, QNX_SDP, QNX8GO_WORK (see lib.sh)
 #   QNX8GO_TEST_TIMEOUT  per test binary (default 10m, see qnx-test.sh)
 #   CGOTP_TIMEOUT        seconds per testprogcgo entry (default 120 on
 #                        x86_64, 1200 on aarch64le)
 #   CGO_EINTR_ARGS       arguments of the eintr program. The default is
-#                        "-d 30s -who 0 -cost 5 -costn 20000" on x86_64
-#                        and "-d 100s -who 0 -cost 5 -costn 2000 -hang 300s"
-#                        on aarch64le.
+#                        "-d 30s -who 0 -cost 0" on x86_64 and
+#                        "-d 100s -who 0 -cost 0 -hang 300s" on aarch64le.
+#                        -cost 0 leaves out the program's cost loops.
 #   CGO_EINTR_TIMEOUT    seconds the eintr run may take (default 1800 on
 #                        x86_64, 5400 on aarch64le)
 #
@@ -48,8 +50,7 @@
 #                    often C calls made from Go fail with EINTR under each
 #                    source of signals: none, preempt, preempt1, prof,
 #                    prof1000, child, notify, all and all1. It also runs
-#                    the remedies all:retry and all:mask, and measures what
-#                    masking signals around a C call costs. The counts are
+#                    the remedies all:retry and all:mask. The counts are
 #                    measurements. The step passes when the program ran to
 #                    completion and printed its summary, with no call stuck
 #                    and no operation lost. The step is not run, and the
@@ -63,11 +64,18 @@
 # runtime.
 #
 # The toolchain must be built first (scripts/build-go.sh). The old files of
-# the gate are removed before the run, and other files are kept. The exit
-# status is non-zero when a step of programs.txt failed, a row of
-# testprogcgo.txt failed, a package did not pass, the eintr run did not
-# complete, or evidence-slim.sh failed. The last line printed is "gate-cgo exit: N".
+# the gate are removed before the run, and other files are kept. With
+# --eintr-only only eintr.txt is removed. The exit status is non-zero when
+# a step of programs.txt failed, a row of testprogcgo.txt failed, a package
+# did not pass, the eintr run did not complete, or evidence-slim.sh failed.
+# The last line printed is "gate-cgo exit: N".
 set -uo pipefail
+only=""
+case "${1:-}" in
+	"") ;;
+	--eintr-only) only=eintr ;;
+	*) echo "usage: $0 [--eintr-only]" >&2; exit 2 ;;
+esac
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
 qnx_sdp_env
@@ -77,11 +85,11 @@ pkgs="cmd/cgo/internal/test cmd/cgo/internal/testtls cmd/cgo/internal/testnocgo 
 case "$QNX_ARCH" in
 	x86_64)
 		goarch=amd64 cc=ntox86_64-gcc
-		tpdef=120 eargs="-d 30s -who 0 -cost 5 -costn 20000" etdef=1800
+		tpdef=120 eargs="-d 30s -who 0 -cost 0" etdef=1800
 		;;
 	aarch64le)
 		goarch=arm64 cc=ntoaarch64-gcc
-		tpdef=1200 eargs="-d 100s -who 0 -cost 5 -costn 2000 -hang 300s" etdef=5400
+		tpdef=1200 eargs="-d 100s -who 0 -cost 0 -hang 300s" etdef=5400
 		;;
 esac
 eargs=${CGO_EINTR_ARGS:-$eargs}
@@ -91,9 +99,12 @@ export QNX8GO_GOTOOL=0
 export QNX8GO_TEST_TIMEOUT=${QNX8GO_TEST_TIMEOUT:-10m}
 
 mkdir -p "$ev" "$ev/netcgo"
-for p in $pkgs; do rm -f "$ev/${p//\//_}.txt"; done
-rm -f "$ev/SUMMARY.txt" "$ev/SKIPS.txt" "$ev/programs.txt" "$ev/testprogcgo.txt" "$ev/eintr.txt"
-rm -f "$ev/netcgo/SUMMARY.txt" "$ev/netcgo/SKIPS.txt" "$ev/netcgo/net.txt" "$ev/netcgo/net-netcgo.txt"
+rm -f "$ev/eintr.txt"
+if [ -z "$only" ]; then
+	for p in $pkgs; do rm -f "$ev/${p//\//_}.txt"; done
+	rm -f "$ev/SUMMARY.txt" "$ev/SKIPS.txt" "$ev/programs.txt" "$ev/testprogcgo.txt"
+	rm -f "$ev/netcgo/SUMMARY.txt" "$ev/netcgo/SKIPS.txt" "$ev/netcgo/net.txt" "$ev/netcgo/net-netcgo.txt"
+fi
 tmp=$(mktemp -d)
 rdir=/data/tmp/cgoeintr.$$
 trap 'rm -rf "$tmp"; qnx_ssh "slay -f -Q -s KILL cgo-eintr >/dev/null 2>&1; rm -rf $rdir" </dev/null >/dev/null 2>&1' EXIT
@@ -114,46 +125,49 @@ buildline() { # SUMMARY LOG...
 	cat "$tmp/sum" >"$s"
 }
 
-# 1. The cgo programs.
-echo "== programs.txt (scripts/cgo-check.sh)"
-"$here/cgo-check.sh" >"$ev/programs.txt" 2>&1
-r=$?
-qnx8go_scrub "$ev/programs.txt"
-grep '^# result: ' "$ev/programs.txt"
-[ "$r" -eq 0 ] || { echo "programs: exit status $r"; rc=1; }
+# Steps 1 to 3 are left out with --eintr-only.
+if [ -z "$only" ]; then
+	# 1. The cgo programs.
+	echo "== programs.txt (scripts/cgo-check.sh)"
+	"$here/cgo-check.sh" >"$ev/programs.txt" 2>&1
+	r=$?
+	qnx8go_scrub "$ev/programs.txt"
+	grep '^# result: ' "$ev/programs.txt"
+	[ "$r" -eq 0 ] || { echo "programs: exit status $r"; rc=1; }
 
-# 2. The runtime's cgo test program.
-echo "== testprogcgo.txt (scripts/cgo-testprog.sh, CGOTP_TIMEOUT=$CGOTP_TIMEOUT)"
-"$here/cgo-testprog.sh" >"$ev/testprogcgo.txt" 2>&1
-r=$?
-qnx8go_scrub "$ev/testprogcgo.txt"
-grep '^# result: ' "$ev/testprogcgo.txt"
-[ "$r" -eq 0 ] || { echo "testprogcgo: exit status $r"; rc=1; }
+	# 2. The runtime's cgo test program.
+	echo "== testprogcgo.txt (scripts/cgo-testprog.sh, CGOTP_TIMEOUT=$CGOTP_TIMEOUT)"
+	"$here/cgo-testprog.sh" >"$ev/testprogcgo.txt" 2>&1
+	r=$?
+	qnx8go_scrub "$ev/testprogcgo.txt"
+	grep '^# result: ' "$ev/testprogcgo.txt"
+	[ "$r" -eq 0 ] || { echo "testprogcgo: exit status $r"; rc=1; }
 
-# 3. Test suites built with cgo.
-echo "== SUMMARY.txt (scripts/qnx-test.sh -cgo -v -goroot)"
-"$here/qnx-test.sh" -cgo -v -goroot -out "$ev" $pkgs | tee "$ev/SUMMARY.txt"
-[ "${PIPESTATUS[0]}" -eq 0 ] || rc=1
-mkdir -p "$tmp/logs"
-for p in $pkgs; do [ ! -f "$ev/${p//\//_}.txt" ] || cp "$ev/${p//\//_}.txt" "$tmp/logs/"; done
-"$here/evidence-slim.sh" "$ev" 2>&1 | sed "s#$QNX8GO_ROOT/##"
-r=${PIPESTATUS[0]}
-[ "$r" -eq 0 ] || { echo "evidence-slim.sh failed with exit status $r"; rc=1; }
-buildline "$ev/SUMMARY.txt" "$tmp/logs"/*.txt
+	# 3. Test suites built with cgo.
+	echo "== SUMMARY.txt (scripts/qnx-test.sh -cgo -v -goroot)"
+	"$here/qnx-test.sh" -cgo -v -goroot -out "$ev" $pkgs | tee "$ev/SUMMARY.txt"
+	[ "${PIPESTATUS[0]}" -eq 0 ] || rc=1
+	mkdir -p "$tmp/logs"
+	for p in $pkgs; do [ ! -f "$ev/${p//\//_}.txt" ] || cp "$ev/${p//\//_}.txt" "$tmp/logs/"; done
+	"$here/evidence-slim.sh" "$ev" 2>&1 | sed "s#$QNX8GO_ROOT/##"
+	r=${PIPESTATUS[0]}
+	[ "$r" -eq 0 ] || { echo "evidence-slim.sh failed with exit status $r"; rc=1; }
+	buildline "$ev/SUMMARY.txt" "$tmp/logs"/*.txt
 
-echo "== netcgo/SUMMARY.txt (scripts/qnx-test.sh -cgo -v -goroot -tags netcgo)"
-"$here/qnx-test.sh" -cgo -v -goroot -tags netcgo -out "$ev/netcgo" net >"$tmp/netcgo.sum"
-[ $? -eq 0 ] || rc=1
-# The log is named for the package, as scripts/evidence-slim.sh expects.
-[ ! -f "$ev/netcgo/net-netcgo.txt" ] || mv "$ev/netcgo/net-netcgo.txt" "$ev/netcgo/net.txt"
-sed -E -e 's#netcgo/net-netcgo\.txt#netcgo/net.txt#' -e 's/^((ok|FAIL|no-tests|BUILD-FAIL) +net) /\1 -tags netcgo /' \
-	"$tmp/netcgo.sum" | tee "$ev/netcgo/SUMMARY.txt"
-[ ! -f "$ev/netcgo/net.txt" ] || cp "$ev/netcgo/net.txt" "$tmp/net-netcgo.txt"
-"$here/evidence-slim.sh" "$ev/netcgo" 2>&1 | sed "s#$QNX8GO_ROOT/##"
-r=${PIPESTATUS[0]}
-[ "$r" -eq 0 ] || { echo "evidence-slim.sh failed on netcgo/ with exit status $r"; rc=1; }
-buildline "$ev/netcgo/SUMMARY.txt" "$tmp/net-netcgo.txt"
-grep -E '^(ok|FAIL|no-tests|BUILD-FAIL) ' "$ev/netcgo/SUMMARY.txt" | sed 's/^/# netcgo\/SUMMARY.txt: /' >>"$ev/SUMMARY.txt"
+	echo "== netcgo/SUMMARY.txt (scripts/qnx-test.sh -cgo -v -goroot -tags netcgo)"
+	"$here/qnx-test.sh" -cgo -v -goroot -tags netcgo -out "$ev/netcgo" net >"$tmp/netcgo.sum"
+	[ $? -eq 0 ] || rc=1
+	# The log is named for the package, as scripts/evidence-slim.sh expects.
+	[ ! -f "$ev/netcgo/net-netcgo.txt" ] || mv "$ev/netcgo/net-netcgo.txt" "$ev/netcgo/net.txt"
+	sed -E -e 's#netcgo/net-netcgo\.txt#netcgo/net.txt#' -e 's/^((ok|FAIL|no-tests|BUILD-FAIL) +net) /\1 -tags netcgo /' \
+		"$tmp/netcgo.sum" | tee "$ev/netcgo/SUMMARY.txt"
+	[ ! -f "$ev/netcgo/net.txt" ] || cp "$ev/netcgo/net.txt" "$tmp/net-netcgo.txt"
+	"$here/evidence-slim.sh" "$ev/netcgo" 2>&1 | sed "s#$QNX8GO_ROOT/##"
+	r=${PIPESTATUS[0]}
+	[ "$r" -eq 0 ] || { echo "evidence-slim.sh failed on netcgo/ with exit status $r"; rc=1; }
+	buildline "$ev/netcgo/SUMMARY.txt" "$tmp/net-netcgo.txt"
+	grep -E '^(ok|FAIL|no-tests|BUILD-FAIL) ' "$ev/netcgo/SUMMARY.txt" | sed 's/^/# netcgo\/SUMMARY.txt: /' >>"$ev/SUMMARY.txt"
+fi
 
 # 4. EINTR from C calls, reduced run.
 echo "== eintr.txt (qnx/tests/cgo/eintr $eargs)"

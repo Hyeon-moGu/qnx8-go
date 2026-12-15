@@ -16,6 +16,7 @@
 // are those of the C library, such as ChannelCreate, MsgReceive and
 // MsgSend.
 //
+//	runtime.LockOSThread() // this thread takes each client's priority, as in C
 //	ch, _ := neutrino.Attach("demo")
 //	buf := make([]byte, 512)
 //	var m neutrino.Message

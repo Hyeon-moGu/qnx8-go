@@ -8,13 +8,12 @@ Copyright 2009 The Go Authors, BSD 3-Clause license
 (https://go.dev/LICENSE). The upstream tree is not included here. It is
 fetched at the version recorded in UPSTREAM.
 
-Prior art consulted. No code has been imported so far. Any imported code
-will be listed here and kept in separate, marked patches.
+Prior art consulted. No code was imported from it.
 
   - go-qnx, a Go port for QNX Neutrino 6.5 / BlackBerry 10 (32-bit),
     https://github.com/XIAZY/go-qnx
   - qnx65-armv7-toolchain, https://github.com/luka-dev/qnx65-armv7-toolchain
-  - go-on-qnx, a Go port for QNX 8.0 published on 2026-12-09,
+  - go-on-qnx, a Go port for QNX 8.0,
     https://github.com/krishnakumar-101/go-on-qnx. Its code was not
     read.
 

@@ -26,7 +26,10 @@
 #
 #   nats-server  - with -DV and default settings, then with JetStream and
 #                  its store under the scratch directory. Short traffic,
-#                  then the warnings and errors of the log.
+#                  then the warnings and errors of the log. A run of
+#                  three or more log lines that differ at most in the
+#                  attempt number is printed as its first line and a
+#                  count line.
 #                - natscheck core on the target, and from the host through
 #                  an ssh forward. 100,000 messages of 16 B and 10,000 of
 #                  64 KiB. 10,000 request and reply round trips. 200
@@ -58,17 +61,21 @@
 #   bbolt        boltcheck writes 10,000 keys in 100 transactions, reopens
 #                the file and reads them back. It updates half of them in
 #                place and reads them back again. Then bbolt check and
-#                bbolt stats (cmd/bbolt) on the file. Last, a control that
-#                must fail. It is boltcheck built against bbolt without its
-#                last patch, the msync(MS_INVALIDATE) after each write. Its
-#                mapping then does not show the pages written with pwrite
-#                (qnx/tests/facts/mmapfile.c).
+#                bbolt stats (cmd/bbolt) on the file. Last, a control run
+#                that must fail. It is boltcheck built against bbolt
+#                without its last patch, the msync(MS_INVALIDATE) after
+#                each write. Its mapping then does not show the pages
+#                written with pwrite (qnx/tests/facts/mmapfile.c).
 #   go install   golang.org/x/tools/cmd/stringer from https://proxy.golang.org
 #                with the go command shipped to the target, then run on a
-#                small package. Unpatched nats-server, which must fail. The
-#                step is not run when the target lacks the CA bundle or the
-#                go command, or cannot reach the proxy. The reason is then
+#                small package. Then a control run that must fail: go
+#                install of nats-server without its patches. The step is
+#                not run when the target lacks the CA bundle or the go
+#                command, or cannot reach the proxy. The reason is then
 #                printed, and the step counts as failed.
+#
+# A comment line before and after each control run says that it runs
+# without the patch and that its failure is the expected result.
 #
 # Free memory on the target is sampled every 5 s (pidin info), and the
 # lowest value is printed at the end. On exit, also after a failure, the
@@ -177,12 +184,56 @@ exited() {
 	[ "$rc" = "$3" ] || fail "$1 exit status" "$rc, want $3"
 }
 
+# collapse: copy standard input, but print a run of three or more lines
+# that differ at most in "(attempt N)" as its first line and a count line.
+# The count line names the attempt numbers of the run when they differ.
+collapse() {
+	awk '
+	function key(l) { sub(/\(attempt [0-9]+\)/, "(attempt N)", l); return l }
+	function num(l) { return match(l, /\(attempt [0-9]+\)/) ? substr(l, RSTART + 9, RLENGTH - 10) + 0 : -1 }
+	function flush(i) {
+		if (n >= 3) {
+			print run[1]
+			printf "# the line above repeated %d more times%s\n", n - 1, (lo != hi ? " (attempts " lo " to " hi ")" : "")
+		} else {
+			for (i = 1; i <= n; i++) print run[i]
+		}
+		n = 0
+	}
+	{
+		a = num($0)
+		if (n > 0 && key($0) == k) {
+			run[++n] = $0
+			if (a < lo) lo = a
+			if (a > hi) hi = a
+			next
+		}
+		flush()
+		k = key($0); run[n = 1] = $0; lo = hi = a
+	}
+	END { flush() }'
+}
+
 # natslog NAME: summarise the log of a nats-server run. It prints the
-# lines per level, and every warning and error.
+# lines per level, and every warning and error, with runs collapsed.
 natslog() {
 	qnx_ssh "cat $rdir/$1.log" >"$tmp/log" 2>/dev/null || true
 	echo "# $1.log: $(grep -c . "$tmp/log") lines, INF $(grep -c '\[INF\]' "$tmp/log"), DBG $(grep -c '\[DBG\]' "$tmp/log"), TRC $(grep -c '\[TRC\]' "$tmp/log"), WRN $(grep -c '\[WRN\]' "$tmp/log"), ERR $(grep -c '\[ERR\]' "$tmp/log"), FTL $(grep -c '\[FTL\]' "$tmp/log")"
-	grep -E '\[(WRN|ERR|FTL)\]' "$tmp/log" | sed 's/^\[[0-9]*\] [0-9/]* [0-9:.]* /# log: /' | scrub || true
+	grep -E '\[(WRN|ERR|FTL)\]' "$tmp/log" | sed 's/^\[[0-9]*\] [0-9/]* [0-9:.]* /# log: /' | collapse | scrub || true
+}
+
+# control_start WHAT and control_end FAILED: the comment lines around a
+# control run. FAILED is the value of $failed before the run. The run must
+# fail, and the step and expect calls of the run record no failure then.
+control_start() {
+	echo "# control run without the patch: $1. A failure is the expected result."
+}
+control_end() {
+	if [ "$failed" = "$1" ]; then
+		echo "# end of the control run without the patch: it failed, the expected result"
+	else
+		echo "# end of the control run without the patch: it did not fail as expected (see the FAIL line above)"
+	fi
 }
 
 # forward PORT...: ssh local forwards from 127.0.0.1 on the host, at PORT
@@ -453,11 +504,13 @@ step "boltcheck" 0 "timeout 900 ./boltcheck -db $rdir/bolt.db"
 step "bbolt check" 0 "timeout 900 ./bbolt check bolt.db"
 step "bbolt stats" 0 "timeout 900 ./bbolt stats bolt.db"
 echo
-echo "# control: boltcheck built against bbolt without its last patch, the"
-echo "# msync(MS_INVALIDATE) after each write. On QNX it must fail, because its mapping"
-echo "# does not show the pages written with pwrite (qnx/tests/facts/mmapfile.c)."
+control_start "boltcheck built against bbolt without its last patch"
+echo "# That patch adds msync(MS_INVALIDATE) after each write. Without it the mapping on"
+echo "# QNX does not show the pages written with pwrite (qnx/tests/facts/mmapfile.c)."
+f0=$failed
 step "boltcheck without the last bbolt patch" 1 "timeout 900 ./boltcheck-stale -db $rdir/stale.db"
 expect "boltcheck without the last bbolt patch" "^read in the same process: .*FAIL$"
+control_end "$f0"
 
 ######## go install on the target, from the module proxy
 echo
@@ -489,8 +542,12 @@ else
 		printf 'package main\n\nimport "fmt"\n\ntype Color int\n\nconst (\n\tRed Color = iota\n\tGreen\n\tBlue\n)\n\nfunc main() { fmt.Println(Red, Green, Blue, Color(7)) }\n' | qnx_ssh "cat > $rdir/gi/color/main.go"
 		step "stringer" 0 "export $genv && cd gi/color && timeout 300 $rdir/gi/gopath/bin/stringer -type=Color && grep -c func color_string.go && timeout 300 go run ."
 		expect "stringer" "^Red Green Blue Color\\(7\\)"
+		echo
+		control_start "go install of nats-server from the proxy, without patches/showcase/nats-server"
+		f0=$failed
 		step "go install nats-server unpatched" 1 "export $genv && cd gi && time go install github.com/nats-io/nats-server/v2@v2.15.3 > install2.log 2>&1; rc=\$?; grep -c '^go: downloading' install2.log; grep -v '^go: downloading' install2.log; exit \$rc"
 		expect "go install nats-server unpatched" "server/sysmem: build constraints exclude all Go files"
+		control_end "$f0"
 	fi
 fi
 

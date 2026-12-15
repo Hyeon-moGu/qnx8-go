@@ -5,8 +5,8 @@
 # Usage: scripts/crosshost-check.sh > evidence/x86_64/crosshost.txt
 # Environment: QNX8GO_WORK, QNX8GO_SSH_* (see lib.sh). The target is always
 #   x86_64.
-#   QNX8GO_CROSSHOST_WORK    Linux-side directory for the build cache, the
-#                            Linux-built executables and the macOS GOROOTs
+#   QNX8GO_CROSSHOST_WORK    Linux-side directory for the build caches and
+#                            the Linux-built executables
 #                            (default ~/qnx8go-crosshost)
 #   QNX8GO_CROSSHOST_WINDIR  Windows directory, in WSL form
 #                            (default %LOCALAPPDATA%\Temp\qnx8go-crosshost)
@@ -16,8 +16,7 @@
 #
 # The script runs in WSL2 and drives Windows through powershell.exe. Steps:
 #   pack     scripts/crosshost-pack.sh windows/amd64 into a directory on the
-#            Windows file system. darwin/arm64 and darwin/amd64 go into
-#            $QNX8GO_CROSSHOST_WORK. The macOS ones are built, not run.
+#            Windows file system.
 #   windows  scripts/crosshost-check.ps1 in Windows PowerShell. It builds
 #            qnx/hello/{println,fmt,httpself} for qnx/amd64 and qnx/arm64,
 #            runs go build std and go vet std, and checks that nothing
@@ -80,7 +79,7 @@ main() {
 	echo "# Windows directory: $windir"
 
 	echo
-	echo "## pack: toolchains for other hosts"
+	echo "## pack: the toolchain for Windows"
 	if [ -e "$windir" ]; then
 		[ -f "$windir/go/.qnx8go-crosshost" ] || [ -z "$(ls -A "$windir")" ] || {
 			echo "refusing to remove $windir, which this script did not make"; fail pack; return
@@ -97,11 +96,6 @@ main() {
 		return
 	fi
 	echo "# pack windows/amd64: $((SECONDS - start)) s"
-	for plat in darwin/arm64 darwin/amd64; do
-		echo
-		echo "# macOS $plat: builds, not run (no Mac available)"
-		"$here/crosshost-pack.sh" "$plat" "$work/goroot-${plat/\//_}" || fail "pack $plat"
-	done
 	unset GOCACHE
 
 	echo

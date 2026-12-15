@@ -21,7 +21,7 @@
 #     with -signals, and is built with the patched x/sys of
 #     $QNX8GO_WORK/x-sys.
 #   - qnx/tests/facts/spawn-eintr-go: os/exec under SIGUSR1, with the
-#     signal mask of the children and the starts per second. Its C child
+#     signal mask of the children and the number of starts. Its C child
 #     is child/child.c.
 #   - qnx/tests/facts/nofile-go: the RLIMIT_NOFILE limits that children
 #     get on the posix_spawn path and the fork path, with the child
@@ -295,10 +295,7 @@ ulimit -S -n 500 && ./nofile-go -soft 500 ./nofile 50'
 	else
 		qcc -V"$variant" -o "$tmp/$name" "$src/$name.c" -lsocket 2>&1 | tee -a "$tmp/build.out" >&2 ||
 			{ build_failed "$name" "qnx/tests/facts/$name.c"; continue; }
-		# dnsintr takes a name server that does not answer and a name. The
-		# address is from the documentation range 192.0.2.0/24.
 		args=""
-		[ "$name" != dnsintr ] || args="-s 192.0.2.1 qnx8go-dnsintr.example.com"
 		{
 			header "$name" "qnx/tests/facts/$name.c"
 			echo "\$ ./$name${args:+ $args}"

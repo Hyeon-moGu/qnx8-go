@@ -4,6 +4,7 @@
 # evidence/$QNX_ARCH/hello-go.txt. The build uses -trimpath, GOOS=qnx and
 # CGO_ENABLED=0, with GOARCH amd64 or arm64 after QNX_ARCH. fmt is built
 # a second time with -buildmode=pie, as a position-independent executable.
+# First, upstream Go without the patches is shown to refuse GOOS=qnx.
 # Usage: scripts/hello-go-check.sh > evidence/$QNX_ARCH/hello-go.txt
 # Environment: QNX_ARCH, QNX8GO_WORK (see lib.sh)
 set -euo pipefail
@@ -31,6 +32,25 @@ case "$QNX_ARCH" in
 	aarch64le) goarch=arm64 ;;
 esac
 rc=0
+
+# Upstream Go without this repository's patches: the unmodified tree that
+# scripts/stw-check.sh builds, or the bootstrap Go when that tree is missing.
+ubase=${QNX8GO_STW_BASE_DIR:-$QNX8GO_WORK/stw-base}/upstream
+[ -x "$ubase/bin/go" ] || ubase=$QNX8GO_BOOTSTRAP
+echo
+echo "# $("$ubase/bin/go" version | cut -d' ' -f3) without the patches of this repository:"
+echo "\$ cd qnx/hello/fmt && GOOS=qnx GOARCH=$goarch go build ."
+urc=0
+uout=$(cd "$QNX8GO_ROOT/qnx/hello/fmt" && GOOS=qnx GOARCH=$goarch CGO_ENABLED=0 GO111MODULE=off GOFLAGS= "$ubase/bin/go" build -o "$tmp/unpatched" . 2>&1) || urc=$?
+echo "$uout"
+echo "exit status: $urc"
+if [ "$urc" -ne 0 ] && grep -q "unsupported GOOS/GOARCH pair qnx/$goarch" <<<"$uout"; then
+	echo "# ok: upstream Go has no qnx target"
+else
+	echo "# FAIL: upstream Go did not refuse GOOS=qnx"
+	rc=1
+fi
+
 for p in println fmt; do
 	echo
 	echo "\$ cd qnx/hello/$p && GOOS=qnx GOARCH=$goarch CGO_ENABLED=0 go build -trimpath -o hello-$p ."

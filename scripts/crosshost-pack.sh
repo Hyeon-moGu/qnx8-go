@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Build the Go toolchain of $QNX8GO_WORK/go for another host, Windows or
-# macOS, and assemble a GOROOT for that host. Programs for GOOS=qnx can then
-# be built there without the QNX SDP and without a C compiler.
+# Build the Go toolchain of $QNX8GO_WORK/go for Windows, and assemble a
+# GOROOT for that host. Programs for GOOS=qnx can then be built there
+# without the QNX SDP and without a C compiler.
 # Usage: scripts/crosshost-pack.sh [--no-build] <goos/goarch> <outdir>
-#   <goos/goarch>  windows/amd64, darwin/arm64 or darwin/amd64
+#   <goos/goarch>  windows/amd64
 #   --no-build     use the binaries that go install left last time
 # Environment: QNX8GO_WORK (see lib.sh)
 #   GOCACHE  passed to go install
@@ -42,7 +42,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
 
 usage() {
-	echo "usage: $0 [--no-build] windows/amd64|darwin/arm64|darwin/amd64 <outdir>" >&2
+	echo "usage: $0 [--no-build] windows/amd64 <outdir>" >&2
 	exit 2
 }
 build=1
@@ -55,7 +55,6 @@ plat=$1
 out=$2
 case "$plat" in
 	windows/amd64) exe=.exe ;;
-	darwin/arm64 | darwin/amd64) exe="" ;;
 	*) usage ;;
 esac
 hgoos=${plat%/*}
