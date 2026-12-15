@@ -31,14 +31,14 @@ The runtime and `syscall` call QNX's C library through assembly trampolines, as 
 | QNX mechanism | What the port does | Evidence |
 |---|---|---|
 | `ionotify` and pulses | The network poller arms only the descriptor a goroutine waits on. One registered event serves every descriptor, and its pulse carries the descriptor to a private channel. Patches 0004 and 0015. | [`ionotify.txt`](evidence/x86_64/facts/ionotify.txt), tests of `net` and `os` |
-| Server death pulse | `_PULSE_CODE_COIDDEATH` wakes the goroutines blocked on a server that died, and their calls return EBADF. Patch 0004. | [`serverdeath.txt`](evidence/x86_64/facts/serverdeath.txt), [`neutrino.txt`](evidence/x86_64/neutrino.txt) |
+| Server death pulse | `_PULSE_CODE_COIDDEATH` wakes the goroutines blocked on a server that died, and their calls return EBADF or ESRCH. Patch 0004. | [`serverdeath.txt`](evidence/x86_64/facts/serverdeath.txt), [`neutrino.txt`](evidence/x86_64/neutrino.txt) |
 | I/O messages of `sys/iomsg.h` | `resmgr` answers `_IO_CONNECT`, `_IO_READ`, `_IO_WRITE`, `_IO_STAT`, `_IO_NOTIFY`, `_IO_DEVCTL` and the directory messages in Go. | 25 shell commands give the same output as with a C resource manager ([`neutrino.txt`](evidence/x86_64/neutrino.txt)) |
 | `MsgSend` under signals | A send runs with signals blocked on its thread. Go's preemption signal cannot lose a reply or deliver a message twice. | No round trip lost, duplicated or corrupted under a flood of preemption signals ([`neutrino.txt`](evidence/x86_64/neutrino.txt)) |
 | slog2 | A `log/slog` handler writes to the system logger. | Passes `testing/slogtest` ([`neutrino.txt`](evidence/x86_64/neutrino.txt)) |
 | Per-thread CPU-time timers | Each runtime thread has a CPU-time timer with `SIGEV_SIGNAL_THREAD` for CPU profiles. Patch 0003. | `runtime/pprof` passes ([x86_64](evidence/x86_64/std/SUMMARY.txt), [aarch64le](evidence/aarch64le/std/SUMMARY.txt)) |
 | Memory committed when mapped | Address space is reserved first and committed on use, as Go does on Windows. Freed memory goes back by mapping `PROT_NONE` over it. Patch 0003. | [`memreturn.txt`](evidence/x86_64/facts/memreturn.txt) |
 | `posix_spawn` | `os/exec` starts children with `posix_spawn`, which succeeds where `fork` of a process with a large untouched mapping fails. Patches 0005 and 0016. | [`fork.txt`](evidence/x86_64/facts/fork.txt), [`spawnsem.txt`](evidence/x86_64/facts/spawnsem.txt) |
-| Calls without `SA_RESTART` | `syscall` and `golang.org/x/sys/unix` repeat interrupted calls that are safe to repeat, such as `fstat`, `openat` and `lseek`. Patch 0005 and [`patches/x-sys/`](patches/x-sys/). | 15 calls checked under signals and child processes, none returned EINTR ([`eintrnet.txt`](evidence/x86_64/facts/eintrnet.txt)) |
+| Calls without `SA_RESTART` | `syscall` and `golang.org/x/sys/unix` repeat interrupted calls such as `fstat`, `openat` and `lseek`, as `SA_RESTART` does on other systems. Patch 0005 and [`patches/x-sys/`](patches/x-sys/). | 15 calls checked under signals and child processes, none returned EINTR ([`eintrnet.txt`](evidence/x86_64/facts/eintrnet.txt)) |
 | CPU flags in the system page | On aarch64le `internal/cpu` reads AES, PMULL, SHA1 and SHA2 from libc's `__cpu_flags`. Patch 0003. | [`cpuflags.txt`](evidence/aarch64le/facts/cpuflags.txt) |
 | Configuration strings | `time.Local` and the Go resolver read `_CS_TIMEZONE`, `_CS_RESOLVE` and `_CS_DOMAIN` as libc does. Patches 0008 and 0021. | [`resolvcs.txt`](evidence/x86_64/facts/resolvcs.txt), tests of `time` and `net` |
 
@@ -217,7 +217,7 @@ The results above are in [`neutrino.txt`](evidence/x86_64/neutrino.txt).
 
 The port is 28 patches against Go 1.27.4 ([`UPSTREAM`](UPSTREAM)), one subsystem or fix per patch. They follow the layout of Go's ports that call the C library, so the port can be proposed to Go as `qnx/amd64` and `qnx/arm64`.
 
-Patch 0012 fixes golang/go#81759, a runtime stall that a QNX program reaches easily: a system call is a message, and its server can be a goroutine of the same process. Upstream fixed it the same way for Go 1.28 (commit e2f51fb917, 2026-12-14). Unmodified Go 1.27.4 on Linux stopped the world for the rest of a 60-second test. With the patch, three 60-second runs on Linux and on QNX had no stall ([`stwsyscall.txt`](evidence/x86_64/stwsyscall.txt)).
+Patch 0012 fixes golang/go#81759, a runtime stall that a QNX program can reach: a system call is a message, and its server can be a goroutine of the same process. Upstream fixed it the same way for Go 1.28 (commit e2f51fb917, 2026-12-14). Unmodified Go 1.27.4 on Linux stopped the world for the rest of a 60-second test. With the patch, three 60-second runs on Linux and on QNX had no stall ([`stwsyscall.txt`](evidence/x86_64/stwsyscall.txt)).
 
 ## Repository
 
