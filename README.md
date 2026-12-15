@@ -13,7 +13,7 @@ down to MsgSend, pulses and resource managers in pure Go.
 [![std 254/254](https://img.shields.io/badge/std%20packages-254%2F254%20pass-2ea043)](#results)
 [![BSD-3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-555)](LICENSE)
 
-[**Demo video**](https://youtu.be/nwkWxgbxTZE) · [How it uses QNX](#how-it-uses-qnx) · [Results](#results) · [Quick start](#quick-start) · [Tutorial](docs/TUTORIAL.md) · [Design notes](docs/PORTING_NOTES.md)
+[How it uses QNX](#how-it-uses-qnx) · [Results](#results) · [Quick start](#quick-start) · [Tutorial](docs/TUTORIAL.md) · [Design notes](docs/PORTING_NOTES.md)
 
 </div>
 
@@ -217,7 +217,7 @@ The results above are in [`neutrino.txt`](evidence/x86_64/neutrino.txt).
 
 The port is 28 patches against Go 1.27.4 ([`UPSTREAM`](UPSTREAM)), one subsystem or fix per patch. They follow the layout of Go's ports that call the C library, so the port can be proposed to Go as `qnx/amd64` and `qnx/arm64`.
 
-Patch 0012 fixes golang/go#81759, a runtime stall that QNX makes common: a system call is a message, and its server can be a goroutine of the same process. Upstream change 840845 proposes the same remedy. Unmodified Go 1.27.4 on Linux stopped the world for the rest of a 60-second test. With the patch, three 60-second runs on Linux and on QNX had no stall ([`stwsyscall.txt`](evidence/x86_64/stwsyscall.txt)).
+Patch 0012 fixes golang/go#81759, a runtime stall that a QNX program reaches easily: a system call is a message, and its server can be a goroutine of the same process. Upstream fixed it the same way for Go 1.28 (commit e2f51fb917, 2026-12-14). Unmodified Go 1.27.4 on Linux stopped the world for the rest of a 60-second test. With the patch, three 60-second runs on Linux and on QNX had no stall ([`stwsyscall.txt`](evidence/x86_64/stwsyscall.txt)).
 
 ## Repository
 
@@ -230,8 +230,6 @@ Patch 0012 fixes golang/go#81759, a runtime stall that QNX makes common: a syste
 | [`docs/`](docs/) | [`BUILDING.md`](docs/BUILDING.md), [`TUTORIAL.md`](docs/TUTORIAL.md), [`TEST_STATUS.md`](docs/TEST_STATUS.md), [`PORTING_NOTES.md`](docs/PORTING_NOTES.md) |
 
 The Go tree is fetched from https://go.googlesource.com/go at the commit in [`UPSTREAM`](UPSTREAM), and the patches apply to it. The repository holds no QNX SDP files. `scripts/gen-syscall.sh` and `scripts/xsys-gen.sh` generate the constants, structure layouts and call stubs of `syscall` and `golang.org/x/sys/unix` from the SDP headers, as Go does for its other Unix ports.
-
-Questions and problems go to the [issue tracker](https://github.com/Hyeon-moGu/qnx8-go/issues).
 
 ## Prior art
 
